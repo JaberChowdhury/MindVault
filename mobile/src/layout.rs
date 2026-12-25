@@ -4,7 +4,7 @@
 /// Minimum touch target, points (Apple HIG / Material both land here).
 pub const MIN_TARGET: f32 = 44.0;
 /// Bottom navigation bar height, excluding the safe-area inset below it.
-pub const BOTTOM_NAV_HEIGHT: f32 = 56.0;
+pub const BOTTOM_NAV_HEIGHT: f32 = 60.0;
 /// Top app bar height, excluding the safe-area inset above it.
 pub const APP_BAR_HEIGHT: f32 = 52.0;
 /// Note-list row minimum height.
@@ -109,7 +109,7 @@ pub fn pinch_zoom(current: f32, delta: f32) -> f32 {
 
 /// Font size for body text at a pinch zoom level.
 pub fn body_font_size(zoom: f32) -> f32 {
-    16.0 * zoom.clamp(ZOOM_MIN, ZOOM_MAX)
+    15.0 * zoom.clamp(ZOOM_MIN, ZOOM_MAX)
 }
 
 #[cfg(test)]
@@ -173,6 +173,6 @@ mod tests {
         assert!((pinch_zoom(1.0, 0.1) - 1.1).abs() < 1e-6);
         assert_eq!(pinch_zoom(2.9, 0.5), ZOOM_MAX);
         assert_eq!(pinch_zoom(0.8, -0.5), ZOOM_MIN);
-        assert_eq!(body_font_size(1.0), 16.0);
+        assert_eq!(body_font_size(1.0), 15.0);
     }
 }

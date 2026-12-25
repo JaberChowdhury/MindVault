@@ -8,15 +8,15 @@
 
 use crate::layout::{
     APP_BAR_HEIGHT, BOTTOM_NAV_HEIGHT, EdgeSwipe, Insets, LIST_PANE_WIDTH, LONG_PRESS_MS,
-    LayoutMode, MIN_TARGET, ROW_HEIGHT, body_font_size, bottom_obstruction, is_long_press,
-    layout_mode, pinch_zoom,
+    LayoutMode, MIN_TARGET, body_font_size, bottom_obstruction, is_long_press, layout_mode,
+    pinch_zoom,
 };
 use crate::markdown_view::{RenderBlock, Span, plain, render_blocks};
 use crate::text_buffer::TextBuffer;
 use crate::vault::{NoteMeta, Vault};
 use gpui::{
-    Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PinchEvent, Window, div, prelude::*, px, rgb,
+    Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PinchEvent, Svg, Window, div, prelude::*, px, rgb, svg,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -66,6 +66,7 @@ struct Palette {
     text: u32,
     subtext: u32,
     accent: u32,
+    accent_bg: u32,
     danger: u32,
     border: u32,
 }
@@ -73,12 +74,13 @@ struct Palette {
 fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
-            bg: 0x121318,
-            surface: 0x1e1f25,
-            surface_high: 0x282a2f,
-            text: 0xe2e2e9,
-            subtext: 0xc4c6d0,
+            bg: 0x101114,
+            surface: 0x1a1b20,
+            surface_high: 0x26282f,
+            text: 0xe6e6ec,
+            subtext: 0x9a9daa,
             accent: 0x8ab4f8,
+            accent_bg: 0x2b3a55,
             danger: 0xf28b82,
             border: 0x3a3d46,
         }
@@ -90,6 +92,7 @@ fn palette(dark: bool) -> Palette {
             text: 0x1a1b20,
             subtext: 0x44474f,
             accent: 0x1a56db,
+            accent_bg: 0xdbe7fd,
             danger: 0xb3261e,
             border: 0xd6d8e0,
         }
@@ -114,6 +117,12 @@ pub struct MindVaultApp {
     dark: bool,
     press: Option<Press>,
     swipe: EdgeSwipe,
+    history: Vec<PathBuf>,
+    hist_idx: usize,
+    right_drawer: bool,
+    sheet: bool,
+    palette_open: bool,
+    pull_start: Option<(f32, f32)>,
 }
 
 impl MindVaultApp {
@@ -137,6 +146,12 @@ impl MindVaultApp {
             dark: true,
             press: None,
             swipe: EdgeSwipe::default(),
+            history: Vec::new(),
+            hist_idx: 0,
+            right_drawer: false,
+            sheet: false,
+            palette_open: false,
+            pull_start: None,
         }
     }
 
@@ -187,15 +202,45 @@ impl MindVaultApp {
     }
 
     fn open_note(&mut self, rel: PathBuf) {
+        self.open_note_hist(rel, true);
+    }
+
+    fn open_note_hist(&mut self, rel: PathBuf, push: bool) {
         match self.vault.read(&rel) {
             Ok(body) => {
                 self.editor = TextBuffer::new(body);
+                if push {
+                    self.history
+                        .truncate(self.hist_idx + usize::from(!self.history.is_empty()));
+                    if self.history.last() != Some(&rel) {
+                        self.history.push(rel.clone());
+                    }
+                    self.hist_idx = self.history.len() - 1;
+                }
                 self.selected = Some(rel);
                 self.editing = false;
                 self.menu_for = None;
+                self.palette_open = false;
+                self.sheet = false;
                 self.status.clear();
             }
             Err(err) => self.status = format!("Could not open note: {err}"),
+        }
+    }
+
+    fn can_back(&self) -> bool {
+        self.editing || self.selected.is_some()
+    }
+
+    fn can_forward(&self) -> bool {
+        !self.history.is_empty() && self.hist_idx + 1 < self.history.len()
+    }
+
+    fn forward(&mut self) {
+        if self.can_forward() {
+            self.hist_idx += 1;
+            let rel = self.history[self.hist_idx].clone();
+            self.open_note_hist(rel, false);
         }
     }
 
@@ -204,6 +249,10 @@ impl MindVaultApp {
             self.save_editor();
             self.editing = false;
             self.unfocus();
+        } else if self.hist_idx > 0 && self.selected.is_some() {
+            self.hist_idx -= 1;
+            let rel = self.history[self.hist_idx].clone();
+            self.open_note_hist(rel, false);
         } else {
             self.selected = None;
             self.menu_for = None;
@@ -255,23 +304,162 @@ impl MindVaultApp {
 
 // ── small building blocks ────────────────────────────────────────────────────
 
-fn tap(
-    label: impl Into<String>,
-    p: Palette,
-    active: bool,
+/// Real vector icons: Lucide-style 24x24 stroke paths drawn as SVG, tinted
+/// per call site. No icon font, so nothing can render as tofu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Icon {
+    Menu,
+    Search,
+    Plus,
+    Settings,
+    ChevronLeft,
+    ChevronRight,
+    Notebook,
+    SquarePen,
+    Folder,
+    File,
+    Trash,
+    Pencil,
+    BookOpen,
+    Dots,
+    PanelRight,
+    X,
+    Check,
+    Sun,
+    Moon,
+    Bold,
+    Italic,
+    Strike,
+    Code,
+    Heading,
+    List,
+    ListChecks,
+    Quote,
+    Link,
+    Layers,
+    Vault,
+}
+
+fn icon_paths(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Menu => "<path d='M4 6h16M4 12h16M4 18h16'/>",
+        Icon::Search => "<circle cx='11' cy='11' r='7'/><path d='m21 21-4.3-4.3'/>",
+        Icon::Plus => "<path d='M12 5v14M5 12h14'/>",
+        Icon::Settings => {
+            "<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'/>"
+        }
+        Icon::ChevronLeft => "<path d='m15 18-6-6 6-6'/>",
+        Icon::ChevronRight => "<path d='m9 18 6-6-6-6'/>",
+        Icon::Notebook => {
+            "<path d='M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z'/><path d='M2 10h20'/><path d='M6 2v20'/>"
+        }
+        Icon::SquarePen => {
+            "<path d='M12 20h9'/><path d='M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z'/>"
+        }
+        Icon::Folder => {
+            "<path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/>"
+        }
+        Icon::File => {
+            "<path d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/><path d='M14 2v4a2 2 0 0 0 2 2h4'/><path d='M10 13H8M16 17H8M16 13h-2'/>"
+        }
+        Icon::Trash => {
+            "<path d='M3 6h18'/><path d='M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6'/><path d='M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'/>"
+        }
+        Icon::Pencil => "<path d='M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z'/>",
+        Icon::BookOpen => {
+            "<path d='M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z'/><path d='M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'/>"
+        }
+        Icon::Dots => {
+            "<circle cx='12' cy='5' r='1'/><circle cx='12' cy='12' r='1'/><circle cx='12' cy='19' r='1'/>"
+        }
+        Icon::PanelRight => "<rect x='3' y='3' width='18' height='18' rx='2'/><path d='M15 3v18'/>",
+        Icon::X => "<path d='M18 6 6 18M6 6l12 12'/>",
+        Icon::Check => "<path d='M20 6 9 17l-5-5'/>",
+        Icon::Sun => {
+            "<circle cx='12' cy='12' r='4'/><path d='M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41'/>"
+        }
+        Icon::Moon => "<path d='M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z'/>",
+        Icon::Bold => {
+            "<path d='M6 12h9a4 4 0 0 0 0-8H6v8z'/><path d='M6 12h10a4 4 0 0 1 0 8H6v-8z'/>"
+        }
+        Icon::Italic => "<path d='M19 4h-9M14 20H5M15 4 9 20'/>",
+        Icon::Strike => {
+            "<path d='M16 4H9a3 3 0 0 0-2.83 4'/><path d='M14 12a4 4 0 0 1 0 8H6'/><path d='M4 12h16'/>"
+        }
+        Icon::Code => "<path d='m16 18 6-6-6-6M8 6l-6 6 6 6'/>",
+        Icon::Heading => "<path d='M4 12h8M4 18V6M12 18V6M17 12l3-3v9'/>",
+        Icon::List => "<path d='M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01'/>",
+        Icon::ListChecks => "<path d='m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8'/>",
+        Icon::Quote => {
+            "<path d='M3 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z'/><path d='M15 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z'/>"
+        }
+        Icon::Link => {
+            "<path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/><path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/>"
+        }
+        Icon::Layers => {
+            "<path d='m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z'/><path d='m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65'/><path d='m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65'/>"
+        }
+        Icon::Vault => {
+            "<rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='12' cy='12' r='3'/><path d='M12 9V7M12 17v-2M9 12H7M17 12h-2'/>"
+        }
+    }
+}
+
+fn icon(icon: Icon, color: u32, size: f32) -> Svg {
+    let doc = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' \
+         stroke='#{color:06x}' stroke-width='2' stroke-linecap='round' \
+         stroke-linejoin='round'>{}</svg>",
+        icon_paths(icon)
+    );
+    svg().data(doc.as_bytes()).size(px(size)).flex_none()
+}
+
+/// Icon-only 44pt button.
+fn icon_btn(
+    ic: Icon,
+    color: u32,
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Div {
     div()
         .flex()
         .items_center()
         .justify_center()
-        .min_h(px(MIN_TARGET))
+        .size(px(MIN_TARGET))
+        .rounded_full()
+        .child(icon(ic, color, 22.0))
+        .on_mouse_down(MouseButton::Left, listener)
+}
+
+/// Full-width row: icon + label (+ optional trailing), sheet/drawer style.
+fn row_btn(
+    ic: Icon,
+    label: impl Into<String>,
+    p: Palette,
+    danger: bool,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    let color = if danger { p.danger } else { p.text };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .w_full()
+        .min_w_0()
+        .min_h(px(48.0))
         .px_3()
         .rounded_lg()
-        .bg(rgb(if active { p.surface_high } else { p.surface }))
-        .text_color(rgb(if active { p.accent } else { p.text }))
-        .text_size(px(15.0))
-        .child(label.into())
+        .text_color(rgb(color))
+        .child(icon(ic, if danger { p.danger } else { p.subtext }, 20.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(15.0))
+                .child(label.into()),
+        )
         .on_mouse_down(MouseButton::Left, listener)
 }
 
@@ -299,27 +487,40 @@ fn span_div(span: &Span, p: Palette, size: f32) -> Div {
     d
 }
 
-/// Inline spans as a wrapping row; link spans open via url_launcher.
+/// Inline spans as a wrapping row of words (a whole-span child cannot wrap
+/// inside flex, which is what pushed paragraphs off the right edge).
 fn inline(spans: &[Span], p: Palette, size: f32, cx: &mut Context<MindVaultApp>) -> Div {
-    let mut row = div().flex().flex_row().flex_wrap().items_baseline();
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_baseline()
+        .w_full()
+        .min_w_0();
     for span in spans {
-        let mut d = span_div(span, p, size);
-        if let Some(url) = span.link.clone() {
-            d = d.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _ev, _window, cx| {
-                    if url.starts_with("http://") || url.starts_with("https://") {
-                        if let Err(err) = gpui_mobile::packages::url_launcher::launch_url(&url) {
-                            this.status = format!("Could not open link: {err}");
+        for (i, word) in span.text.split_inclusive(' ').enumerate() {
+            let _ = i;
+            let mut word_span = span.clone();
+            word_span.text = word.to_string();
+            let mut d = span_div(&word_span, p, size);
+            if let Some(url) = span.link.clone() {
+                d = d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        if url.starts_with("http://") || url.starts_with("https://") {
+                            if let Err(err) = gpui_mobile::packages::url_launcher::launch_url(&url)
+                            {
+                                this.status = format!("Could not open link: {err}");
+                            }
+                        } else {
+                            this.status = format!("Link not opened on mobile yet: {url}");
                         }
-                    } else {
-                        this.status = format!("Link not opened on mobile yet: {url}");
-                    }
-                    cx.notify();
-                }),
-            );
+                        cx.notify();
+                    }),
+                );
+            }
+            row = row.child(d);
         }
-        row = row.child(d);
     }
     row
 }
@@ -327,22 +528,43 @@ fn inline(spans: &[Span], p: Palette, size: f32, cx: &mut Context<MindVaultApp>)
 impl MindVaultApp {
     fn render_note_list(&mut self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let notes = self.visible_notes();
+        let searching = self.tab == Tab::Search;
         let mut list = div()
             .id("note-list")
             .flex()
             .flex_col()
             .flex_1()
+            .w_full()
             .min_w_0()
             .overflow_y_scroll()
-            .px_3()
-            .py_2()
-            .gap_2();
+            .py_1();
         if notes.is_empty() {
             list = list.child(
                 div()
-                    .py_6()
-                    .text_color(rgb(p.subtext))
-                    .child("No notes here yet. Capture the first one."),
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .py_10()
+                    .px_6()
+                    .child(icon(Icon::Notebook, p.subtext, 36.0))
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(if searching {
+                                "No matches"
+                            } else {
+                                "No notes here yet"
+                            }),
+                    )
+                    .child(div().text_size(px(13.0)).text_color(rgb(p.subtext)).child(
+                        if searching {
+                            "Try a different search."
+                        } else {
+                            "Tap + below to capture the first one."
+                        },
+                    )),
             );
         }
         for note in notes {
@@ -353,29 +575,46 @@ impl MindVaultApp {
             list = list.child(
                 div()
                     .flex()
-                    .flex_col()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
                     .w_full()
                     .min_w_0()
                     .overflow_hidden()
-                    .justify_center()
-                    .min_h(px(ROW_HEIGHT))
-                    .px_3()
+                    .min_h(px(56.0))
+                    .px_4()
                     .py_2()
-                    .rounded_lg()
-                    .bg(rgb(if selected { p.surface_high } else { p.surface }))
+                    .when(selected, |d| d.bg(rgb(p.accent_bg)))
+                    .child(icon(
+                        Icon::File,
+                        if selected { p.accent } else { p.subtext },
+                        20.0,
+                    ))
                     .child(
                         div()
-                            .text_size(px(16.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(note.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(rgb(p.subtext))
-                            .truncate()
-                            .child(format!("{} · {}", note.display_folder(), note.excerpt)),
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .text_size(px(15.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate()
+                                    .child(note.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(p.subtext))
+                                    .truncate()
+                                    .child(format!("{} · {}", note.display_folder(), note.excerpt)),
+                            ),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -388,7 +627,6 @@ impl MindVaultApp {
                                 moved: 0.0,
                                 long_fired: false,
                             });
-                            // Long-press menu appears while still holding.
                             let rel = rel_down.clone();
                             cx.spawn(async move |this, cx| {
                                 cx.background_executor()
@@ -440,63 +678,616 @@ impl MindVaultApp {
                         }),
                     ),
             );
+            list = list.child(div().ml(px(52.0)).h(px(1.0)).bg(rgb(p.border)));
         }
         list.into_any_element()
     }
 
+    /// Left drawer: file-explorer tree (folders with their notes), vault
+    /// name + settings gear pinned at the bottom, Obsidian-style.
     fn render_drawer(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let mut drawer = div()
+        let notes = self.vault.notes();
+        let mut tree = div()
+            .id("drawer-tree")
             .flex()
             .flex_col()
-            .w(px(260.0))
-            .h_full()
-            .bg(rgb(p.surface))
-            .border_r_1()
-            .border_color(rgb(p.border))
-            .px_3()
-            .py_3()
-            .gap_1()
-            .child(
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .px_2()
+            .py_2();
+        tree = tree.child(row_btn(
+            Icon::Layers,
+            "All notes",
+            p,
+            false,
+            cx.listener(|this, _ev, _window, cx| {
+                this.folder = None;
+                this.drawer_open = false;
+                this.tab = Tab::Notes;
+                this.selected = None;
+                cx.notify();
+            }),
+        ));
+        for folder in self.vault.folders() {
+            let picked = folder.clone();
+            let active = self.folder.as_deref() == Some(folder.as_str());
+            tree = tree.child(
                 div()
-                    .text_size(px(13.0))
-                    .text_color(rgb(p.subtext))
-                    .py_1()
-                    .child("FOLDERS"),
-            )
-            .child(tap(
-                "All notes",
-                p,
-                self.folder.is_none(),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .min_w_0()
+                    .min_h(px(40.0))
+                    .px_3()
+                    .rounded_lg()
+                    .when(active, |d| d.bg(rgb(p.accent_bg)))
+                    .child(icon(Icon::Folder, p.accent, 18.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(folder.clone()),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.folder = Some(picked.clone());
+                            this.drawer_open = false;
+                            this.tab = Tab::Notes;
+                            this.selected = None;
+                            cx.notify();
+                        }),
+                    ),
+            );
+            for note in notes.iter().filter(|n| n.folder == folder) {
+                let rel = note.rel_path.clone();
+                tree = tree.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .min_w_0()
+                        .min_h(px(38.0))
+                        .pl(px(36.0))
+                        .pr_3()
+                        .rounded_lg()
+                        .child(icon(Icon::File, p.subtext, 16.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(14.0))
+                                .text_color(rgb(p.subtext))
+                                .child(note.title.clone()),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                this.drawer_open = false;
+                                this.tab = Tab::Notes;
+                                this.open_note(rel.clone());
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+        }
+        for note in notes.iter().filter(|n| n.folder.is_empty()) {
+            let rel = note.rel_path.clone();
+            tree = tree.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .min_w_0()
+                    .min_h(px(38.0))
+                    .px_3()
+                    .rounded_lg()
+                    .child(icon(Icon::File, p.subtext, 16.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(14.0))
+                            .text_color(rgb(p.subtext))
+                            .child(note.title.clone()),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.drawer_open = false;
+                            this.tab = Tab::Notes;
+                            this.open_note(rel.clone());
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_row()
+            .bg(gpui::rgba(0x00000066))
+            .on_mouse_down(
+                MouseButton::Left,
                 cx.listener(|this, _ev, _window, cx| {
-                    this.folder = None;
                     this.drawer_open = false;
                     cx.notify();
                 }),
-            ));
-        for folder in self.vault.folders() {
-            let active = self.folder.as_deref() == Some(folder.as_str());
-            let picked = folder.clone();
-            drawer = drawer.child(tap(
-                folder,
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(288.0))
+                    .max_w(px(320.0))
+                    .h_full()
+                    .bg(rgb(p.surface))
+                    .border_r_1()
+                    .border_color(rgb(p.border))
+                    .on_mouse_down(MouseButton::Left, |_ev, _window, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_4()
+                            .min_h(px(APP_BAR_HEIGHT))
+                            .child(icon(Icon::Vault, p.accent, 20.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("MindVault"),
+                            )
+                            .child(icon_btn(
+                                Icon::SquarePen,
+                                p.text,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.drawer_open = false;
+                                    this.tab = Tab::Capture;
+                                    this.focus_field(Field::CaptureTitle);
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(tree)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_4()
+                            .py_2()
+                            .border_t_1()
+                            .border_color(rgb(p.border))
+                            .child(icon(Icon::Vault, p.subtext, 18.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(13.0))
+                                    .text_color(rgb(p.subtext))
+                                    .child(format!("{} notes · app-private vault", notes.len())),
+                            )
+                            .child(icon_btn(
+                                Icon::Settings,
+                                p.text,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.drawer_open = false;
+                                    this.tab = Tab::Settings;
+                                    this.unfocus();
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+            )
+    }
+
+    /// Right drawer: outline of the open note + backlinks.
+    fn render_right_drawer(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let headings: Vec<(usize, String)> = self
+            .editor
+            .text
+            .lines()
+            .filter_map(|line| {
+                let t = line.trim_start();
+                let level = t.chars().take_while(|c| *c == '#').count();
+                if (1..=6).contains(&level) && t[level..].starts_with(' ') {
+                    Some((level, t[level..].trim().to_string()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let title = self
+            .selected
+            .as_ref()
+            .and_then(|r| r.file_stem())
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let backlinks: Vec<_> = self
+            .vault
+            .notes()
+            .into_iter()
+            .filter(|n| {
+                Some(&n.rel_path) != self.selected.as_ref()
+                    && self
+                        .vault
+                        .read(&n.rel_path)
+                        .map(|b| b.contains(&title) && !title.is_empty())
+                        .unwrap_or(false)
+            })
+            .collect();
+        let mut panel = div()
+            .id("right-drawer")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .px_3()
+            .py_2()
+            .gap_1()
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(p.subtext))
+                    .py_1()
+                    .child("OUTLINE"),
+            );
+        if headings.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(rgb(p.subtext))
+                    .px_2()
+                    .py_1()
+                    .child("No headings in this note."),
+            );
+        }
+        for (level, text) in headings {
+            panel = panel.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(14.0))
+                    .pl(px(8.0 + 14.0 * (level - 1) as f32))
+                    .pr_2()
+                    .py_1()
+                    .child(text),
+            );
+        }
+        panel = panel.child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(p.subtext))
+                .pt_3()
+                .pb_1()
+                .child("BACKLINKS"),
+        );
+        if backlinks.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(rgb(p.subtext))
+                    .px_2()
+                    .py_1()
+                    .child("No notes link here yet."),
+            );
+        }
+        for note in backlinks {
+            let rel = note.rel_path.clone();
+            panel = panel.child(row_btn(
+                Icon::Link,
+                note.title.clone(),
                 p,
-                active,
+                false,
                 cx.listener(move |this, _ev, _window, cx| {
-                    this.folder = Some(picked.clone());
-                    this.drawer_open = false;
+                    this.right_drawer = false;
+                    this.open_note(rel.clone());
                     cx.notify();
                 }),
             ));
         }
-        drawer.child(
-            div()
-                .pt_4()
-                .text_size(px(12.0))
-                .text_color(rgb(p.subtext))
-                .child(
-                    "External vault folders (Android SAF / iCloud) are not \
-                     supported yet — notes live in the app-private vault.",
-                ),
-        )
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .bg(gpui::rgba(0x00000066))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.right_drawer = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(288.0))
+                    .max_w(px(320.0))
+                    .h_full()
+                    .bg(rgb(p.surface))
+                    .border_l_1()
+                    .border_color(rgb(p.border))
+                    .on_mouse_down(MouseButton::Left, |_ev, _window, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .px_4()
+                            .min_h(px(APP_BAR_HEIGHT))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(if title.is_empty() {
+                                        "Note".into()
+                                    } else {
+                                        title
+                                    }),
+                            )
+                            .child(icon_btn(
+                                Icon::X,
+                                p.text,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.right_drawer = false;
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(panel),
+            )
+    }
+
+    /// Pull-down / + quick switcher + command palette.
+    fn render_palette(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let results = self.vault.search(&self.search.text);
+        let query = if self.search.text.is_empty() && self.focus != Some(Field::Search) {
+            "Search notes or commands…".to_string()
+        } else {
+            self.search.with_caret()
+        };
+        let mut sheet = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_h(px(560.0))
+            .bg(rgb(p.surface))
+            .rounded_b(px(20.0))
+            .px_3()
+            .pt_3()
+            .pb_2()
+            .gap_1()
+            .on_mouse_down(MouseButton::Left, |_ev, _window, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .min_h(px(48.0))
+                    .rounded_lg()
+                    .bg(rgb(p.surface_high))
+                    .px_3()
+                    .child(icon(Icon::Search, p.subtext, 20.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(15.0))
+                            .child(query),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.focus_field(Field::Search);
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(row_btn(
+                Icon::Plus,
+                "New note",
+                p,
+                false,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.palette_open = false;
+                    this.tab = Tab::Capture;
+                    this.focus_field(Field::CaptureTitle);
+                    cx.notify();
+                }),
+            ))
+            .child(row_btn(
+                Icon::Settings,
+                "Settings",
+                p,
+                false,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.palette_open = false;
+                    this.tab = Tab::Settings;
+                    this.unfocus();
+                    cx.notify();
+                }),
+            ));
+        let mut results_div = div()
+            .id("palette-results")
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .min_h_0();
+        for note in results.into_iter().take(20) {
+            let rel = note.rel_path.clone();
+            results_div = results_div.child(row_btn(
+                Icon::File,
+                format!("{} · {}", note.title, note.display_folder()),
+                p,
+                false,
+                cx.listener(move |this, _ev, _window, cx| {
+                    this.tab = Tab::Notes;
+                    this.open_note(rel.clone());
+                    cx.notify();
+                }),
+            ));
+        }
+        sheet = sheet.child(results_div);
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .bg(gpui::rgba(0x00000066))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.palette_open = false;
+                    this.unfocus();
+                    cx.notify();
+                }),
+            )
+            .child(sheet)
+    }
+
+    /// Bottom action sheet behind the menu (dots) button.
+    fn render_sheet(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let dark = self.dark;
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_end()
+            .bg(gpui::rgba(0x00000066))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.sheet = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .bg(rgb(p.surface))
+                    .rounded_t(px(20.0))
+                    .px_3()
+                    .pt_2()
+                    .pb_3()
+                    .gap_1()
+                    .on_mouse_down(MouseButton::Left, |_ev, _window, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .mx_auto()
+                            .w(px(36.0))
+                            .h(px(4.0))
+                            .rounded_full()
+                            .bg(rgb(p.border)),
+                    )
+                    .child(row_btn(
+                        Icon::Notebook,
+                        "Notes",
+                        p,
+                        false,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.sheet = false;
+                            this.tab = Tab::Notes;
+                            this.selected = None;
+                            this.unfocus();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(row_btn(
+                        Icon::Search,
+                        "Search",
+                        p,
+                        false,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.sheet = false;
+                            this.tab = Tab::Search;
+                            this.selected = None;
+                            this.focus_field(Field::Search);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(row_btn(
+                        Icon::SquarePen,
+                        "Capture",
+                        p,
+                        false,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.sheet = false;
+                            this.tab = Tab::Capture;
+                            this.focus_field(Field::CaptureTitle);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(row_btn(
+                        Icon::PanelRight,
+                        "Outline & backlinks",
+                        p,
+                        false,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.sheet = false;
+                            this.right_drawer = true;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(row_btn(
+                        if dark { Icon::Sun } else { Icon::Moon },
+                        if dark { "Light theme" } else { "Dark theme" },
+                        p,
+                        false,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.dark = !this.dark;
+                            this.sheet = false;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(row_btn(
+                        Icon::Settings,
+                        "Settings",
+                        p,
+                        false,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.sheet = false;
+                            this.tab = Tab::Settings;
+                            this.unfocus();
+                            cx.notify();
+                        }),
+                    )),
+            )
     }
 
     fn render_note(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -544,20 +1335,22 @@ impl MindVaultApp {
                 cx.notify();
             }));
 
-        // Header: back / title / read-edit toggle (44pt targets).
+        // Header: back / title / edit-read / outline / menu (icon buttons).
         let editing = self.editing;
+        let menu_rel = rel.clone();
         pane = pane.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap_1()
                 .px_2()
                 .min_h(px(APP_BAR_HEIGHT))
-                .child(tap(
-                    "‹ Back",
-                    p,
-                    false,
+                .border_b_1()
+                .border_color(rgb(p.border))
+                .child(icon_btn(
+                    Icon::ChevronLeft,
+                    p.text,
                     cx.listener(|this, _ev, _window, cx| {
                         this.back();
                         cx.notify();
@@ -566,14 +1359,19 @@ impl MindVaultApp {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .truncate()
+                        .text_size(px(16.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
                 )
-                .child(tap(
-                    if editing { "Read" } else { "Edit" },
-                    p,
-                    editing,
+                .child(icon_btn(
+                    if editing {
+                        Icon::BookOpen
+                    } else {
+                        Icon::Pencil
+                    },
+                    if editing { p.accent } else { p.text },
                     cx.listener(|this, _ev, _window, cx| {
                         if this.editing {
                             this.save_editor();
@@ -583,6 +1381,22 @@ impl MindVaultApp {
                             this.editing = true;
                             this.focus_field(Field::Editor);
                         }
+                        cx.notify();
+                    }),
+                ))
+                .child(icon_btn(
+                    Icon::PanelRight,
+                    p.text,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.right_drawer = true;
+                        cx.notify();
+                    }),
+                ))
+                .child(icon_btn(
+                    Icon::Dots,
+                    p.text,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        this.menu_for = Some(menu_rel.clone());
                         cx.notify();
                     }),
                 )),
@@ -621,7 +1435,7 @@ impl MindVaultApp {
                 .py_3()
                 .flex()
                 .flex_col()
-                .gap_3();
+                .gap_2();
             for block in render_blocks(&body) {
                 scroll = scroll.child(self.render_block(block, p, size, cx));
             }
@@ -639,7 +1453,7 @@ impl MindVaultApp {
     ) -> Div {
         match block {
             RenderBlock::Heading { level, spans } => {
-                let scale = [1.9, 1.55, 1.3, 1.15, 1.05, 1.0][(level.clamp(1, 6) - 1) as usize];
+                let scale = [1.65, 1.4, 1.22, 1.1, 1.02, 1.0][(level.clamp(1, 6) - 1) as usize];
                 div().font_weight(FontWeight::BOLD).pt_2().child(inline(
                     &spans,
                     p,
@@ -663,7 +1477,14 @@ impl MindVaultApp {
                 .flex_row()
                 .gap_2()
                 .pl(px(16.0 * indent as f32))
-                .child(div().child("•"))
+                .child(
+                    div()
+                        .mt(px(9.0))
+                        .size(px(5.0))
+                        .rounded_full()
+                        .bg(rgb(p.subtext))
+                        .flex_none(),
+                )
                 .child(div().flex_1().child(inline(&spans, p, size, cx))),
             RenderBlock::Ordered {
                 indent,
@@ -689,11 +1510,19 @@ impl MindVaultApp {
                     .items_center()
                     .min_h(px(MIN_TARGET))
                     .pl(px(16.0 * indent as f32))
-                    .child(div().text_size(px(size * 1.15)).child(if checked {
-                        "[x]"
-                    } else {
-                        "[ ]"
-                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(20.0))
+                            .flex_none()
+                            .rounded(px(5.0))
+                            .border_1()
+                            .border_color(rgb(if checked { p.accent } else { p.subtext }))
+                            .when(checked, |d| d.bg(rgb(p.accent)))
+                            .when(checked, |d| d.child(icon(Icon::Check, 0xffffff, 14.0))),
+                    )
                     .child(div().flex_1().child(inline(&spans, p, size, cx)));
                 if checked {
                     d = d.text_color(rgb(p.subtext));
@@ -710,6 +1539,9 @@ impl MindVaultApp {
             RenderBlock::Code { language, code } => div()
                 .flex()
                 .flex_col()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
                 .rounded_lg()
                 .bg(rgb(p.surface))
                 .px_3()
@@ -731,6 +1563,9 @@ impl MindVaultApp {
             RenderBlock::Stub { label, source } => div()
                 .flex()
                 .flex_col()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
                 .rounded_lg()
                 .border_1()
                 .border_color(rgb(p.border))
@@ -843,7 +1678,7 @@ impl MindVaultApp {
                     .rounded_lg()
                     .bg(rgb(p.surface))
                     .px_3()
-                    .text_size(px(17.0))
+                    .text_size(px(16.0))
                     .child(title)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -862,7 +1697,7 @@ impl MindVaultApp {
                     .bg(rgb(p.surface))
                     .px_3()
                     .py_3()
-                    .child(div().text_size(px(16.0)).child(body))
+                    .child(div().text_size(px(15.0)).child(body))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _ev, _window, cx| {
@@ -871,35 +1706,51 @@ impl MindVaultApp {
                         }),
                     ),
             )
-            .child(tap(
-                "Save note",
-                p,
-                true,
-                cx.listener(|this, _ev, _window, cx| {
-                    let title = this.capture_title.text.clone();
-                    let body = this.capture_body.text.clone();
-                    match this.vault.create(&title, &body) {
-                        Ok(rel) => {
-                            this.capture_title.clear();
-                            this.capture_body.clear();
-                            this.unfocus();
-                            this.tab = Tab::Notes;
-                            this.open_note(rel);
-                            this.status = "Captured".into();
-                        }
-                        Err(err) => this.status = format!("Capture failed: {err}"),
-                    }
-                    cx.notify();
-                }),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .min_h(px(48.0))
+                    .rounded_lg()
+                    .bg(rgb(p.accent))
+                    .text_color(rgb(0xffffff))
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(icon(Icon::Check, 0xffffff, 18.0))
+                    .child("Save note")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            let title = this.capture_title.text.clone();
+                            let body = this.capture_body.text.clone();
+                            match this.vault.create(&title, &body) {
+                                Ok(rel) => {
+                                    this.capture_title.clear();
+                                    this.capture_body.clear();
+                                    this.unfocus();
+                                    this.tab = Tab::Notes;
+                                    this.open_note(rel);
+                                    this.status = "Captured".into();
+                                }
+                                Err(err) => this.status = format!("Capture failed: {err}"),
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            )
     }
 
     fn render_settings(&mut self, p: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let root = self.vault.root().display().to_string();
         let count = self.vault.notes().len();
+        let dark = self.dark;
         div()
             .id("settings-scroll")
             .flex_1()
+            .w_full()
             .min_w_0()
             .overflow_y_scroll()
             .px_4()
@@ -909,14 +1760,30 @@ impl MindVaultApp {
             .gap_3()
             .child(
                 div()
-                    .rounded_lg()
+                    .rounded(px(14.0))
                     .bg(rgb(p.surface))
-                    .px_3()
+                    .px_4()
                     .py_3()
                     .flex()
                     .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .gap_1()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Vault"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(icon(Icon::Vault, p.accent, 18.0))
+                            .child(
+                                div()
+                                    .text_size(px(15.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Vault"),
+                            ),
+                    )
                     .child(
                         div()
                             .text_size(px(13.0))
@@ -925,47 +1792,86 @@ impl MindVaultApp {
                     )
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(12.0))
                             .font_family("monospace")
                             .text_color(rgb(p.subtext))
                             .child(root),
                     ),
             )
-            .child(tap(
-                if self.dark {
-                    "Theme: Dark (tap for light)"
-                } else {
-                    "Theme: Light (tap for dark)"
-                },
-                p,
-                false,
-                cx.listener(|this, _ev, _window, cx| {
-                    this.dark = !this.dark;
-                    cx.notify();
-                }),
-            ))
             .child(
                 div()
-                    .rounded_lg()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .min_w_0()
+                    .min_h(px(52.0))
+                    .rounded(px(14.0))
+                    .bg(rgb(p.surface))
+                    .px_4()
+                    .child(icon(
+                        if dark { Icon::Moon } else { Icon::Sun },
+                        p.accent,
+                        20.0,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(15.0))
+                            .child(if dark {
+                                "Theme · Dark"
+                            } else {
+                                "Theme · Light"
+                            }),
+                    )
+                    .child(icon(Icon::ChevronRight, p.subtext, 18.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.dark = !this.dark;
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .rounded(px(14.0))
                     .border_1()
                     .border_color(rgb(p.border))
-                    .px_3()
+                    .px_4()
                     .py_3()
                     .flex()
                     .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .gap_1()
                     .child(
                         div()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Not yet on mobile"),
                     )
-                    .child(div().text_size(px(13.0)).text_color(rgb(p.subtext)).child(
-                        "External vault folders (Android SAF / iCloud), sync, \
-                         mermaid/table rendering, and attachments. The file \
-                         picker in gpui-mobile imports copies, so external \
-                         vaults wait for a real folder API rather than \
-                         pretending a copy is your vault.",
-                    )),
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(13.0))
+                            .text_color(rgb(p.subtext))
+                            .child(
+                                "External vault folders (Android SAF / iCloud), sync, \
+                                 mermaid/table rendering, and attachments. The file \
+                                 picker in gpui-mobile imports copies, so external \
+                                 vaults wait for a real folder API rather than \
+                                 pretending a copy is your vault.",
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -1016,7 +1922,8 @@ impl MindVaultApp {
                                 .truncate()
                                 .child(name),
                         )
-                        .child(tap(
+                        .child(row_btn(
+                            Icon::BookOpen,
                             "Open",
                             p,
                             false,
@@ -1025,7 +1932,8 @@ impl MindVaultApp {
                                 cx.notify();
                             }),
                         ))
-                        .child(tap(
+                        .child(row_btn(
+                            Icon::Pencil,
                             "Edit",
                             p,
                             false,
@@ -1036,35 +1944,25 @@ impl MindVaultApp {
                                 cx.notify();
                             }),
                         ))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .min_h(px(MIN_TARGET))
-                                .rounded_lg()
-                                .bg(rgb(p.surface))
-                                .text_color(rgb(p.danger))
-                                .child("Move to trash")
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _ev, _window, cx| {
-                                        match this.vault.trash(&trash_rel) {
-                                            Ok(()) => {
-                                                if this.selected.as_ref() == Some(&trash_rel) {
-                                                    this.selected = None;
-                                                }
-                                                this.status = "Moved to trash".into();
-                                            }
-                                            Err(err) => {
-                                                this.status = format!("Trash failed: {err}")
-                                            }
+                        .child(row_btn(
+                            Icon::Trash,
+                            "Move to trash",
+                            p,
+                            true,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                match this.vault.trash(&trash_rel) {
+                                    Ok(()) => {
+                                        if this.selected.as_ref() == Some(&trash_rel) {
+                                            this.selected = None;
                                         }
-                                        this.menu_for = None;
-                                        cx.notify();
-                                    }),
-                                ),
-                        ),
+                                        this.status = "Moved to trash".into();
+                                    }
+                                    Err(err) => this.status = format!("Trash failed: {err}"),
+                                }
+                                this.menu_for = None;
+                                cx.notify();
+                            }),
+                        )),
                 ),
         )
     }
@@ -1084,8 +1982,15 @@ impl Render for MindVaultApp {
         let mut root = div()
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
                 if ev.keystroke.key == "escape" {
-                    if this.drawer_open {
+                    if this.palette_open {
+                        this.palette_open = false;
+                        this.unfocus();
+                    } else if this.sheet {
+                        this.sheet = false;
+                    } else if this.drawer_open {
                         this.drawer_open = false;
+                    } else if this.right_drawer {
+                        this.right_drawer = false;
                     } else if this.menu_for.is_some() {
                         this.menu_for = None;
                     } else if this.focus.is_some() {
@@ -1096,6 +2001,29 @@ impl Render for MindVaultApp {
                     cx.notify();
                 }
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
+                    this.pull_start = Some((ev.position.x.as_f32(), ev.position.y.as_f32()));
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                // Pull-down from near the top opens the quick switcher.
+                if let Some((sx, sy)) = this.pull_start {
+                    let dx = (ev.position.x.as_f32() - sx).abs();
+                    let dy = ev.position.y.as_f32() - sy;
+                    if sy < 240.0 && dy > 90.0 && dx < dy * 0.6 && !this.palette_open {
+                        this.pull_start = None;
+                        this.palette_open = true;
+                        this.focus_field(Field::Search);
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _ev: &MouseUpEvent, _window, _cx| this.pull_start = None),
+            )
             .relative()
             .flex()
             .flex_col()
@@ -1108,7 +2036,7 @@ impl Render for MindVaultApp {
             root = root.child(div().w_full().h(px(safe.top)));
         }
 
-        // App bar (hidden while reading a note on phone; the note has its own).
+        // Top bar: drawer / title / search / new (note has its own header).
         if !phone_note {
             let title = match self.tab {
                 Tab::Notes => self
@@ -1119,50 +2047,60 @@ impl Render for MindVaultApp {
                 Tab::Capture => "Capture".to_string(),
                 Tab::Settings => "Settings".to_string(),
             };
-            let mut bar = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .min_h(px(APP_BAR_HEIGHT));
-            if self.tab == Tab::Notes {
-                bar = bar.child(tap(
-                    "Menu",
-                    p,
-                    self.drawer_open,
-                    cx.listener(|this, _ev, _window, cx| {
-                        this.drawer_open = !this.drawer_open;
-                        cx.notify();
-                    }),
-                ));
-            }
-            bar = bar.child(
+            root = root.child(
                 div()
-                    .flex_1()
-                    .text_size(px(19.0))
-                    .font_weight(FontWeight::BOLD)
-                    .truncate()
-                    .child(title),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .min_h(px(APP_BAR_HEIGHT))
+                    .child(icon_btn(
+                        Icon::Menu,
+                        p.text,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.drawer_open = true;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(17.0))
+                            .font_weight(FontWeight::BOLD)
+                            .child(title),
+                    )
+                    .child(icon_btn(
+                        Icon::Search,
+                        if self.tab == Tab::Search {
+                            p.accent
+                        } else {
+                            p.text
+                        },
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.tab = Tab::Search;
+                            this.selected = None;
+                            this.focus_field(Field::Search);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(icon_btn(
+                        Icon::SquarePen,
+                        p.text,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.tab = Tab::Capture;
+                            this.focus_field(Field::CaptureTitle);
+                            cx.notify();
+                        }),
+                    )),
             );
-            if self.tab == Tab::Notes {
-                bar = bar.child(tap(
-                    "+ New",
-                    p,
-                    false,
-                    cx.listener(|this, _ev, _window, cx| {
-                        this.tab = Tab::Capture;
-                        this.focus_field(Field::CaptureTitle);
-                        cx.notify();
-                    }),
-                ));
-            }
-            root = root.child(bar);
         }
 
-        // Search field.
         if self.tab == Tab::Search && !phone_note {
-            let query = if self.search.text.is_empty() && self.focus != Some(Field::Search) {
+            let empty = self.search.text.is_empty();
+            let query = if empty && self.focus != Some(Field::Search) {
                 "Search titles and notes…".to_string()
             } else {
                 self.search.with_caret()
@@ -1171,13 +2109,34 @@ impl Render for MindVaultApp {
                 div()
                     .mx_3()
                     .mb_2()
-                    .min_h(px(MIN_TARGET))
+                    .min_h(px(46.0))
                     .flex()
+                    .flex_row()
                     .items_center()
-                    .rounded_lg()
+                    .gap_2()
+                    .rounded(px(12.0))
                     .bg(rgb(p.surface))
                     .px_3()
-                    .child(query)
+                    .child(icon(Icon::Search, p.subtext, 18.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(15.0))
+                            .when(empty, |d| d.text_color(rgb(p.subtext)))
+                            .child(query),
+                    )
+                    .when(!empty, |d| {
+                        d.child(icon_btn(
+                            Icon::X,
+                            p.subtext,
+                            cx.listener(|this, _ev, _window, cx| {
+                                this.search.clear();
+                                cx.notify();
+                            }),
+                        ))
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _ev, _window, cx| {
@@ -1188,11 +2147,14 @@ impl Render for MindVaultApp {
             );
         }
 
-        // Body.
-        let mut body = div().flex().flex_row().flex_1().min_h(px(0.0)).min_w_0().overflow_hidden();
-        if self.drawer_open && self.tab == Tab::Notes && !phone_note {
-            body = body.child(self.render_drawer(p, cx));
-        }
+        let mut body = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w_0()
+            .w_full()
+            .overflow_hidden();
         match self.tab {
             Tab::Notes | Tab::Search => {
                 if mode == LayoutMode::TwoPane {
@@ -1220,64 +2182,154 @@ impl Render for MindVaultApp {
         if !self.status.is_empty() {
             root = root.child(
                 div()
-                    .px_4()
+                    .mx_auto()
+                    .mb_2()
+                    .px_3()
                     .py_1()
+                    .rounded_full()
+                    .bg(rgb(p.surface_high))
                     .text_size(px(12.0))
                     .text_color(rgb(p.subtext))
                     .child(self.status.clone()),
             );
         }
 
-        // Bottom nav, hidden while the keyboard is up (the keyboard inset
-        // below takes its place so content is never covered).
-        if keyboard <= 0.0 {
-            let mut nav = div()
+        // Editor toolbar above the keyboard while editing; otherwise the
+        // Obsidian-style icon bottom bar: back, forward, + circle, tabs, menu.
+        if self.editing && show_note {
+            let tools: [(Icon, &str); 9] = [
+                (Icon::Bold, "**"),
+                (Icon::Italic, "*"),
+                (Icon::Strike, "~~"),
+                (Icon::Code, "`"),
+                (Icon::Heading, "\n## "),
+                (Icon::List, "\n- "),
+                (Icon::ListChecks, "\n- [ ] "),
+                (Icon::Quote, "\n> "),
+                (Icon::Link, "[]()"),
+            ];
+            let mut bar = div()
+                .id("editor-toolbar")
                 .flex()
                 .flex_row()
-                .h(px(BOTTOM_NAV_HEIGHT))
+                .items_center()
+                .gap_1()
+                .px_2()
+                .h(px(48.0))
+                .overflow_x_scroll()
                 .bg(rgb(p.surface))
                 .border_t_1()
                 .border_color(rgb(p.border));
-            for (tab, label) in [
-                (Tab::Notes, "Notes"),
-                (Tab::Search, "Search"),
-                (Tab::Capture, "Capture"),
-                (Tab::Settings, "Settings"),
-            ] {
-                let active = self.tab == tab;
-                nav = nav.child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .min_h(px(MIN_TARGET))
-                        .text_size(px(14.0))
-                        .font_weight(if active {
-                            FontWeight::BOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(rgb(if active { p.accent } else { p.subtext }))
-                        .child(label)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _ev, _window, cx| {
-                                this.tab = tab;
-                                this.menu_for = None;
-                                if tab == Tab::Search {
-                                    this.focus_field(Field::Search);
-                                } else if tab == Tab::Capture {
-                                    this.focus_field(Field::CaptureTitle);
-                                } else {
-                                    this.unfocus();
-                                }
-                                cx.notify();
-                            }),
-                        ),
-                );
+            for (ic, snippet) in tools {
+                bar = bar.child(icon_btn(
+                    ic,
+                    p.text,
+                    cx.listener(move |this, _ev, _window, cx| {
+                        this.editor.insert(snippet);
+                        this.save_editor();
+                        cx.notify();
+                    }),
+                ));
             }
-            root = root.child(nav);
+            bar = bar.child(icon_btn(
+                Icon::Check,
+                p.accent,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.save_editor();
+                    this.editing = false;
+                    this.unfocus();
+                    cx.notify();
+                }),
+            ));
+            root = root.child(bar);
+        } else if keyboard <= 0.0 {
+            let can_back = self.can_back();
+            let can_fwd = self.can_forward();
+            let tabs = self.history.len().max(1);
+            root = root.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .h(px(BOTTOM_NAV_HEIGHT))
+                    .px_4()
+                    .bg(rgb(p.surface))
+                    .border_t_1()
+                    .border_color(rgb(p.border))
+                    .child(icon_btn(
+                        Icon::ChevronLeft,
+                        if can_back { p.text } else { p.border },
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.back();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(icon_btn(
+                        Icon::ChevronRight,
+                        if can_fwd { p.text } else { p.border },
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.forward();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(46.0))
+                            .rounded_full()
+                            .bg(rgb(p.accent))
+                            .child(icon(Icon::Plus, 0xffffff, 24.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.palette_open = true;
+                                    this.focus_field(Field::Search);
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(MIN_TARGET))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(26.0))
+                                    .rounded(px(7.0))
+                                    .border_2()
+                                    .border_color(rgb(p.text))
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(tabs.to_string()),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.tab = Tab::Notes;
+                                    this.selected = None;
+                                    this.editing = false;
+                                    this.unfocus();
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(icon_btn(
+                        Icon::Dots,
+                        p.text,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.sheet = true;
+                            cx.notify();
+                        }),
+                    )),
+            );
         }
 
         let obstruction = bottom_obstruction(safe.bottom, keyboard);
@@ -1285,6 +2337,18 @@ impl Render for MindVaultApp {
             root = root.child(div().w_full().h(px(obstruction)));
         }
 
+        if self.drawer_open {
+            root = root.child(self.render_drawer(p, cx));
+        }
+        if self.right_drawer {
+            root = root.child(self.render_right_drawer(p, cx));
+        }
+        if self.palette_open {
+            root = root.child(self.render_palette(p, cx));
+        }
+        if self.sheet {
+            root = root.child(self.render_sheet(p, cx));
+        }
         if let Some(menu) = self.render_menu(p, cx) {
             root = root.child(menu);
         }
