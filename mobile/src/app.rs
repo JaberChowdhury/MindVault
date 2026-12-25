@@ -15,7 +15,7 @@ use crate::markdown_view::{RenderBlock, Span, plain, render_blocks};
 use crate::text_buffer::TextBuffer;
 use crate::vault::{NoteMeta, Vault};
 use gpui::{
-    Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PinchEvent, Svg, Window, div, prelude::*, px, rgb, svg,
 };
 use std::cell::RefCell;
@@ -123,6 +123,7 @@ pub struct MindVaultApp {
     sheet: bool,
     palette_open: bool,
     pull_start: Option<(f32, f32)>,
+    root_focus: Option<FocusHandle>,
 }
 
 impl MindVaultApp {
@@ -152,6 +153,7 @@ impl MindVaultApp {
             sheet: false,
             palette_open: false,
             pull_start: None,
+            root_focus: None,
         }
     }
 
@@ -412,7 +414,7 @@ fn icon(icon: Icon, color: u32, size: f32) -> Svg {
          stroke-linejoin='round'>{}</svg>",
         icon_paths(icon)
     );
-    svg().data(doc.as_bytes()).size(px(size)).flex_none()
+    svg().data(doc.as_bytes()).size(px(size)).flex_none().text_color(rgb(color))
 }
 
 /// Icon-only 44pt button.
@@ -1979,7 +1981,15 @@ impl Render for MindVaultApp {
         let show_note = self.selected.is_some() && matches!(self.tab, Tab::Notes | Tab::Search);
         let phone_note = show_note && mode == LayoutMode::Phone;
 
+        let root_focus = self
+            .root_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        if !root_focus.is_focused(window) {
+            window.focus(&root_focus, cx);
+        }
         let mut root = div()
+            .track_focus(&root_focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
                 if ev.keystroke.key == "escape" {
                     if this.palette_open {
