@@ -44,20 +44,6 @@ Roadmap: "Web version — WASM editor/markdown". Two candidate shapes:
     page footer discloses this divergence. Note content is
     HTML-escaped before any transform, and the embedded JSON is
     `</script>`-escaped, so a hostile note cannot script the page.
-- **WASM markdown core spike** (`web/`, standalone crate, not a
-  workspace member): `pulldown-cmark` (already a desktop dep) →
-  `wasm32-unknown-unknown`, raw C ABI (`mv_alloc`/`mv_render`/
-  `mv_result_len`/`mv_free`), no wasm-bindgen, raw HTML escaped.
-  `web/index.html` is a minimal editor shell over it. Verified
-  2026-12-22: native tests pass, release `.wasm` is 226,015 bytes,
-  and the artifact renders correctly under Node's WebAssembly
-  runtime (raw HTML escaped).
-  `web/build.sh` builds and copies the `.wasm`. This proves the
-  rendering core is portable; it is **not yet wired into the
-  generated web app** (that needs the export to embed a prebuilt
-  `.wasm` as base64 — a release-pipeline decision, since the
-  desktop binary would then carry/ship the artifact).
-
 ## Web viewer (in-app) — decision implemented earlier, re-verified
 
 `context/web-viewer-decision.md` (Wave 10) already implemented the
@@ -77,7 +63,5 @@ logins, overlay pane not a tab, heuristic extraction).
   browser-local. Multi-device editing is the sync worker's story.
 - No WYSIWYG/live-preview editor in the browser — textarea +
   preview. The GPUI editor core is not WASM-portable as vendored.
-- Embedding the WASM renderer into the generated file (replacing
-  the JS subset) once a prebuilt artifact can ship with releases.
 - File System Access API write-back to the vault folder
   (Chromium-only; would make download/replace unnecessary there).
