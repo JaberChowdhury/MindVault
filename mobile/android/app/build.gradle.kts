@@ -13,7 +13,8 @@ android {
         versionCode = 7
         versionName = "0.0.7"
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            // arm64 for real phones, x86_64 for the emulator.
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
         manifestPlaceholders["nativeLibraryName"] = "mindvault_mobile"
     }
