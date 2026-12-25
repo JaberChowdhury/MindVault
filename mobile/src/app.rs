@@ -15,8 +15,8 @@ use crate::markdown_view::{RenderBlock, Span, plain, render_blocks};
 use crate::text_buffer::TextBuffer;
 use crate::vault::{NoteMeta, Vault};
 use gpui::{
-    Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PinchEvent, Svg, Window, div, prelude::*, px, rgb, svg,
+    Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PinchEvent, Svg, Window, div, prelude::*, px, rgb, svg,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -414,7 +414,11 @@ fn icon(icon: Icon, color: u32, size: f32) -> Svg {
          stroke-linejoin='round'>{}</svg>",
         icon_paths(icon)
     );
-    svg().data(doc.as_bytes()).size(px(size)).flex_none().text_color(rgb(color))
+    svg()
+        .data(doc.as_bytes())
+        .size(px(size))
+        .flex_none()
+        .text_color(rgb(color))
 }
 
 /// Icon-only 44pt button.
@@ -665,12 +669,18 @@ impl MindVaultApp {
                         MouseButton::Left,
                         cx.listener(move |this, _ev: &MouseUpEvent, _window, cx| {
                             if let Some(press) = this.press.take() {
+                                let held = press.at.elapsed().as_millis() as u64;
                                 if press.rel == rel_up
                                     && !press.long_fired
-                                    && !is_long_press(
-                                        press.at.elapsed().as_millis() as u64,
-                                        press.moved,
-                                    )
+                                    && is_long_press(held, press.moved)
+                                {
+                                    // Timer didn't fire while held (executor
+                                    // may not tick mid-touch): still show
+                                    // the menu on release.
+                                    this.menu_for = Some(rel_up.clone());
+                                } else if press.rel == rel_up
+                                    && !press.long_fired
+                                    && !is_long_press(held, press.moved)
                                     && press.moved <= 10.0
                                 {
                                     this.open_note(rel_up.clone());
@@ -688,6 +698,9 @@ impl MindVaultApp {
     /// Left drawer: file-explorer tree (folders with their notes), vault
     /// name + settings gear pinned at the bottom, Obsidian-style.
     fn render_drawer(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        // Absolute overlays start at y=0, under the status bar: pad by the
+        // safe-area top so headers don't collide with the clock/icons.
+        let safe = self.safe_area();
         let notes = self.vault.notes();
         let mut tree = div()
             .id("drawer-tree")
@@ -837,6 +850,8 @@ impl MindVaultApp {
                     .w(px(288.0))
                     .max_w(px(320.0))
                     .h_full()
+                    .pt(px(safe.top))
+                    .pb(px(safe.bottom))
                     .bg(rgb(p.surface))
                     .border_r_1()
                     .border_color(rgb(p.border))
@@ -907,6 +922,7 @@ impl MindVaultApp {
 
     /// Right drawer: outline of the open note + backlinks.
     fn render_right_drawer(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let safe = self.safe_area();
         let headings: Vec<(usize, String)> = self
             .editor
             .text
@@ -1035,6 +1051,8 @@ impl MindVaultApp {
                     .w(px(288.0))
                     .max_w(px(320.0))
                     .h_full()
+                    .pt(px(safe.top))
+                    .pb(px(safe.bottom))
                     .bg(rgb(p.surface))
                     .border_l_1()
                     .border_color(rgb(p.border))
@@ -1074,6 +1092,7 @@ impl MindVaultApp {
 
     /// Pull-down / + quick switcher + command palette.
     fn render_palette(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let safe = self.safe_area();
         let results = self.vault.search(&self.search.text);
         let query = if self.search.text.is_empty() && self.focus != Some(Field::Search) {
             "Search notes or commands…".to_string()
@@ -1088,7 +1107,7 @@ impl MindVaultApp {
             .bg(rgb(p.surface))
             .rounded_b(px(20.0))
             .px_3()
-            .pt_3()
+            .pt(px(12.0 + safe.top))
             .pb_2()
             .gap_1()
             .on_mouse_down(MouseButton::Left, |_ev, _window, cx| cx.stop_propagation())
@@ -2007,6 +2026,11 @@ impl Render for MindVaultApp {
                         this.unfocus();
                     } else if this.selected.is_some() {
                         this.back();
+                    } else if this.tab != Tab::Notes {
+                        // Search/Capture/Settings: system back returns to
+                        // the note list instead of dead-ending (emulator
+                        // verify 2026-12-25: back on Search did nothing).
+                        this.tab = Tab::Notes;
                     }
                     cx.notify();
                 }
