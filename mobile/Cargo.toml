@@ -25,6 +25,11 @@ gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "a6d
 # painting layer. Verified with `cargo tree` (see mobile/README.md).
 markdown = { package = "bezel-markdown", path = "../crates/markdown", default-features = false }
 log = "0.4"
+# Material 3 dynamic color (seed schemes, color roles, state-layer blends)
+# from gpui-kit-material. The component crate itself targets gpui-kit 1.x
+# (gpui-fast/gpui-pre types), which cannot compose into gpui 0.3.0 +
+# gpui-mobile's element tree; its color crate is GPUI-free and compatible.
+gpui-kit-material-color = { version = "0.1.1", default-features = false, features = ["dynamic"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6.1", features = ["native-activity"] }
