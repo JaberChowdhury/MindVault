@@ -37,6 +37,8 @@ banner shows them under "What's new".
 - **mobile:** real long-press menu via GPUI gesture, occluded backdrop, themed status bar (`fb78e79`)
 - **mermaid:** editor preview fits pane, centered, clipped (`da4b3ac`)
 - **i18n,diagnostics:** sync tab strings all locales; serialize last-error tests (`19f343d`)
+- **mobile:** settings cards do not shrink/clip in scroll (`a13e5fd`)
+- **mobile:** pair over live session, one-shot Done rejected by live server (`b48fe19`)
 
 ### Chores
 
@@ -47,6 +49,7 @@ banner shows them under "What's new".
 - **release:** v0.0.7 changelog with mobile port (`dec3e22`)
 - **release:** v0.0.7 changelog final (`a800c65`)
 - **release:** v0.0.7 changelog final (`4686430`)
+- **release:** v0.0.7 changelog with i18n fix (`42b2f90`)
 
 ## [0.0.6] - 2026-12-24
 
