@@ -14,15 +14,27 @@ banner shows them under "What's new".
 
 ## [0.0.7] - 2026-12-25
 
+### Features
+
+- **mobile:** isolated Android/iOS port on gpui 0.3 + gpui-mobile (`be48dd6`)
+- **mobile:** Obsidian-style UI - vector icons, explorer drawer, icon bottom bar, palette, editor toolbar (`c22cf10`)
+
 ### Bug fixes
 
 - **svg:** theme-adaptive monochrome paint, PDF vector for inline/embed/wikilink (`6a0eb36`)
 - **responsive:** compact breakpoints for low-res/old-aspect laptops (`37029a4`)
+- **mobile:** don't package duplicate gpui .so, strip debug APK (`ea4f0f0`)
+- **mobile:** release native lib + strip dev debuginfo, APK 831MB->installable (`ed08d3a`)
+- **mobile:** package x86_64 native lib for emulator (`486345f`)
+- **mobile:** system back navigates in-app, constrain card/text overflow, ascii glyphs (`74852bb`)
+- **mobile:** paint svg icons (text_color) and focus root so system back reaches escape handler (`9380ac4`)
+- **mobile:** back from Search/Capture/Settings, overlay safe-area, long-press menu on release (`1c6e200`)
 
 ### Chores
 
 - **release:** v0.0.7 (`649fb87`)
 - **release:** v0.0.7 changelog (`f5e4ddc`)
+- **release:** v0.0.7 changelog with responsive fix (`87516df`)
 
 ## [0.0.6] - 2026-12-24
 
