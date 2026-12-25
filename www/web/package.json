@@ -1,0 +1,14 @@
+{
+  "dependencies": {
+    "astro": "^7.5.3"
+  },
+  "name": "mindvault-website",
+  "private": true,
+  "scripts": {
+    "build": "astro build",
+    "dev": "astro dev",
+    "preview": "astro preview"
+  },
+  "type": "module",
+  "version": "0.0.7"
+}
