@@ -52,6 +52,23 @@ public class GpuiInputActivity extends NativeActivity {
         if (manager != null) manager.addAccessibilityStateChangeListener(a11yListener);
     }
 
+    /** System back (gesture or button) must navigate in-app, not finish the
+     *  activity. Swallow it here; the native side receives KEYCODE_BACK via
+     *  the input queue, which gpui-mobile maps to the escape keystroke. */
+    private boolean forwardingBack;
+    @Override public void onBackPressed() {
+        if (forwardingBack) return; // synthetic UP re-enters here; drop it
+        forwardingBack = true;
+        try {
+            dispatchKeyEvent(new android.view.KeyEvent(
+                    android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK));
+            dispatchKeyEvent(new android.view.KeyEvent(
+                    android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK));
+        } finally {
+            forwardingBack = false;
+        }
+    }
+
     @Override protected void onDestroy() {
         if (a11yHost != null && a11yHostLayout != null) {
             ViewTreeObserver observer = a11yHost.getViewTreeObserver();
