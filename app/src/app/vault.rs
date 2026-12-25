@@ -1547,6 +1547,7 @@ impl NotesApp {
             .border_1()
             .border_color(theme.border)
             .bg(theme.modal_bg())
+            .shadow_lg()
             .p(px(20.0))
             .flex()
             .flex_col()

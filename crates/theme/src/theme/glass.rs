@@ -123,9 +123,18 @@ impl Theme {
     /// Opaque modal card fill. `surface_overlay` is a glass plate
     /// (alpha < 1 in glass themes) — painting a dialog card with it
     /// lets editor text ghost through (MD, 2026-12-22). Modals are
-    /// solid plates over the scrim, like Settings.
+    /// solid plates over the scrim, like Settings. The raw overlay
+    /// tone sits far above the near-black app in dark families
+    /// (washed flat light-grey, MD 2026-12-25), so pull it halfway
+    /// back toward the app background: still an elevated plate
+    /// above `bg`/`surface`, but with depth against the scrim.
+    /// Light families keep most of their white plate.
     pub fn modal_bg(&self) -> Hsla {
-        self.surface_overlay.alpha(1.0)
+        let t = match self.appearance {
+            Appearance::Dark => 0.55,
+            Appearance::Light => 0.25,
+        };
+        color::mix_oklab(self.surface_overlay, self.bg, t).alpha(1.0)
     }
 
     /// The standard modal backdrop — see [`scrim`](crate::paint::scrim).

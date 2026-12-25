@@ -117,9 +117,10 @@ pub fn card(theme: &Theme) -> Div {
         .gap(px(0.0))
         .rounded(px(theme::corner::radius(RADIUS)))
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.border_strong)
         .overflow_hidden()
         .bg(theme.modal_bg())
+        .shadow_lg()
 }
 
 /// Full-window scrim backdrop centering the card. Caller attaches
