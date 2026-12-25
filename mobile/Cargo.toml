@@ -33,6 +33,12 @@ android_logger = "0.15"
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 
+# Debug .so is ~460MB unstripped (gpui+wgpu debuginfo) and AGP cannot
+# strip it without ndk.dir; strip debuginfo even in dev so any APK built
+# from a debug native lib stays installable. Ship builds use --release.
+[profile.dev]
+strip = "debuginfo"
+
 [profile.release]
 opt-level = "z"
 lto = "thin"
