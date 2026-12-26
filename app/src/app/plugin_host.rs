@@ -126,6 +126,15 @@ impl NotesApp {
                 }
             }
         }
+        if let Some(edit) = effects.editor_edit {
+            // Plugin editor edit (mindvault.editor.*): splice the
+            // host's minimal diff into the live buffer, one undo
+            // step, selection where the plugin left it. The
+            // snapshot was taken immediately before the command
+            // ran, so the range is in current body coordinates.
+            let select = edit.selection_start..edit.selection_end;
+            self.apply_source_splice(edit.range_start, edit.range_end, &edit.text, select, cx);
+        }
         if show_notices {
             if let Some(notice) = effects.notices.last() {
                 self.show_notice(notice.clone(), cx);
@@ -158,6 +167,20 @@ impl NotesApp {
         self.plugins.set_active_note(active);
     }
 
+    /// Snapshot the active editor (body + selection) for
+    /// `mindvault.editor.*`, in the same coordinate space
+    /// `apply_source_splice` edits.
+    pub(super) fn sync_plugin_editor(&mut self, cx: &Context<Self>) {
+        let snapshot =
+            self.selection_range(cx)
+                .map(|(_, source, low, high)| crate::plugins::EditorSnapshot {
+                    source,
+                    selection_start: low,
+                    selection_end: high,
+                });
+        self.plugins.set_editor_snapshot(snapshot);
+    }
+
     pub(crate) fn run_plugin_command(
         &mut self,
         plugin_id: &str,
@@ -165,6 +188,7 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         self.sync_plugin_active_note(cx);
+        self.sync_plugin_editor(cx);
         let (effects, result) = self.plugins.run_command(plugin_id, command_id);
         self.apply_plugin_effects(effects, cx, true);
         if let Err(error) = result {
@@ -742,6 +766,7 @@ impl NotesApp {
                 download_url: "https://plugins.example.com/word-count.zip".to_string(),
                 permissions: vec![
                     Permission::ReadNotes,
+                    Permission::EditorWrite,
                     Permission::Commands,
                     Permission::Ribbon,
                     Permission::Settings,

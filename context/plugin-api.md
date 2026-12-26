@@ -78,8 +78,9 @@ anyway so registrations match).
 
 | Permission | Gates |
 |---|---|
-| `read-notes` | `vault.listNotes()`, `vault.readNote()`, `workspace.activeNote()` |
+| `read-notes` | `vault.listNotes()`, `vault.readNote()`, `workspace.activeNote()`, `editor.getSelection()`, `editor.getValue()`, `editor.getCursor()` |
 | `write-notes` | `vault.writeNote()`, `vault.createNote()`, `vault.appendNote()` |
+| `editor-write` | `editor.insertAtCursor()`, `editor.replaceSelection()`, `editor.setCursor()`, `editor.setSelection()` — live-buffer edits, one undo step (2026-12-26, see `context/plugin-system-spike.md`) |
 | `commands` | `commands.register()` |
 | `ribbon` | `ribbon.add()` |
 | `settings` | `settings.register()`, `settings.get()`, `settings.set()` |
@@ -211,9 +212,10 @@ Surface:
   log in Settings.
 
 Deliberately absent in v1: timers, async/Promises across the host
-boundary (callbacks are synchronous), DOM/panels, editor extensions
-(caret/selection), events (file-opened etc.), network, clipboard,
-shell. Each is a v2 candidate behind the same capability model;
+boundary (callbacks are synchronous), DOM/panels, events
+(file-opened etc.), network, clipboard, shell. (Editor
+caret/selection access landed 2026-12-26 as `mindvault.editor.*`
+under `editor-write`; author reference in `docs/plugin-api.md`.) Each is a v2 candidate behind the same capability model;
 panels specifically wait for a declarative element-tree protocol so
 plugins still never paint GPUI directly.
 

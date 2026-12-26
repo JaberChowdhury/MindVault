@@ -1836,7 +1836,10 @@ impl NotesApp {
 
     /// Active note + body + selection byte range on the markdown
     /// source (the `insert_text_at_caret` mapping).
-    fn selection_range(&self, cx: &Context<Self>) -> Option<(usize, String, usize, usize)> {
+    pub(super) fn selection_range(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(usize, String, usize, usize)> {
         let note = self.active_note()?;
         let open = self.open.get(&note)?;
         let document = open.document.clone();

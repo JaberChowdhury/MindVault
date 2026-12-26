@@ -6238,9 +6238,10 @@ fn plugin_card(
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.warning)
                 .child(
-                    "Obsidian plugin, run through the compatibility shim: commands, ribbon, \
-                     notices, code-block processors and saved data map onto MindVault's \
-                     sandboxed API; DOM, views, editor extensions and network do not. \
+                    "Obsidian plugin, run through the compatibility shim: commands \
+                     (including editor commands), ribbon, notices, code-block processors \
+                     and saved data map onto MindVault's sandboxed API; DOM, views, \
+                     CodeMirror editor extensions and network do not. \
                      The permissions below are the shim's surface, each revocable.",
                 ),
         );

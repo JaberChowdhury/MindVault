@@ -5,12 +5,16 @@
 // host, with a postlude that instantiates the exported Plugin
 // subclass. It implements the subset of the Obsidian API that maps
 // honestly onto MindVault's capability-gated `mindvault.*` API:
-// commands, ribbon icons, notices, markdown code-block processors,
-// saved data, and vault reads/writes of markdown notes.
+// commands (plain, editorCallback, checkCallback,
+// editorCheckCallback), ribbon icons, notices, markdown code-block
+// processors, saved data, vault reads/writes of markdown notes, and
+// the active editor (getValue/getSelection/replaceSelection/
+// getCursor/setCursor/setSelection/getLine/replaceRange — over the
+// note body; frontmatter is not part of the editor value here).
 //
 // Everything else either throws a named error or logs and no-ops —
-// never a silent fake. There is no DOM, no Electron, no Node, no
-// network, and no editor access, because the host has none to give.
+// never a silent fake. There is no DOM, no Electron, no Node, and
+// no network, because the host has none to give.
 // The feasibility record is context/obsidian-compat.md.
 //
 // The host substitutes __MV_MANIFEST_ID__ / __MV_MANIFEST_NAME__
@@ -294,6 +298,121 @@ const __mvObsidian = (() => {
   class SuggestModal extends Modal {}
   class FuzzySuggestModal extends Modal {}
 
+  // The host editor API speaks byte offsets into the note body;
+  // JS strings index UTF-16 code units. Convert by walking code
+  // points and counting UTF-8 bytes (no TextEncoder in QuickJS).
+  function utf8Length(text) {
+    let bytes = 0;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0);
+      bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    }
+    return bytes;
+  }
+  function byteOffsetToIndex(text, byteOffset) {
+    let bytes = 0;
+    let index = 0;
+    for (const ch of text) {
+      if (bytes >= byteOffset) break;
+      bytes += utf8Length(ch);
+      index += ch.length;
+    }
+    return index;
+  }
+  // Obsidian EditorPosition {line, ch} -> host byte offset.
+  function positionToByteOffset(text, pos) {
+    const lines = text.split("\n");
+    const line = Math.max(0, Math.min(pos && pos.line | 0, lines.length - 1));
+    let index = 0;
+    for (let i = 0; i < line; i++) index += lines[i].length + 1;
+    index += Math.max(0, Math.min(pos && pos.ch | 0, lines[line].length));
+    return utf8Length(text.slice(0, index));
+  }
+
+  // An Obsidian Editor over mindvault.editor.*. Every method goes
+  // back to the host working copy, so reads after a write in the
+  // same command see the write. Returns null when no note is open.
+  function makeEditor() {
+    if (mindvault.editor.getValue() === null) return null;
+    const editor = {
+      getValue() {
+        return mindvault.editor.getValue() || "";
+      },
+      getSelection() {
+        return mindvault.editor.getSelection() || "";
+      },
+      somethingSelected() {
+        return editor.getSelection().length > 0;
+      },
+      replaceSelection(text) {
+        mindvault.editor.replaceSelection(String(text == null ? "" : text));
+      },
+      getCursor() {
+        const cursor = mindvault.editor.getCursor();
+        return cursor ? { line: cursor.line, ch: cursor.ch } : { line: 0, ch: 0 };
+      },
+      setCursor(pos) {
+        mindvault.editor.setCursor(positionToByteOffset(editor.getValue(), pos));
+      },
+      setSelection(anchor, head) {
+        const text = editor.getValue();
+        mindvault.editor.setSelection(
+          positionToByteOffset(text, anchor),
+          positionToByteOffset(text, head || anchor)
+        );
+      },
+      getLine(line) {
+        const lines = editor.getValue().split("\n");
+        return line >= 0 && line < lines.length ? lines[line] : "";
+      },
+      lineCount() {
+        return editor.getValue().split("\n").length;
+      },
+      lastLine() {
+        return editor.lineCount() - 1;
+      },
+      getRange(from, to) {
+        const text = editor.getValue();
+        const start = byteOffsetToIndex(text, positionToByteOffset(text, from));
+        const end = byteOffsetToIndex(text, positionToByteOffset(text, to));
+        return text.slice(Math.min(start, end), Math.max(start, end));
+      },
+      replaceRange(text, from, to) {
+        const value = editor.getValue();
+        const start = positionToByteOffset(value, from);
+        const end = to ? positionToByteOffset(value, to) : start;
+        mindvault.editor.setSelection(start, end);
+        mindvault.editor.replaceSelection(String(text == null ? "" : text));
+      },
+      getDoc() {
+        return editor;
+      },
+      focus() {},
+      blur() {},
+      refresh() {},
+      scrollIntoView() {},
+      transaction() {
+        unsupported("editor.transaction");
+      },
+      processLines() {
+        unsupported("editor.processLines");
+      },
+    };
+    return editor;
+  }
+
+  class MarkdownView extends Component {
+    constructor() {
+      super();
+      this.editor = makeEditor();
+      const active = mindvault.workspace.activeNote();
+      this.file = active && active.path ? new TFile(active.path) : null;
+    }
+    getViewType() {
+      return "markdown";
+    }
+  }
+
   const __mvApp = {
     vault: {
       getMarkdownFiles() {
@@ -373,8 +492,20 @@ const __mvObsidian = (() => {
         const active = mindvault.workspace.activeNote();
         return active && active.path ? new TFile(active.path) : null;
       },
-      getActiveViewOfType() {
+      getActiveViewOfType(type) {
+        if (type === MarkdownView && mindvault.editor.getValue() !== null) {
+          return new MarkdownView();
+        }
         return null;
+      },
+      get activeEditor() {
+        const editor = makeEditor();
+        if (!editor) return null;
+        const active = mindvault.workspace.activeNote();
+        return {
+          editor: editor,
+          file: active && active.path ? new TFile(active.path) : null,
+        };
       },
       getLeaf() {
         unsupported("workspace leaves/views");
@@ -457,17 +588,57 @@ const __mvObsidian = (() => {
       }
     }
     addCommand(command) {
-      if (!command || !command.id || typeof command.callback !== "function") {
+      if (!command || !command.id) {
+        console.warn("MindVault shim: addCommand without an id is skipped");
+        return command;
+      }
+      // Plain, editor, and check callbacks all register. Check
+      // callbacks cannot gate palette visibility here (the host
+      // palette lists every registered command), so they are
+      // invoked with checking=false when the command runs, which
+      // is the half that does the work; an editor command run
+      // with no note open says so instead of failing obscurely.
+      let run = null;
+      if (typeof command.editorCallback === "function") {
+        run = () => {
+          const editor = makeEditor();
+          if (!editor) {
+            new Notice("Open a note first");
+            return;
+          }
+          const active = mindvault.workspace.activeNote();
+          command.editorCallback(editor, {
+            file: active && active.path ? new TFile(active.path) : null,
+          });
+        };
+      } else if (typeof command.editorCheckCallback === "function") {
+        run = () => {
+          const editor = makeEditor();
+          if (!editor) {
+            new Notice("Open a note first");
+            return;
+          }
+          const active = mindvault.workspace.activeNote();
+          command.editorCheckCallback(false, editor, {
+            file: active && active.path ? new TFile(active.path) : null,
+          });
+        };
+      } else if (typeof command.checkCallback === "function") {
+        run = () => command.checkCallback(false);
+      } else if (typeof command.callback === "function") {
+        run = () => command.callback();
+      }
+      if (!run) {
         console.warn(
-          "MindVault shim: only commands with a plain callback are supported; " +
-            "editorCallback/checkCallback commands are skipped"
+          "MindVault shim: command " + command.id +
+            " has no callback/editorCallback/checkCallback; skipped"
         );
         return command;
       }
       mindvault.commands.register({
         id: slug(command.id),
         title: String(command.name || command.id),
-        callback: () => command.callback(),
+        callback: run,
       });
       return command;
     }
@@ -589,6 +760,7 @@ const __mvObsidian = (() => {
     TFolder,
     TAbstractFile,
     Component,
+    MarkdownView,
     Modal,
     SuggestModal,
     FuzzySuggestModal,

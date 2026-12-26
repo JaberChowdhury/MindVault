@@ -62,6 +62,24 @@ function onload() {
     },
   });
 
+  // Editor API (editor-write): insert the count at the cursor.
+  // The edit lands in the live buffer as one undo step; if text
+  // is selected, insertAtCursor keeps it (replaceSelection would
+  // splice over it instead).
+  mindvault.commands.register({
+    id: "insert-word-count",
+    title: "Insert word count at cursor",
+    callback: function () {
+      const note = mindvault.workspace.activeNote();
+      if (!note) {
+        mindvault.notice("Word Count: open a note first");
+        return;
+      }
+      const words = countWords(note.content);
+      mindvault.editor.insertAtCursor("(" + words + " words)");
+    },
+  });
+
   mindvault.ribbon.add({
     id: "count",
     icon: "zap",
