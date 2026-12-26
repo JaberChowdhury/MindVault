@@ -2929,11 +2929,100 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-backup"
+version = "0.1.0"
+dependencies = [
+ "chacha20",
+ "flate2",
+ "hkdf",
+ "hmac",
+ "rand 0.9.5",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "feat-capture"
+version = "0.1.0"
+
+[[package]]
+name = "feat-citation"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "feat-clipper"
+version = "0.1.0"
+
+[[package]]
+name = "feat-duplicates"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-flashcards"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-ocr"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-related"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-reminders"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-share"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "feat-study"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "feat-suggest"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "feat-voice"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -4666,7 +4755,19 @@ dependencies = [
  "chrono",
  "diff-view",
  "excalidraw-render",
+ "feat-backup",
+ "feat-capture",
+ "feat-citation",
+ "feat-clipper",
+ "feat-duplicates",
+ "feat-flashcards",
+ "feat-ocr",
+ "feat-related",
+ "feat-reminders",
+ "feat-share",
+ "feat-study",
  "feat-suggest",
+ "feat-voice",
  "flate2",
  "font-kit",
  "hayro",
@@ -4675,6 +4776,7 @@ dependencies = [
  "lopdf 0.48.0",
  "markdown2pdf",
  "notify",
+ "notify-rust",
  "portable-pty",
  "pulldown-cmark",
  "regex",

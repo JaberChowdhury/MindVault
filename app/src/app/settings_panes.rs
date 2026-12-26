@@ -1354,7 +1354,6 @@ impl NotesApp {
             "suggest_source_dictionary" => settings.suggest_source_dictionary,
             "suggest_source_next_word" => settings.suggest_source_next_word,
             "suggest_source_spell" => settings.suggest_source_spell,
-            _ => false,
             // Study features keep their toggles in their own
             // .mindvault/*.json state (study_features.rs).
             key => self.feat_plugin_setting(key).unwrap_or(false),

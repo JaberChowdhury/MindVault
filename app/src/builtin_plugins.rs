@@ -751,6 +751,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         "Share one note as standalone HTML or a secret GitHub gist.",
         glyph::Share,
         &["share-note"],
+    ),
     tab(
         settings(
             plugin(
