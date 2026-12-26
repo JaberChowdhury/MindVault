@@ -1,184 +1,115 @@
 ---
-import '../styles/global.css';
-const gh = 'https://github.com/JaberChowdhury/MindVault';
-// Screenshot CDN: fresh v0.0.8 captures (2026-12-26) hosted as GitHub
-// Release assets (website-assets-v1), off git. See web/README.md.
-const IMG = 'https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v1';
-const chips = ['Live preview','Graph','Dataview DQL','Bases','Kanban','.todo boards','Canvas','Excalidraw','Calendar','Tasks','Mermaid','SVG','Math','Vim mode','LAN sync','Vector PDF','Git panel','Terminal','CLI + MCP','90+ themes','Glass UI','No account','Plain .md files','MIT'];
+import Base from '../layouts/Base.astro';
+import { gh, IMG } from '../data';
 const groups = [
-  ['Write', 'Block editor, live preview, source and reading view — you pick the default. Wikilinks, embeds, callouts, math, Mermaid and SVG diagrams, footnotes, vim mode, multi-cursor, offline spellcheck, zoom to 500%.'],
-  ['Organise', 'Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned/stacked/grouped tabs, named workspaces, breadcrumb navigation.'],
-  ['Query & plan', 'Dataview DQL, Bases, Kanban, Tasks, Calendar and periodic notes, Canvas, Excalidraw-compatible drawings, and .todo board files — built in, stored in open formats.'],
+  ['Write', 'Block editor, live preview, source and reading view. You pick the default. Wikilinks, embeds, callouts, math, Mermaid and SVG diagrams, footnotes, vim mode, multi-cursor, offline spellcheck, zoom to 500%.'],
+  ['Organise', 'Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned, stacked and grouped tabs, named workspaces, breadcrumb navigation.'],
+  ['Query and plan', 'Dataview DQL, Bases, Kanban, Tasks, Calendar and periodic notes, Canvas, Excalidraw-compatible drawings, and .todo board files. Built in, stored in open formats.'],
   ['Find', 'Ranked vault search with operators and PDF text, quick switcher over headings and aliases, vault-wide replace with preview, broken-link and orphan reports.'],
-  ['Export', 'Vector PDF (text, Mermaid and SVG stay crisp), HTML, static site, DOCX/ODT via pandoc, print. Imports: Obsidian, Notion, Evernote, Bear, Roam, Keep, Zotero.'],
-  ['Automate', 'Headless CLI and an MCP server with 55 tools (off by default, per-vault permissions). Git panel, integrated terminal, capability-gated plugin runtime.'],
+  ['Export', 'Vector PDF, where text, Mermaid and SVG stay crisp. HTML, static site, DOCX and ODT via pandoc, print. Imports from Obsidian, Notion, Evernote, Bear, Roam, Keep and Zotero.'],
+  ['Automate', 'Headless CLI and an MCP server with 55 tools, off by default with per-vault permissions. Git panel, integrated terminal, capability-gated plugin runtime.'],
 ];
 const themes = [
-  ['theme-dbdelve-dark', 'DBDelve Dark', '#1c2433', '#6ea8ff', '#a78bfa', false],
-  ['theme-dbdelve-light', 'DBDelve Light', '#eef1f6', '#1d4fc4', '#7c5cf0', true],
-  ['theme-catppuccin', 'Catppuccin', '#1e1e2e', '#cba6f7', '#89b4fa', false],
-  ['theme-tokyo-night', 'Tokyo Night', '#1a1b26', '#7aa2f7', '#bb9af7', false],
-  ['theme-rose-pine', 'Rosé Pine', '#191724', '#ebbcba', '#c4a7e7', false],
-  ['theme-solarized-light', 'Solarized Light', '#fdf6e3', '#268bd2', '#2aa198', true],
-  ['theme-glass', 'Dark Glass', '#232a38', '#7dd3fc', '#a78bfa', false],
-];
-const views = [
-  ['editor', 'Editor', 'Live preview — table, callout and checklist in the note'],
-  ['graph', 'Graph', 'Vault graph — every wikilink, drawn live'],
-  ['todo', '.todo board', 'Kanban board stored as a plain .todo file'],
-  ['mermaid', 'Mermaid', 'Diagrams render in the note, zoom to 500%'],
-  ['canvas', 'Canvas', 'Infinite canvas, Obsidian .canvas compatible'],
-  ['calendar', 'Calendar', 'Calendar and periodic notes, built in'],
-  ['search', 'Search', 'Ranked vault search with highlighted matches'],
-  ['settings', 'Settings', 'Grouped settings — themes, editor, sync, MCP'],
+  ['theme-dbdelve-dark', 'DBDelve Dark'],
+  ['theme-dbdelve-light', 'DBDelve Light'],
+  ['theme-catppuccin', 'Catppuccin'],
+  ['theme-tokyo-night', 'Tokyo Night'],
+  ['theme-rose-pine', 'Rosé Pine'],
+  ['theme-solarized-light', 'Solarized Light'],
+  ['theme-glass', 'Dark Glass'],
 ];
 const compare = [
-  ['Your files', 'Plain .md + YAML in a folder you own', 'Plain .md + YAML in a folder you own'],
-  ['Account / subscription', 'None. No account system at all', 'Optional; sync/publish are paid add-ons'],
-  ['Dataview, Excalidraw, Tasks, Kanban…', 'Built in, reimplemented in Rust', 'Community plugins you install and maintain'],
-  ['Sync', 'Built-in LAN sync between paired devices; or bring your own (git, Syncthing…)', 'Paid Obsidian Sync, or bring your own'],
-  ['Mobile apps', 'None shipping — parked, see Status', 'Mature iOS and Android apps'],
-  ['Plugin ecosystem', 'Small; built-ins cover the popular ones', 'Very large community ecosystem'],
-  ['Maturity', 'Early (v0.0.x), rough edges, unsigned builds', 'Mature, signed installers'],
+  ['Your files', 'Plain .md and YAML in a folder you own', 'Plain .md and YAML in a folder you own'],
+  ['Account', 'None. There is no account system.', 'Optional. Sync and publish are paid add-ons.'],
+  ['Dataview, Tasks, Kanban and kin', 'Built in, reimplemented in Rust', 'Community plugins you install and maintain'],
+  ['Sync', 'Built-in LAN sync between paired devices, or bring your own', 'Paid Obsidian Sync, or bring your own'],
+  ['Mobile apps', 'None shipping. The port is parked.', 'Mature iOS and Android apps'],
+  ['Plugin ecosystem', 'Small. The built-ins cover the popular ones.', 'A very large community ecosystem'],
+  ['Maturity', 'Early, v0.0.x, rough edges, unsigned builds', 'Mature, with signed installers'],
   ['Source', 'MIT licensed, fully open', 'Closed source'],
 ];
-const faqs = [
-  ['Is my vault locked in?', 'No. A vault is a folder of plain .md files with YAML frontmatter. Delete MindVault and your notes are untouched — they open in Obsidian, VS Code, or any text editor.'],
-  ['Does it phone home?', 'No account, no telemetry by default, works fully offline. The only network features are ones you turn on: LAN sync between your paired devices, and update checks against GitHub Releases.'],
-  ['Can I open my Obsidian vault?', 'Yes — wikilinks, embeds, callouts, .canvas, .base and .excalidraw.md formats are supported, and frontmatter is preserved byte-for-byte. Keep backups anyway; MindVault is early.'],
-  ['What about mobile?', 'There is no shipping mobile app. A port was tried, it was not good enough, and it is parked. If you need iOS/Android today, use Obsidian.'],
-  ['Which platforms get releases?', 'Windows and Linux only: Linux (tar.gz / .deb / AppImage / .rpm) and Windows (zip + setup.exe). macOS and Android are not currently released, and there is no Flatpak bundle. Builds are unsigned; every release ships SHA256SUMS.'],
-];
 ---
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MindVault — local-first markdown vault for desktop</title>
-  <meta name="description" content="MindVault is a native, local-first markdown vault for Windows and Linux. Plain .md files, built-in LAN sync, no account, MIT licensed." />
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <meta property="og:title" content="MindVault" />
-  <meta property="og:description" content="A native, local-first markdown vault. Your notes are plain .md files in a folder you own." />
-  <meta property="og:image" content={`${IMG}/theme-dbdelve-dark.webp`} />
-  <meta name="twitter:card" content="summary_large_image" />
-</head>
-<body>
-<div class="aurora" aria-hidden="true"><i></i><i></i><i></i><canvas id="graphbg"></canvas></div>
-<div class="grain" aria-hidden="true"></div>
+<Base title="MindVault, a local-first markdown vault for desktop" description="MindVault is a native, local-first markdown vault for Linux and Windows. Plain .md files, built-in LAN sync, no account, MIT licensed.">
 
-<header class="bar"><div class="wrap row">
-  <a class="brand" href="/"><img src="/favicon.svg" alt="" width="27" height="27" />MindVault</a>
-  <nav>
-    <a href="#features">Features</a><a href="#themes">Themes</a><a href="#screens">Screenshots</a>
-    <a href="#sync">LAN sync</a><a href="#compare">Vs Obsidian</a><a href="#install">Install</a><a href={gh}>GitHub</a>
-  </nav>
-</div></header>
+<div class="desk">
+  <div class="wrap hero">
+    <div>
+      <h1>Your notes, in a folder you own.</h1>
+      <p class="lede">A native desktop app for plain .md files. No account, works offline.</p>
+      <p class="cta"><a class="btn btn--ink" href="/download/">Install MindVault</a><a class="btn btn--card" href={gh}>Read the source</a></p>
+      <p class="hero-facts">v0.0.8 for Linux and Windows. MIT licensed. Deleting the app leaves your notes untouched.</p>
+    </div>
+    <figure>
+      <div class="stock hero-sheet">
+        <img src={`${IMG}/theme-dbdelve-dark.webp`} alt="MindVault editor in a dark theme, showing a welcome note with wikilinks, a callout, checklist and table" width="1600" height="1000" fetchpriority="high" />
+        <div class="stock index-card" aria-hidden="true">
+          <p>One vault, on disk</p>
+          <ul><li>welcome.md</li><li>projects/</li><li>daily/2026-12-26.md</li></ul>
+        </div>
+        <span class="pressed" aria-hidden="true">Yours</span>
+      </div>
+      <figcaption>The real app, v0.0.8, dark theme, demo vault. Every screenshot on this page was captured from the app. No mockups.</figcaption>
+    </figure>
+  </div>
+</div>
 
 <main class="wrap">
-  <section class="hero">
-    <div>
-      <p class="kicker rv">Rust · GPUI · Desktop · v0.0.8</p>
-      <h1 class="rv d1">A markdown vault that <span class="grad">stays yours.</span></h1>
-      <p class="lede rv d2">MindVault is a native desktop app for a folder of plain
-      <code>.md</code>{' '}files. No account, no subscription, no telemetry by
-      default. It works offline, and deleting the app leaves your notes untouched.</p>
-      <p class="cta rv d3"><a class="btn magnetic" href="#install">Install</a><a class="btn plain magnetic" href={gh}>Source on GitHub</a></p>
-      <dl class="facts rv d3">
-        <div><dt>Roadmap</dt><dd><span data-count="236">0</span><small> / 242 done</small></dd></div>
-        <div><dt>Themes</dt><dd><span data-count="90">0</span><small>+ built in</small></dd></div>
-        <div><dt>MCP tools</dt><dd><span data-count="55">0</span></dd></div>
-        <div><dt>License</dt><dd>MIT</dd></div>
-      </dl>
-    </div>
-    <figure class="rv d2">
-      <div class="shot" id="hero-shot"><span class="glow"></span>
-        <img src={`${IMG}/theme-dbdelve-dark.webp`} alt="MindVault editor in a dark theme, showing a welcome note with wikilinks, a callout, checklist and table" width="1600" height="1000" fetchpriority="high" />
-      </div>
-      <figcaption>The real app, v0.0.8, dark theme, demo vault. Every screenshot on this page was captured fresh from the app — no mockups.</figcaption>
-    </figure>
-  </section>
-
-  <div class="marquee" aria-hidden="true"><div class="track">
-    {[...chips, ...chips].map((c) => <span class="chip">{c}</span>)}
-  </div></div>
-
-  <section id="demo">
-    <h2 class="rv">Type markdown. <span class="grad" style="-webkit-background-clip:text;background-clip:text;color:transparent;background-image:linear-gradient(92deg,var(--accent),var(--accent2))">Watch it render.</span></h2>
-    <p class="sub rv d1">Live preview renders as you write — headings, wikilinks, callouts, checklists. This is a tiny simulation; the screenshots below are the real thing.</p>
-    <div class="demo rv d2" id="typing-demo" aria-label="Animated typing demo">
-      <div class="src"><span id="demo-src"></span><span class="caret"></span></div>
+  <section id="demo" class="tight">
+    <h2>Type markdown. It renders as you write.</h2>
+    <p class="sub">Headings, wikilinks, callouts and checklists, in live preview. This sheet is a small simulation. The screenshots further down are the real app.</p>
+    <div class="stock demo" id="typing-demo" aria-label="Typing demo, markdown source beside its rendering">
+      <div class="src"><span id="demo-src"></span><span class="caret" aria-hidden="true"></span></div>
       <div class="out" id="demo-out"></div>
+    </div>
+    <div class="demo-bar">
+      <button class="btn btn--card btn--small" id="demo-replay" type="button">Play it again</button>
+      <p>It plays once, then sits still.</p>
     </div>
   </section>
 
   <section id="features">
-    <h2 class="rv">What's in it</h2>
-    <p class="sub rv d1">The tools people usually add to Obsidian as community plugins —
-    Dataview, Excalidraw, Templater, Tasks, Kanban, Calendar, Advanced Tables,
-    ranked search, Git, Linter, Iconize, Commander — are part of the app,
-    reimplemented in Rust and compatible with existing vault formats
-    (<code>.canvas</code>, <code>.base</code>, <code>.excalidraw.md</code>).
-    An existing Obsidian vault opens as-is.</p>
-    <div class="groups">
-      {groups.map(([t, d], i) => <article class={`rv d${i % 3}`}><h3>{t}</h3><p>{d}</p></article>)}
+    <h2>What is in it</h2>
+    <p class="sub">The tools people usually add to Obsidian as community plugins are part of the app here, reimplemented in Rust. Existing vault formats open as they are: <code>.canvas</code>, <code>.base</code> and <code>.excalidraw.md</code> included.</p>
+    <div class="ledger" data-reveal>
+      {groups.map(([t, d]) => <article><h3>{t}</h3><p>{d}</p></article>)}
     </div>
-    <p class="sub rv">Data safety: atomic saves, recovery snapshots, delete-to-trash,
-    file-watcher conflict handling, frontmatter preserved byte-for-byte.</p>
+    <p class="ledger-note">The long version, with screenshots and limits, is on the <a href="/features/">features page</a>.</p>
+    <p class="ledger-note">Data safety is not a feature row. Atomic saves, recovery snapshots, delete to trash, file-watcher conflict handling, and frontmatter preserved byte for byte.</p>
   </section>
+</main>
 
+<section class="board" id="benchmark">
+  <div class="wrap">
+    <h2>86 MiB where Obsidian took 331</h2>
+    <p class="sub">Same seeded 238-note vault, same laptop, MindVault v0.0.8 against Obsidian 1.16.2. At 10,000 notes it was 141 MiB against 610, and launch was 1.1 to 1.6 seconds against 1.8 to 7.2. Medians of five runs.</p>
+    <p class="cta"><a class="btn btn--card" href="/benchmark/">Read the measurement</a></p>
+    <p class="bench-caveat">One laptop, synthetic seeded copies, launch timed to CPU-quiet, typing not measured. The caveats travel with the numbers.</p>
+  </div>
+</section>
+
+<main class="wrap">
   <section id="themes">
-    <h2 class="rv">Make it yours</h2>
-    <p class="sub rv d1">90+ bundled themes, dark / light / glass, plus custom accent,
-    radius and glass opacity. Click one — the preview is the real app in that theme,
-    and this page follows along.</p>
-    <div class="swatches rv d2" role="tablist" aria-label="Theme preview">
-      {themes.map(([id, label, bg, a1, a2, light], i) => (
-        <button class="swatch" role="tab" data-theme={id} data-accent={a1} data-accent2={a2} data-light={light ? '1' : ''}
-          aria-selected={i === 0 ? 'true' : 'false'}>
-          <i style={`background:linear-gradient(135deg,${bg} 55%,${a1})`}></i>{label}
-        </button>
+    <h2>90 and more themes, in the app</h2>
+    <p class="sub">Dark, light and glass, with custom accent, radius and glass opacity. Pick one. The sheet below is the real app wearing it.</p>
+    <div class="groove" role="tablist" aria-label="Theme preview">
+      {themes.map(([id, label], i) => (
+        <button role="tab" data-theme={id} aria-selected={i === 0 ? 'true' : 'false'}>{label}</button>
       ))}
     </div>
-    <figure class="rv d2">
-      <div class="xfade">
-        <img id="theme-base" src={`${IMG}/theme-dbdelve-dark.webp`} alt="MindVault in the selected theme" width="1600" height="1000" loading="lazy" />
-        <img id="theme-top" class="top" src="" alt="" width="1600" height="1000" />
+    <figure data-reveal>
+      <div class="stock sheet-img">
+        <img id="theme-img" src={`${IMG}/theme-dbdelve-dark.webp`} alt="MindVault in the DBDelve Dark theme" width="1600" height="1000" loading="lazy" />
       </div>
-      <figcaption id="theme-cap">DBDelve Dark — the default. Captured fresh from v0.0.8.</figcaption>
+      <figcaption id="theme-cap">DBDelve Dark, the default. Captured from v0.0.8.</figcaption>
     </figure>
   </section>
 
-  <section id="screens">
-    <h2 class="rv">Screenshots</h2>
-    <p class="sub rv d1">All captured fresh from v0.0.8 for this page. Click any shot to enlarge.</p>
-    <div class="tabs rv d2" role="tablist" aria-label="Screenshot">
-      {views.map(([id, label], i) => <button role="tab" data-view={id} aria-selected={i === 0 ? 'true' : 'false'}>{label}</button>)}
-    </div>
-    <figure class="screen rv d2">
-      <img id="view-img" src={`${IMG}/editor.webp`} alt="MindVault screenshot: live preview editor" width="1600" height="1000" loading="lazy" />
-      <figcaption id="view-cap">{views[0][2]}</figcaption>
-    </figure>
-  </section>
 
-  <section id="sync">
-    <h2 class="rv">LAN sync, no cloud</h2>
-    <p class="sub rv d1">Pair two devices on the same Wi-Fi with a one-time code and the
-    vault syncs directly between them — encrypted, no account, no server in the
-    middle. Edits push live while both sides are open; large files transfer in
-    chunks behind your typing, so a big attachment never blocks a sentence.
-    It is off by default, per vault.</p>
-    <p class="sub rv d2">Prefer your own sync? That still works — git, Syncthing, iCloud,
-    Dropbox, a USB stick. MindVault watches the folder and handles external edits.</p>
-  </section>
 
   <section id="compare">
-    <h2 class="rv">MindVault vs Obsidian, honestly</h2>
-    <p class="sub rv d1">MindVault exists because its author wanted Obsidian's model with
-    the popular plugins built in and nothing phoning home. Obsidian is still the
-    more mature product — if you need mobile apps or a specific community plugin
-    today, use Obsidian.</p>
-    <div class="tablewrap rv d2"><table>
+    <h2>Against Obsidian, plainly</h2>
+    <p class="sub">MindVault exists because its author wanted Obsidian’s model with the popular plugins built in and nothing phoning home. Obsidian is still the more mature product. If you need mobile apps or a specific community plugin today, use Obsidian.</p>
+    <div class="stock tablewrap"><table class="compare">
       <thead><tr><th scope="col"></th><th scope="col">MindVault</th><th scope="col">Obsidian</th></tr></thead>
       <tbody>
         {compare.map(([k, a, b]) => <tr><th scope="row">{k}</th><td>{a}</td><td>{b}</td></tr>)}
@@ -186,193 +117,69 @@ const faqs = [
     </table></div>
   </section>
 
-  <section id="status">
-    <h2 class="rv">Status, plainly</h2>
-    <ul class="status rv d1">
-      <li><strong>Early.</strong> v0.0.8 is the current desktop release. The author daily-drives it, but expect rough edges and keep backups of important vaults.</li>
-      <li><strong>Windows and Linux only.</strong> <strong>macOS and Android are not currently released</strong>, and there is <strong>no Flatpak bundle</strong>.</li>
-      <li><strong>Unsigned builds.</strong> Windows is not code-signed yet; SmartScreen may warn once. Downloads are checksummed (<code>SHA256SUMS</code> on every release).</li>
-      <li><strong>No mobile app.</strong> A mobile port was tried and wasn't good enough, so it's parked.</li>
-      <li><strong>No benchmark claims on this page.</strong> Performance notes with their method live in <a href={`${gh}/blob/main/docs/benchmarks.md`}>docs/benchmarks.md</a>.</li>
-      <li>Full progress: <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>roadmap, 236/242</a> · <a href={`${gh}/releases`}>release notes</a>.</li>
-    </ul>
-  </section>
 
-  <section id="faq">
-    <h2 class="rv">Questions</h2>
-    {faqs.map(([q, a]) => (
-      <details class="faq rv"><summary>{q}</summary><div class="a">{a}</div></details>
-    ))}
-  </section>
 
-  <section id="install">
-    <h2 class="rv">Install</h2>
-    <p class="sub rv d1">The installer downloads the latest release from GitHub, verifies it
-    against the release's <code>SHA256SUMS</code>, and installs the app. After that,
-    MindVault offers updates in-app — it never restarts itself without asking.</p>
-    <h3 class="rv">Linux</h3>
-    <div class="cmd rv"><code>curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh</code><button data-copy>Copy</button></div>
-    <h3 class="rv">Windows (PowerShell)</h3>
-    <div class="cmd rv"><code>irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex</code><button data-copy>Copy</button></div>
-    <p class="sub rv">Manual downloads live on <a href={`${gh}/releases`}>GitHub Releases</a>.
-    Build from source: <code>cargo run --release -p markdown-editor</code> (Rust 1.90+).</p>
-  </section>
 </main>
 
-<footer><div class="wrap row">
-  <span>MindVault — MIT licensed. Not affiliated with Obsidian.</span>
-  <span><a href={gh}>GitHub</a> · <a href={`${gh}/issues`}>Issues</a> · <a href={`${gh}/releases`}>Releases</a></span>
-</div></footer>
 
-<dialog id="lightbox"><img alt="MindVault screenshot, enlarged" /></dialog>
 
-<script>document.documentElement.classList.add('js')</script>
-<script define:vars={{ IMG, views }}>
+<script define:vars={{ IMG }}>
+  const initHome = () => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  /* scroll reveal */
-  const io = new IntersectionObserver((es) => es.forEach((e) => {
-    if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-  }), { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
-  document.querySelectorAll('.rv').forEach((el) => io.observe(el));
-
-  /* counters */
-  const cio = new IntersectionObserver((es) => es.forEach((e) => {
-    if (!e.isIntersecting) return; cio.unobserve(e.target);
-    const end = +e.target.dataset.count, t0 = performance.now();
-    const tick = (t) => { const p = Math.min(1, (t - t0) / 1300);
-      e.target.textContent = Math.round(end * (1 - Math.pow(1 - p, 4)));
-      if (p < 1) requestAnimationFrame(tick); };
-    reduced ? e.target.textContent = end : requestAnimationFrame(tick);
-  }), { threshold: 0.6 });
-  document.querySelectorAll('[data-count]').forEach((el) => cio.observe(el));
-
-  /* hero tilt + magnetic buttons (transform only, rAF-lerped) */
-  if (!reduced && matchMedia('(pointer:fine)').matches) {
-    const shot = document.getElementById('hero-shot');
-    let tx = 0, ty = 0, cx = 0, cy = 0, raf = 0;
-    const loop = () => { cx += (tx - cx) * 0.08; cy += (ty - cy) * 0.08;
-      shot.style.transform = `rotateY(${cx}deg) rotateX(${cy}deg)`;
-      if (Math.abs(tx - cx) + Math.abs(ty - cy) > 0.01) raf = requestAnimationFrame(loop); else raf = 0; };
-    shot.parentElement.addEventListener('pointermove', (e) => {
-      const r = shot.getBoundingClientRect();
-      tx = ((e.clientX - r.left) / r.width - 0.5) * 7;
-      ty = -((e.clientY - r.top) / r.height - 0.5) * 7;
-      if (!raf) raf = requestAnimationFrame(loop);
-    });
-    shot.parentElement.addEventListener('pointerleave', () => { tx = ty = 0; if (!raf) raf = requestAnimationFrame(loop); });
-    document.querySelectorAll('.magnetic').forEach((b) => {
-      b.addEventListener('pointermove', (e) => { const r = b.getBoundingClientRect();
-        b.style.transform = `translate(${(e.clientX - r.left - r.width / 2) * 0.18}px, ${(e.clientY - r.top - r.height / 2) * 0.28}px)`; });
-      b.addEventListener('pointerleave', () => b.style.transform = '');
-    });
-    document.querySelectorAll('.groups article').forEach((c) => c.addEventListener('pointermove', (e) => {
-      const r = c.getBoundingClientRect();
-      c.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100) + '%');
-      c.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100) + '%');
-    }));
-  }
-
-  /* ambient graph canvas */
-  (() => {
-    const cv = document.getElementById('graphbg'), ctx = cv.getContext('2d');
-    let W, H, nodes = [], run = true;
-    const resize = () => { W = cv.width = innerWidth; H = cv.height = innerHeight;
-      const n = Math.min(64, W / 22 | 0);
-      nodes = Array.from({ length: n }, () => ({ x: Math.random() * W, y: Math.random() * H,
-        vx: (Math.random() - .5) * .22, vy: (Math.random() - .5) * .22, r: 1 + Math.random() * 1.8 })); };
-    resize(); addEventListener('resize', resize);
-    document.addEventListener('visibilitychange', () => run = !document.hidden);
-    const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
-    (function frame() {
-      requestAnimationFrame(frame);
-      if (!run || scrollY > innerHeight * 1.6) return;
-      ctx.clearRect(0, 0, W, H);
-      const col = accent();
-      for (const a of nodes) { a.x += a.vx; a.y += a.vy;
-        if (a.x < 0 || a.x > W) a.vx *= -1; if (a.y < 0 || a.y > H) a.vy *= -1; }
-      ctx.lineWidth = 1;
-      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-        const a = nodes[i], b = nodes[j], d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (d < 150) { ctx.strokeStyle = col; ctx.globalAlpha = (1 - d / 150) * 0.16;
-          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); } }
-      ctx.fillStyle = col;
-      for (const a of nodes) { ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, 7); ctx.fill(); }
-      ctx.globalAlpha = 1;
-    })();
-    if (reduced) { run = false; }
-  })();
-
-  /* typing demo */
+  /* typing sheet: plays once in view, then still; replay is the reader's choice */
   (() => {
     const src = document.getElementById('demo-src'), out = document.getElementById('demo-out');
     const lines = [
       ['# Building in public', '<h4>Building in public</h4>'],
       ['Notes on [[MindVault]] and [[Rust]].', '<p>Notes on <span class="wl">MindVault</span> and <span class="wl">Rust</span>.</p>'],
-      ['> [!tip] Plain files. No lock-in.', '<div class="callout"><strong>Tip</strong> — Plain files. No lock-in.</div>'],
+      ['> [!tip] Plain files. No lock-in.', '<div class="callout"><strong>Tip.</strong> Plain files. No lock-in.</div>'],
       ['- [x] Ship v0.0.8', '<p>☑ Ship v0.0.8</p>'],
       ['- [ ] Write the launch post', '<p>☐ Write the launch post</p>'],
     ];
-    if (reduced) { src.textContent = lines.map((l) => l[0]).join('\n');
-      out.innerHTML = lines.map((l) => l[1]).join(''); return; }
-    let li = 0, ci = 0, started = false;
-    const step = () => {
-      if (li >= lines.length) { setTimeout(() => { src.textContent = ''; out.innerHTML = ''; li = ci = 0; step(); }, 4200); return; }
-      const [text, html] = lines[li];
-      if (ci <= text.length) { src.textContent = lines.slice(0, li).map((l) => l[0]).join('\n')
-          + (li ? '\n' : '') + text.slice(0, ci);
-        ci++; setTimeout(step, 26 + Math.random() * 42); }
-      else { const d = document.createElement('div'); d.className = 'fadein'; d.innerHTML = html;
-        out.appendChild(d); li++; ci = 0; setTimeout(step, 340); }
+    const finish = () => { src.textContent = lines.map((l) => l[0]).join('\n');
+      out.innerHTML = lines.map((l) => l[1]).join(''); };
+    if (reduced) { finish(); return; }
+    let timer = 0;
+    const play = () => {
+      clearTimeout(timer); src.textContent = ''; out.innerHTML = '';
+      let li = 0, ci = 0;
+      const step = () => {
+        if (li >= lines.length) return;
+        const [text, html] = lines[li];
+        if (ci <= text.length) {
+          src.textContent = lines.slice(0, li).map((l) => l[0]).join('\n') + (li ? '\n' : '') + text.slice(0, ci);
+          ci++; timer = setTimeout(step, 24 + Math.random() * 36);
+        } else {
+          const d = document.createElement('div'); d.innerHTML = html; out.appendChild(d);
+          li++; ci = 0; timer = setTimeout(step, 320);
+        }
+      };
+      step();
     };
-    new IntersectionObserver((es, o) => { if (es[0].isIntersecting && !started) { started = true; step(); o.disconnect(); } },
-      { threshold: 0.35 }).observe(document.getElementById('typing-demo'));
+    let started = false;
+    if (!document.getElementById('typing-demo')) return;
+    new IntersectionObserver((es, o) => {
+      if (es[0].isIntersecting && !started) { started = true; play(); o.disconnect(); }
+    }, { threshold: 0.35 }).observe(document.getElementById('typing-demo'));
+    document.getElementById('demo-replay').addEventListener('click', play);
   })();
 
-  /* theme preview crossfade + site accent */
+  /* theme sheet */
   (() => {
-    const base = document.getElementById('theme-base'), top = document.getElementById('theme-top'),
-          cap = document.getElementById('theme-cap');
-    document.querySelectorAll('.swatch').forEach((b) => b.addEventListener('click', () => {
-      document.querySelectorAll('.swatch').forEach((x) => x.setAttribute('aria-selected', 'false'));
+    const img = document.getElementById('theme-img'), cap = document.getElementById('theme-cap');
+    document.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('[data-theme]').forEach((x) => x.setAttribute('aria-selected', 'false'));
       b.setAttribute('aria-selected', 'true');
-      document.documentElement.style.setProperty('--accent', b.dataset.accent);
-      document.documentElement.style.setProperty('--accent2', b.dataset.accent2);
-      document.body.classList.toggle('light', !!b.dataset.light);
-      const src = `${IMG}/${b.dataset.theme}.webp`;
       const pre = new Image();
-      pre.onload = () => { top.src = src; top.alt = `MindVault in ${b.textContent.trim()} theme`;
-        requestAnimationFrame(() => top.classList.add('show'));
-        setTimeout(() => { base.src = src; top.classList.remove('show'); }, 850); };
-      pre.src = src;
-      cap.textContent = `${b.textContent.trim()} — captured fresh from v0.0.8.`;
+      pre.onload = () => { img.src = pre.src; img.alt = `MindVault in the ${b.textContent.trim()} theme`; };
+      pre.src = `${IMG}/${b.dataset.theme}.webp`;
+      cap.textContent = `${b.textContent.trim()}. Captured from v0.0.8.`;
     }));
   })();
 
-  /* gallery tabs + lightbox */
-  (() => {
-    const img = document.getElementById('view-img'), cap = document.getElementById('view-cap');
-    const caps = Object.fromEntries(views.map(([id, , c]) => [id, c]));
-    document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
-      document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-selected', 'false'));
-      b.setAttribute('aria-selected', 'true');
-      img.classList.add('swap');
-      const pre = new Image();
-      pre.onload = () => { img.src = pre.src; img.alt = `MindVault screenshot: ${b.textContent.trim()}`;
-        cap.textContent = caps[b.dataset.view]; img.classList.remove('swap'); };
-      pre.src = `${IMG}/${b.dataset.view}.webp`;
-    }));
-    const dlg = document.getElementById('lightbox');
-    img.addEventListener('click', () => { dlg.querySelector('img').src = img.src; dlg.showModal(); });
-    dlg.addEventListener('click', () => dlg.close());
-  })();
-
-  /* copy install commands */
-  document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(b.parentElement.querySelector('code').textContent.trim());
-      b.textContent = 'Copied ✓'; } catch { b.textContent = 'Select & copy'; }
-    setTimeout(() => (b.textContent = 'Copy'), 1600);
-  }));
+  };
+  document.addEventListener('astro:page-load', initHome);
+  initHome();
 </script>
-</body>
-</html>
+</Base>

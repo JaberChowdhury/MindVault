@@ -1,0 +1,51 @@
+---
+import Base from '../layouts/Base.astro';
+import { gh } from '../data';
+const faqs = [
+  ['Is my vault locked in?', 'No. A vault is a folder of plain .md files with YAML frontmatter. Delete MindVault and your notes are untouched. They open in Obsidian, VS Code, or any text editor.'],
+  ['Does it phone home?', 'No account, no telemetry by default, and it works fully offline. The only network features are ones you turn on: LAN sync between your paired devices, and update checks against GitHub Releases.'],
+  ['Can I open my Obsidian vault?', 'Yes. Wikilinks, embeds, callouts, .canvas, .base and .excalidraw.md formats are supported, and frontmatter is preserved byte for byte. Keep backups anyway. MindVault is early.'],
+  ['What about mobile?', 'There is no shipping mobile app. A port was tried, it was not good enough, and it is parked. If you need iOS or Android today, use Obsidian.'],
+  ['Which platforms get releases?', 'Linux and Windows are the reliable downloads. macOS archives have lagged in recent releases and there is no Flatpak yet. Builds are unsigned, and every release ships SHA256SUMS.'],
+];
+---
+<Base title="Download, MindVault" description="Install MindVault on Linux or Windows. One line installers, manual downloads, unsigned builds with SHA256SUMS, status stated plainly." current="download">
+<main class="wrap">
+  <div class="page-head">
+    <h1>Install it.</h1>
+    <p class="lede">The installer downloads the latest release from GitHub, verifies it against the release SHA256SUMS, and installs the app. After that, MindVault offers updates in the app. It never restarts itself without asking.</p>
+  </div>
+
+  <section id="install" class="tight">
+    <div class="install-grid">
+      <div class="cmd" data-reveal>
+        <h3>Linux</h3>
+        <div class="line"><code>curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh</code><button class="btn btn--card btn--small" data-copy type="button">Copy</button></div>
+      </div>
+      <div class="cmd" data-reveal>
+        <h3>Windows, in PowerShell</h3>
+        <div class="line"><code>irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex</code><button class="btn btn--card btn--small" data-copy type="button">Copy</button></div>
+      </div>
+    </div>
+    <p class="ledger-note">Manual downloads live on <a href={`${gh}/releases`}>GitHub Releases</a>: Linux tar, deb, AppImage and rpm, Windows zip and setup. The Windows installer is per user, needs no admin, and only takes the .md association if you tick it. From source, <code>cargo run --release -p markdown-editor</code> with Rust 1.90 or newer.</p>
+  </section>
+
+  <section id="status">
+    <h2>Status, as it stands</h2>
+    <ul class="status">
+      <li><strong>Early.</strong> v0.0.8 is the current desktop release. The author daily-drives it, but expect rough edges and keep backups of important vaults.</li>
+      <li><strong>Linux and Windows are the reliable downloads.</strong> macOS archives have lagged in recent releases, and there is no Flatpak yet. There is no Android build.</li>
+      <li><strong>Unsigned builds.</strong> Windows is not code-signed and macOS is not notarized, so your OS may warn once. Every release ships SHA256SUMS.</li>
+      <li><strong>No mobile app.</strong> A port was tried, it was not good enough, and it is parked.</li>
+      <li>Progress in the open: <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>the roadmap, 236 of 242</a>, and the <a href={`${gh}/releases`}>release notes</a>.</li>
+    </ul>
+  </section>
+
+  <section id="faq">
+    <h2>Questions people ask first</h2>
+    {faqs.map(([q, a]) => (
+      <details class="stock faq"><summary>{q}</summary><div class="a">{a}</div></details>
+    ))}
+  </section>
+</main>
+</Base>
