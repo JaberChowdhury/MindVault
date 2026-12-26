@@ -869,10 +869,10 @@ fn background_ops(
             }
             if aged {
                 // Edge vignette: stacked translucent border bands.
-                for i in 0..6 {
-                    let inset = i as f32 * 7.0;
+                for i in 0..8 {
+                    let inset = i as f32 * 6.0;
                     out.push_str(&format!(
-                        "q /BgGS gs 0.55 0.42 0.25 RG 7 w {:.1} {:.1} {:.1} {:.1} re S Q\n",
+                        "q /BgGS gs 0.78 0.66 0.47 RG 6 w {:.1} {:.1} {:.1} {:.1} re S Q\n",
                         inset + 3.5,
                         inset + 3.5,
                         page_w - inset * 2.0 - 7.0,
@@ -920,28 +920,7 @@ fn background_ops(
             while x < page_w {
                 let mut y = step;
                 while y < page_h {
-                    out.push_str(&format!(
-                        "{:.1} {:.1} m {:.1} {:.1} {:.1} {:.1} {:.1} {:.1} c f\n",
-                        x - 1.1,
-                        y,
-                        x - 1.1,
-                        y + 0.9,
-                        x + 1.1,
-                        y + 0.9,
-                        x + 1.1,
-                        y
-                    ));
-                    out.push_str(&format!(
-                        "{:.1} {:.1} m {:.1} {:.1} {:.1} {:.1} {:.1} {:.1} c f\n",
-                        x + 1.1,
-                        y,
-                        x + 1.1,
-                        y - 0.9,
-                        x - 1.1,
-                        y - 0.9,
-                        x - 1.1,
-                        y
-                    ));
+                    out.push_str(&format!("{:.1} {:.1} 1.7 1.7 re f\n", x - 0.85, y - 0.85));
                     y += step;
                 }
                 x += step;
