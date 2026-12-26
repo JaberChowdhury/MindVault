@@ -16,6 +16,7 @@ use ui::stack;
 use ui::widgets::{ButtonStyle, Buttons as _};
 
 use crate::app::NotesApp;
+use crate::shell;
 use crate::toast::ToastKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +116,15 @@ fn load_backup_config(vault: &Path) -> BackupConfig {
 
 impl NotesApp {
     pub(crate) fn open_system_modal(&mut self, modal: SysModal, cx: &mut Context<Self>) {
+        let (id, name) = match modal {
+            SysModal::Capture => ("quick-capture", "Quick capture"),
+            SysModal::Voice => ("voice-to-text", "Voice to text"),
+            SysModal::Backup => ("backup-health", "Backup health"),
+        };
+        if !self.core_plugin_enabled(id) {
+            self.show_notice(format!("{name} is off in Settings → Core plugins"), cx);
+            return;
+        }
         self.sync_backup_fields(cx);
         self.system.modal = Some(modal);
         self.system.message = None;
@@ -205,6 +215,10 @@ impl NotesApp {
     // ---- global capture -------------------------------------------------
 
     pub(crate) fn submit_global_capture(&mut self, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("quick-capture") {
+            self.show_notice("Quick capture is off in Settings → Core plugins", cx);
+            return;
+        }
         let Some(vault) = self.vault_path.clone() else {
             self.show_notice("Open a vault first", cx);
             return;
@@ -241,6 +255,10 @@ impl NotesApp {
         to_daily: bool,
         cx: &mut Context<Self>,
     ) {
+        if !self.core_plugin_enabled("quick-capture") {
+            self.show_notice("Quick capture is off in Settings → Core plugins", cx);
+            return;
+        }
         let Some(vault) = self.vault_path.clone() else {
             return;
         };
@@ -267,6 +285,10 @@ impl NotesApp {
     // ---- voice-to-text ----------------------------------------------------
 
     pub(crate) fn download_voice_model(&mut self, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("voice-to-text") {
+            self.show_notice("Voice to text is off in Settings → Core plugins", cx);
+            return;
+        }
         let Some(vault) = self.vault_path.clone() else {
             self.show_notice("Open a vault first", cx);
             return;
@@ -341,6 +363,10 @@ impl NotesApp {
     }
 
     pub(crate) fn transcribe_imported_audio(&mut self, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("voice-to-text") {
+            self.show_notice("Voice to text is off in Settings → Core plugins", cx);
+            return;
+        }
         let Some(vault) = self.vault_path.clone() else {
             self.show_notice("Open a vault first", cx);
             return;
@@ -447,6 +473,10 @@ impl NotesApp {
     // ---- backup health ----------------------------------------------------
 
     pub(crate) fn run_backup_now(&mut self, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("backup-health") {
+            self.show_notice("Backup health is off in Settings → Core plugins", cx);
+            return;
+        }
         let Some(vault) = self.vault_path.clone() else {
             self.show_notice("Open a vault first", cx);
             return;
@@ -517,6 +547,10 @@ impl NotesApp {
     }
 
     pub(crate) fn verify_latest_backup(&mut self, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("backup-health") {
+            self.show_notice("Backup health is off in Settings → Core plugins", cx);
+            return;
+        }
         let config = self.backup_config_from_fields(cx);
         let status = feat_backup::status(Path::new(&config.dest));
         let Some(path) = status.last_path else {
@@ -941,6 +975,25 @@ pub(crate) fn settings_section(
     plugin_id: &str,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
+    if !app.core_plugin_enabled(plugin_id) {
+        return crate::settings::group_section(
+            theme,
+            match plugin_id {
+                "quick-capture" => "Global capture & inbox",
+                "voice-to-text" => "Engine & model",
+                _ => "Backup",
+            },
+            None,
+            None,
+            [gpui::div()
+                .p(px(16.0))
+                .child(shell::hint(
+                    theme,
+                    "This feature is off. Turn it on above to use it.",
+                ))
+                .into_any_element()],
+        );
+    }
     let body = match plugin_id {
         "quick-capture" => capture_body(app, theme, cx),
         "voice-to-text" => voice_body(app, theme, cx),

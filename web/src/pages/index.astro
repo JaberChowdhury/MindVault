@@ -4,6 +4,11 @@ import { gh, IMG } from '../data';
 import ThemeCompare from '../components/ThemeCompare.astro';
 import CompareLightbox from '../components/CompareLightbox.astro';
 import Icon from '../components/Icon.astro';
+import LatestVersion from '../components/LatestVersion.astro';
+import { getReleases } from '../lib/releases-server';
+const { releases } = await getReleases();
+const latestTag = releases[0]?.tag_name ?? 'v0.0.8';
+const latestDate = releases[0]?.published_at ?? '';
 const groups = [
   ['Write', 'pen', 'Block editor, live preview, source and reading view. You pick the default. Wikilinks, embeds, callouts, math, Mermaid and SVG diagrams, footnotes, vim mode, multi-cursor, offline spellcheck, zoom to 500%.'],
   ['Organise', 'layers', 'Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned, stacked and grouped tabs, named workspaces, breadcrumb navigation.'],
@@ -40,7 +45,7 @@ const compare = [
       <h1>Your notes, in a folder you own.</h1>
       <p class="lede">A native desktop app for plain .md files. No account, works offline.</p>
       <p class="cta"><a class="btn btn--ink" href="/download/">Install MindVault</a><a class="btn btn--card" href={gh}>Read the source</a></p>
-      <p class="hero-facts">v0.0.8 for Linux and Windows. MIT licensed. Deleting the app leaves your notes untouched.</p>
+      <p class="hero-facts"><span data-latest-version data-latest-date={latestDate}>{latestTag}</span> for Linux and Windows. MIT licensed. Deleting the app leaves your notes untouched.</p>
     </div>
     <figure>
       <div class="stock hero-sheet">
@@ -199,4 +204,5 @@ const compare = [
   document.addEventListener('astro:page-load', initHome);
   initHome();
 </script>
+<LatestVersion />
 </Base>

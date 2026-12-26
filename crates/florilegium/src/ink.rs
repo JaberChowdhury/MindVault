@@ -21,17 +21,33 @@ impl Rng {
     pub fn u64(&mut self) -> u64 {
         ((self.u() * 4294967296.0) as u64) << 32 | (self.u() * 4294967296.0) as u64
     }
-    pub fn f32(&mut self) -> f32 { self.u() }
-    pub fn range(&mut self, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * self.u() }
-    pub fn sym(&mut self, a: f32) -> f32 { a * (2.0 * self.u() - 1.0) }
-    pub fn int(&mut self, a: i32, b: i32) -> i32 { a + ((b - a + 1) as f32 * self.u()) as i32 }
-    pub fn usize(&mut self, n: usize) -> usize { (self.u() * n.max(1) as f32) as usize % n.max(1) }
-    pub fn chance(&mut self, p: f32) -> bool { self.u() < p }
-    pub fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T { &xs[self.usize(xs.len())] }
+    pub fn f32(&mut self) -> f32 {
+        self.u()
+    }
+    pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.u()
+    }
+    pub fn sym(&mut self, a: f32) -> f32 {
+        a * (2.0 * self.u() - 1.0)
+    }
+    pub fn int(&mut self, a: i32, b: i32) -> i32 {
+        a + ((b - a + 1) as f32 * self.u()) as i32
+    }
+    pub fn usize(&mut self, n: usize) -> usize {
+        (self.u() * n.max(1) as f32) as usize % n.max(1)
+    }
+    pub fn chance(&mut self, p: f32) -> bool {
+        self.u() < p
+    }
+    pub fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
+        &xs[self.usize(xs.len())]
+    }
     pub fn normal(&mut self) -> f32 {
         (-2.0 * self.u().max(1e-12).ln()).sqrt() * (2.0 * PI * self.u()).cos()
     }
-    pub fn fork(&mut self) -> Rng { Rng::new((self.u() * 4294967295.0) as u64) }
+    pub fn fork(&mut self) -> Rng {
+        Rng::new((self.u() * 4294967295.0) as u64)
+    }
 }
 
 /// Mix a document seed with a stream index (page, species, …).
@@ -107,8 +123,20 @@ impl Paint {
 // darkest navy, tone(1) palest mist, hue of ink drifting violet in
 // darks, cyan in lights. Default ink #2456C4, accent copper.
 
-fn srgb_dec(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }
-fn srgb_enc(c: f32) -> f32 { if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 } }
+fn srgb_dec(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+fn srgb_enc(c: f32) -> f32 {
+    if c <= 0.0031308 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
 
 pub(crate) fn rgb_to_oklch(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let (r, g, b) = (srgb_dec(r), srgb_dec(g), srgb_dec(b));
@@ -119,7 +147,9 @@ pub(crate) fn rgb_to_oklch(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
     let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
     let c = (a * a + bb * bb).sqrt();
-    if c < 1e-4 { return (ll, c, 0.0); }
+    if c < 1e-4 {
+        return (ll, c, 0.0);
+    }
     (ll, c, bb.atan2(a).to_degrees())
 }
 
@@ -142,11 +172,17 @@ fn oklch_to_rgb(l: f32, c: f32, h: f32) -> Option<Paint> {
 }
 
 fn oklch_clamped(l: f32, c: f32, h: f32) -> Paint {
-    if let Some(p) = oklch_to_rgb(l, c, h) { return p; }
+    if let Some(p) = oklch_to_rgb(l, c, h) {
+        return p;
+    }
     let (mut lo, mut hi) = (0.0f32, c);
     for _ in 0..18 {
         let mid = (lo + hi) / 2.0;
-        if oklch_to_rgb(l, mid, h).is_some() { lo = mid; } else { hi = mid; }
+        if oklch_to_rgb(l, mid, h).is_some() {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
     }
     oklch_to_rgb(l, lo, h).unwrap_or(Paint::rgb(0.5, 0.5, 0.5))
 }
@@ -174,12 +210,18 @@ pub(crate) struct Palette {
 impl Palette {
     pub(crate) fn new(opts: &Options) -> Self {
         let (_, c0, hue) = rgb_to_oklch(opts.ink.r, opts.ink.g, opts.ink.b);
-        let chroma_k = if c0 < 1e-4 { 0.0 } else { (c0 / 0.175).clamp(0.15, 1.3) };
+        let chroma_k = if c0 < 1e-4 {
+            0.0
+        } else {
+            (c0 / 0.175).clamp(0.15, 1.3)
+        };
         let mut ramp = [Paint::rgb(0.0, 0.0, 0.0); 101];
         for (i, slot) in ramp.iter_mut().enumerate() {
             let t = i as f32 / 100.0;
             let mut k = 0;
-            while k + 1 < STOPS.len() - 1 && STOPS[k + 1].0 < t { k += 1; }
+            while k + 1 < STOPS.len() - 1 && STOPS[k + 1].0 < t {
+                k += 1;
+            }
             let (a, b) = (STOPS[k], STOPS[k + 1]);
             let u = (t - a.0) / (b.0 - a.0);
             *slot = oklch_clamped(
@@ -212,8 +254,13 @@ impl Palette {
         self.ramp[(t.clamp(0.0, 1.0) * 100.0).round() as usize]
     }
     pub(crate) fn accent_k(&self, k: f32) -> Paint {
-        if k >= 0.0 { self.accent.shade(k) } else { self.accent.shade(k) }
+        if k >= 0.0 {
+            self.accent.shade(k)
+        } else {
+            self.accent.shade(k)
+        }
     }
+    #[allow(dead_code)] // modular asset helper, kept for new species/themes
     pub(crate) fn flower(&self, sp: &Species) -> Paint {
         self.tone(self.flower_t(sp, None))
     }
@@ -222,7 +269,11 @@ impl Palette {
     pub(crate) fn flower_t(&self, sp: &Species, rng: Option<&mut Rng>) -> f32 {
         let base = match rng {
             Some(r) => {
-                if r.chance(0.25) { r.range(0.20, 0.28) } else { r.range(0.30, 0.46) }
+                if r.chance(0.25) {
+                    r.range(0.20, 0.28)
+                } else {
+                    r.range(0.30, 0.46)
+                }
             }
             None => 0.36,
         };
@@ -230,7 +281,11 @@ impl Palette {
     }
     /// Upstream leaf tone 0.26..0.38 (leaflet 0.20..0.34).
     pub(crate) fn leaf_t(&self, sp: &Species, rng: &mut Rng, leaflet: bool) -> f32 {
-        let base = if leaflet { rng.range(0.20, 0.34) } else { rng.range(0.22, 0.35) };
+        let base = if leaflet {
+            rng.range(0.20, 0.34)
+        } else {
+            rng.range(0.22, 0.35)
+        };
         (base + sp.hue_shift * 0.5).clamp(0.08, 0.75)
     }
     /// Ghost lift: tone t -> t + (1-t)*lift (upstream set_lift).

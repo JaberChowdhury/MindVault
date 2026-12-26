@@ -31,15 +31,23 @@ impl Field {
             let mut x = rect.x + step * 0.5;
             while x < rect.right() {
                 let p = Pt::new(x, y);
-                let r = (p.x - rect.x).min(rect.right() - p.x)
-                    .min(p.y - rect.y).min(rect.bottom() - p.y);
+                let r = (p.x - rect.x)
+                    .min(rect.right() - p.x)
+                    .min(p.y - rect.y)
+                    .min(rect.bottom() - p.y);
                 cands.push((p, r));
                 x += step;
             }
             y += step;
         }
-        Self { rect, discs: Vec::new(), buckets: vec![Vec::new(); cols * rows],
-            cols, rows, cands }
+        Self {
+            rect,
+            discs: Vec::new(),
+            buckets: vec![Vec::new(); cols * rows],
+            cols,
+            rows,
+            cands,
+        }
     }
     pub(crate) fn occupy(&mut self, c: Pt, r: f32) {
         self.occupy_k(c, r, 1.0);
@@ -75,10 +83,10 @@ impl Field {
             .min(self.rect.right() - p.x)
             .min(p.y - self.rect.y)
             .min(self.rect.bottom() - p.y);
-        let bx = (((p.x - self.rect.x) / CELL).floor() as i32)
-            .clamp(0, self.cols as i32 - 1) as usize;
-        let by = (((p.y - self.rect.y) / CELL).floor() as i32)
-            .clamp(0, self.rows as i32 - 1) as usize;
+        let bx =
+            (((p.x - self.rect.x) / CELL).floor() as i32).clamp(0, self.cols as i32 - 1) as usize;
+        let by =
+            (((p.y - self.rect.y) / CELL).floor() as i32).clamp(0, self.rows as i32 - 1) as usize;
         for &i in &self.buckets[by * self.cols + bx] {
             let (c, cr) = self.discs[i];
             r = r.min(p.dist(c) - cr);
@@ -90,7 +98,10 @@ impl Field {
     /// within `reach` of a stem point. Returns (centre, free r,
     /// nearest stem index).
     pub(crate) fn largest_free_near(
-        &self, rng: &mut Rng, stems: &[StemPt], reach: f32,
+        &self,
+        rng: &mut Rng,
+        stems: &[StemPt],
+        reach: f32,
     ) -> Option<(Pt, f32, usize)> {
         let mut best: Option<(Pt, f32, f32, usize)> = None;
         for &(p, r) in &self.cands {
@@ -107,8 +118,10 @@ impl Field {
         best.map(|(p, r, _, si)| (p, r, si))
     }
     pub(crate) fn largest_free(&self, rng: &mut Rng) -> Option<(Pt, f32)> {
-        self.largest_free_near(rng, &[], f32::MAX).map(|(p, r, _)| (p, r))
+        self.largest_free_near(rng, &[], f32::MAX)
+            .map(|(p, r, _)| (p, r))
     }
+    #[allow(dead_code)] // modular asset helper, kept for new species/themes
     pub(crate) fn coverage(&self) -> f32 {
         let (mut hit, mut total) = (0, 0);
         let mut y = self.rect.y + 3.0;
@@ -123,7 +136,11 @@ impl Field {
             }
             y += 6.0;
         }
-        if total == 0 { 0.0 } else { hit as f32 / total as f32 }
+        if total == 0 {
+            0.0
+        } else {
+            hit as f32 / total as f32
+        }
     }
 }
 
@@ -167,9 +184,7 @@ pub fn grow_page(opts: &Options, page: &PageCtx, margin: Rect, text: Rect) -> Ve
     let doc_species = species(opts.seed);
     // Four of the document's eight species grow on this page.
     let start = rng.usize(8);
-    let page_species: Vec<&Species> = (0..4)
-        .map(|i| &doc_species[(start + i * 2) % 8])
-        .collect();
+    let page_species: Vec<&Species> = (0..4).map(|i| &doc_species[(start + i * 2) % 8]).collect();
 
     let mut field = Field::new(margin.inset(3.0));
 
@@ -199,19 +214,30 @@ pub fn grow_page(opts: &Options, page: &PageCtx, margin: Rect, text: Rect) -> Ve
             season,
             garden_top,
             page.is_last(),
-            if opts.visitors { (3.0 * opts.density).round() as usize } else { 0 },
+            if opts.visitors {
+                (3.0 * opts.density).round() as usize
+            } else {
+                0
+            },
             &mut rng,
         );
     }
 
-
     // Shells on the ground at the foot of the plants.
-    if opts.shells && !matches!(opts.theme, Theme::Shells|Theme::Chemistry|Theme::Math) && page.page % 3 == 2 {
+    if opts.shells
+        && !matches!(opts.theme, Theme::Shells | Theme::Chemistry | Theme::Math)
+        && page.page % 3 == 2
+    {
         let n = 2 + rng.usize(2);
         for i in 0..n {
             let cx = margin.x + margin.w * (0.22 + 0.28 * i as f32) + rng.range(-6.0, 6.0);
             let cy = margin.bottom() - rng.range(14.0, 26.0);
-            p.shell(rng.usize(6), Pt::new(cx, cy), rng.range(11.0, 17.0), &mut rng);
+            p.shell(
+                rng.usize(6),
+                Pt::new(cx, cy),
+                rng.range(11.0, 17.0),
+                &mut rng,
+            );
         }
     }
 
@@ -273,14 +299,33 @@ pub fn grow_fill(opts: &Options, page: &PageCtx, rect: Rect) -> Vec<Shape> {
     } else if matches!(opts.theme, Theme::Chemistry | Theme::Math) {
         grow_figures(&mut p, &mut field, opts, rect.y, &mut rng);
     } else {
-        grow_plants(&mut p, &mut field, opts, &page_species, season, rect.y, true, if opts.visitors { (4.0 * opts.density).round() as usize } else { 0 }, &mut rng);
+        grow_plants(
+            &mut p,
+            &mut field,
+            opts,
+            &page_species,
+            season,
+            rect.y,
+            true,
+            if opts.visitors {
+                (4.0 * opts.density).round() as usize
+            } else {
+                0
+            },
+            &mut rng,
+        );
     }
-    if opts.shells && !matches!(opts.theme, Theme::Shells|Theme::Chemistry|Theme::Math) {
+    if opts.shells && !matches!(opts.theme, Theme::Shells | Theme::Chemistry | Theme::Math) {
         let n = 3 + rng.usize(3);
         for i in 0..n {
             let cx = rect.x + rect.w * (i as f32 + 0.5) / n as f32 + rng.range(-14.0, 14.0);
             let cy = rect.bottom() - rng.range(12.0, 24.0);
-            p.shell(rng.usize(6), Pt::new(cx, cy), rng.range(11.0, 18.0), &mut rng);
+            p.shell(
+                rng.usize(6),
+                Pt::new(cx, cy),
+                rng.range(11.0, 18.0),
+                &mut rng,
+            );
         }
     }
     p.out
@@ -302,16 +347,116 @@ struct Motif {
     upright: f32,
 }
 const MOTIFS: &[Motif] = &[
-    Motif { name: "flower",  w: 3.0, smin: 0.75, smax: 1.30, max: 3.0, hard: true,  r_k: 1.0,  off_k: 0.0, upright: 0.0 },
-    Motif { name: "lily",    w: 2.0, smin: 0.80, smax: 1.25, max: 2.0, hard: true,  r_k: 0.9,  off_k: 0.15, upright: 0.4 },
-    Motif { name: "blossoms",w: 3.0, smin: 0.55, smax: 0.85, max: 5.0, hard: false, r_k: 1.0,  off_k: 0.6, upright: 0.5 },
-    Motif { name: "cyme",    w: 3.0, smin: 1.00, smax: 2.40, max: 6.0, hard: false, r_k: 0.45, off_k: 0.5, upright: 0.6 },
-    Motif { name: "sprig",   w: 2.0, smin: 1.20, smax: 2.80, max: 4.0, hard: false, r_k: 0.42, off_k: 0.5, upright: 0.8 },
-    Motif { name: "umbel",   w: 1.5, smin: 0.80, smax: 1.50, max: 3.0, hard: true,  r_k: 0.75, off_k: 0.6, upright: 1.0 },
-    Motif { name: "leaf",    w: 2.0, smin: 0.90, smax: 2.00, max: 8.0, hard: false, r_k: 0.32, off_k: 0.5, upright: 0.2 },
-    Motif { name: "bud",     w: 1.0, smin: 0.45, smax: 0.75, max: 5.0, hard: false, r_k: 0.45, off_k: 0.5, upright: 0.5 },
-    Motif { name: "bells",   w: 0.7, smin: 0.60, smax: 0.95, max: 1.0, hard: true,  r_k: 0.62, off_k: 0.0, upright: 0.0 },
-    Motif { name: "tendril", w: 0.6, smin: 0.30, smax: 0.50, max: 4.0, hard: false, r_k: 1.0,  off_k: 1.0, upright: 0.0 },
+    Motif {
+        name: "flower",
+        w: 3.0,
+        smin: 0.75,
+        smax: 1.30,
+        max: 3.0,
+        hard: true,
+        r_k: 1.0,
+        off_k: 0.0,
+        upright: 0.0,
+    },
+    Motif {
+        name: "lily",
+        w: 2.0,
+        smin: 0.80,
+        smax: 1.25,
+        max: 2.0,
+        hard: true,
+        r_k: 0.9,
+        off_k: 0.15,
+        upright: 0.4,
+    },
+    Motif {
+        name: "blossoms",
+        w: 3.0,
+        smin: 0.55,
+        smax: 0.85,
+        max: 5.0,
+        hard: false,
+        r_k: 1.0,
+        off_k: 0.6,
+        upright: 0.5,
+    },
+    Motif {
+        name: "cyme",
+        w: 3.0,
+        smin: 1.00,
+        smax: 2.40,
+        max: 6.0,
+        hard: false,
+        r_k: 0.45,
+        off_k: 0.5,
+        upright: 0.6,
+    },
+    Motif {
+        name: "sprig",
+        w: 2.0,
+        smin: 1.20,
+        smax: 2.80,
+        max: 4.0,
+        hard: false,
+        r_k: 0.42,
+        off_k: 0.5,
+        upright: 0.8,
+    },
+    Motif {
+        name: "umbel",
+        w: 1.5,
+        smin: 0.80,
+        smax: 1.50,
+        max: 3.0,
+        hard: true,
+        r_k: 0.75,
+        off_k: 0.6,
+        upright: 1.0,
+    },
+    Motif {
+        name: "leaf",
+        w: 2.0,
+        smin: 0.90,
+        smax: 2.00,
+        max: 8.0,
+        hard: false,
+        r_k: 0.32,
+        off_k: 0.5,
+        upright: 0.2,
+    },
+    Motif {
+        name: "bud",
+        w: 1.0,
+        smin: 0.45,
+        smax: 0.75,
+        max: 5.0,
+        hard: false,
+        r_k: 0.45,
+        off_k: 0.5,
+        upright: 0.5,
+    },
+    Motif {
+        name: "bells",
+        w: 0.7,
+        smin: 0.60,
+        smax: 0.95,
+        max: 1.0,
+        hard: true,
+        r_k: 0.62,
+        off_k: 0.0,
+        upright: 0.0,
+    },
+    Motif {
+        name: "tendril",
+        w: 0.6,
+        smin: 0.30,
+        smax: 0.50,
+        max: 4.0,
+        hard: false,
+        r_k: 1.0,
+        off_k: 1.0,
+        upright: 0.0,
+    },
 ];
 
 pub(crate) fn grow_plants(
@@ -338,8 +483,13 @@ pub(crate) fn grow_plants(
         for k in 0..ng {
             let c = Pt::new(
                 rect.x + rect.w * rng.range(0.35, 0.65),
-                garden_top + (rect.bottom() - garden_top)
-                    * if k == 0 { rng.range(0.15, 0.3) } else { rng.range(0.45, 0.6) },
+                garden_top
+                    + (rect.bottom() - garden_top)
+                        * if k == 0 {
+                            rng.range(0.15, 0.3)
+                        } else {
+                            rng.range(0.45, 0.6)
+                        },
             );
             let s = rng.range(0.95, 1.18) * CM;
             let sp = page_species[k as usize % page_species.len()];
@@ -360,7 +510,13 @@ pub(crate) fn grow_plants(
     // width 0.085/0.065cm tapering to 0.028cm. Wide fill regions
     // repeat the trio across the width.
     let trios = ((rect.w / 230.0).round() as usize).clamp(1, 3);
-    let nstem = if density >= 0.6 { 3 } else if density >= 0.25 { 2 } else { 1 };
+    let nstem = if density >= 0.6 {
+        3
+    } else if density >= 0.25 {
+        2
+    } else {
+        1
+    };
     let height = rect.bottom() - garden_top;
     let mut main_tips: Vec<(Pt, usize)> = Vec::new();
     for trio in 0..trios {
@@ -384,13 +540,11 @@ pub(crate) fn grow_plants(
             let mut y = rect.bottom() - 4.0;
             while y >= top_y {
                 let t = (rect.bottom() - y) / height.max(1.0);
-                let sway = amp * ((y / lam1 + ph1).sin() * 0.75
-                    + (y / lam2 + ph2).sin() * 0.35);
+                let sway = amp * ((y / lam1 + ph1).sin() * 0.75 + (y / lam2 + ph2).sin() * 0.35);
                 let blend = (t / 0.16).clamp(0.0, 1.0);
                 let blend = blend * blend * (3.0 - 2.0 * blend);
                 let x = x0 + (col_x + sway + (k as f32 - 1.0) * 0.35 * CM - x0) * blend;
-                pts.push(Pt::new(
-                    x.clamp(rect.x + 14.0, rect.right() - 14.0), y));
+                pts.push(Pt::new(x.clamp(rect.x + 14.0, rect.right() - 14.0), y));
                 y -= 0.25 * CM;
             }
             if pts.len() < 3 {
@@ -413,15 +567,20 @@ pub(crate) fn grow_plants(
             if sp.thorns {
                 for (i, at) in pts.iter().enumerate().step_by(9).skip(1) {
                     let s = if i % 18 == 0 { 1.0 } else { -1.0 };
-                    let thorn = blade2(*at, polar(*at, 8.0, s * 1.9),
-                        0.0, 0.0, 0.0, 0.0, |v| pointed_half(2.2, v));
+                    let thorn = blade2(*at, polar(*at, 8.0, s * 1.9), 0.0, 0.0, 0.0, 0.0, |v| {
+                        pointed_half(2.2, v)
+                    });
                     p.out.push(Shape::filled(thorn, p.tone(0.08)));
                 }
             }
             if sp.tendrils {
                 let at = pts[pts.len() / 2];
-                p.tendril(at, if rng.chance(0.5) { 1.2 } else { -1.2 },
-                    rng.range(0.3, 0.5) * CM, rng);
+                p.tendril(
+                    at,
+                    if rng.chance(0.5) { 1.2 } else { -1.2 },
+                    rng.range(0.3, 0.5) * CM,
+                    rng,
+                );
             }
         }
         // Root scroll curling at the foot.
@@ -431,8 +590,10 @@ pub(crate) fn grow_plants(
             let t = i as f32 / 32.0;
             let a = -PI / 2.0 + t * turns * TAU;
             let r = 0.55 * CM * (1.0 - 0.85 * t).powf(1.3);
-            pts.push(Pt::new(root.x - 0.55 * CM + r * a.sin(),
-                rect.bottom() - 4.0 + r * a.cos() * 0.6));
+            pts.push(Pt::new(
+                root.x - 0.55 * CM + r * a.sin(),
+                rect.bottom() - 4.0 + r * a.cos() * 0.6,
+            ));
         }
         p.stem(&pts, 0.06 * CM, 0.012 * CM);
     }
@@ -474,13 +635,17 @@ pub(crate) fn grow_plants(
 
     // Branch loop: largest hole first, motif by weight/caps, branch
     // from the nearest stem (upstream section 4).
-    let caps: Vec<f32> = MOTIFS.iter()
-        .map(|m| (m.max * af * density).round().max(1.0)).collect();
+    let caps: Vec<f32> = MOTIFS
+        .iter()
+        .map(|m| (m.max * af * density).round().max(1.0))
+        .collect();
     let mut counts = vec![0usize; MOTIFS.len()];
     let smallest = 0.36 * CM / density.sqrt();
     let max_motifs = (34.0 * af * density) as usize;
     for _ in 0..400 {
-        if counts.iter().sum::<usize>() >= max_motifs { break; }
+        if counts.iter().sum::<usize>() >= max_motifs {
+            break;
+        }
         let Some((c, free, si)) = field.largest_free_near(rng, &stems, 3.0 * CM) else {
             break;
         };
@@ -506,8 +671,10 @@ pub(crate) fn grow_plants(
                 ("umbel", FlowerForm::Umbel) => 2.2,
                 ("bells", FlowerForm::Bell) | ("bells", FlowerForm::Tube) => 1.6,
                 ("cyme", FlowerForm::Spike) => 1.8,
-                ("flower", FlowerForm::Composite) | ("flower", FlowerForm::Rose)
-                | ("flower", FlowerForm::Orchid) | ("flower", FlowerForm::Pea) => 1.7,
+                ("flower", FlowerForm::Composite)
+                | ("flower", FlowerForm::Rose)
+                | ("flower", FlowerForm::Orchid)
+                | ("flower", FlowerForm::Pea) => 1.7,
                 ("tendril", _) if sp.tendrils => 2.0,
                 _ => 1.0,
             };
@@ -556,7 +723,9 @@ pub(crate) fn grow_plants(
     // Visitors settle in the largest remaining holes, before the
     // filler takes the small ones (upstream visitor rows).
     for i in 0..visitor_count {
-        let Some((c, r)) = field.largest_free(rng) else { break };
+        let Some((c, r)) = field.largest_free(rng) else {
+            break;
+        };
         if r < 9.0 {
             break;
         }
@@ -615,27 +784,30 @@ pub(crate) fn grow_plants(
                 x if x < 0.65 => {
                     let o = c.sub(axis.scale(free * 0.5));
                     p.out.push(Shape::stroked(
-                        curve_path(&[spt.pt,
-                            spt.pt.add(spt.tan.scale(4.0)), o]),
-                        p.tone(0.10), 0.5));
+                        curve_path(&[spt.pt, spt.pt.add(spt.tan.scale(4.0)), o]),
+                        p.tone(0.10),
+                        0.5,
+                    ));
                     p.bud(o, (0.6 * CM).min(free * 1.7) * 0.62, sp, rng);
                 }
                 _ => {
                     for _ in 0..rng.int(2, 4) {
-                        let q = Pt::new(c.x + rng.sym(free * 0.5),
-                            c.y + rng.sym(free * 0.5));
+                        let q = Pt::new(c.x + rng.sym(free * 0.5), c.y + rng.sym(free * 0.5));
                         p.out.push(Shape::stroked(
-                            curve_path(&[spt.pt,
-                                spt.pt.add(q).scale(0.5), q]),
-                            p.tone(0.12).alpha(0.9), 0.4));
-                        p.floret(q, (0.11 * CM).min(free * 0.6)
-                            * rng.range(0.8, 1.1), sp, rng);
+                            curve_path(&[spt.pt, spt.pt.add(q).scale(0.5), q]),
+                            p.tone(0.12).alpha(0.9),
+                            0.4,
+                        ));
+                        p.floret(
+                            q,
+                            (0.11 * CM).min(free * 0.6) * rng.range(0.8, 1.1),
+                            sp,
+                            rng,
+                        );
                     }
                 }
             }
-        } else if sd >= 0.75 * CM && accents < (6.0 * density) as usize
-            && free > 0.22 * CM
-        {
+        } else if sd >= 0.75 * CM && accents < (6.0 * density) as usize && free > 0.22 * CM {
             accents += 1;
             if rng.chance(0.6) {
                 p.sparkle(c, 0.13 * CM);
@@ -650,8 +822,13 @@ pub(crate) fn grow_plants(
 }
 
 fn add_stem_points(
-    stems: &mut Vec<StemPt>, field: &mut Field, pts: &[Pt],
-    w0: f32, w1: f32, species: usize, every: usize,
+    stems: &mut Vec<StemPt>,
+    field: &mut Field,
+    pts: &[Pt],
+    w0: f32,
+    w1: f32,
+    species: usize,
+    every: usize,
 ) {
     let n = pts.len();
     for i in (0..n).step_by(every.max(1)) {
@@ -673,8 +850,12 @@ fn add_stem_points(
 /// from the tangent, sized 2.4cm at the foot tapering by the
 /// species' taper trait; arrangement gives pairs/whorls/rosette.
 fn stem_leaves(
-    p: &mut Painter, field: &mut Field, pts: &[Pt], sp: &Species,
-    density: f32, rng: &mut Rng,
+    p: &mut Painter,
+    field: &mut Field,
+    pts: &[Pt],
+    sp: &Species,
+    density: f32,
+    rng: &mut Rng,
 ) {
     let arrangement = sp.trait_choice("arrangement");
     let (per, gap, leafk) = match arrangement {
@@ -723,9 +904,14 @@ fn stem_leaves(
                 fore = 0.55;
             }
             let a = tan_angle + ls * t;
-            let mut len = 2.4 * CM * (1.0 - (1.0 - taper) * u)
-                * rng.range(0.85, 1.1) * leafk * sp.leaf_len
-                * if b == 2 { 0.7 } else { 1.0 } * fore;
+            let mut len = 2.4
+                * CM
+                * (1.0 - (1.0 - taper) * u)
+                * rng.range(0.85, 1.1)
+                * leafk
+                * sp.leaf_len
+                * if b == 2 { 0.7 } else { 1.0 }
+                * fore;
             // Shrink until it fits the free space (upstream leafat).
             let mut ok = false;
             for _ in 0..3 {
@@ -752,8 +938,14 @@ fn stem_leaves(
 /// the target, arrives along the motif axis; leaflets on long ones.
 #[allow(clippy::too_many_arguments)]
 fn branch_to(
-    p: &mut Painter, field: &mut Field, stems: &mut Vec<StemPt>,
-    spt: StemPt, origin: Pt, axis: Pt, sp: &Species, rng: &mut Rng,
+    p: &mut Painter,
+    field: &mut Field,
+    stems: &mut Vec<StemPt>,
+    spt: StemPt,
+    origin: Pt,
+    axis: Pt,
+    sp: &Species,
+    rng: &mut Rng,
 ) {
     let d = origin.dist(spt.pt);
     let mut tan = spt.tan;
@@ -781,8 +973,7 @@ fn branch_to(
     if d > CM && rng.chance(0.65) {
         let nl = if d > 2.0 * CM { 2 } else { 1 };
         for j in 0..nl {
-            let i = ((pts.len() as f32) * (0.25 + 0.3 * (j + 1) as f32 / nl as f32))
-                as usize;
+            let i = ((pts.len() as f32) * (0.25 + 0.3 * (j + 1) as f32 / nl as f32)) as usize;
             let i = i.min(pts.len() - 2);
             let tan_a = pts[i + 1].sub(pts[i]).norm();
             let a = tan_a.x.atan2(-tan_a.y)
@@ -796,8 +987,16 @@ fn branch_to(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_motif(
-    p: &mut Painter, name: &str, origin: Pt, centre: Pt, angle: f32,
-    s: f32, sp: &Species, season: f32, opts: &Options, rng: &mut Rng,
+    p: &mut Painter,
+    name: &str,
+    origin: Pt,
+    centre: Pt,
+    angle: f32,
+    s: f32,
+    sp: &Species,
+    season: f32,
+    opts: &Options,
+    rng: &mut Rng,
 ) {
     // Theme ornaments replace some motifs off the species garden.
     match opts.theme {
@@ -822,7 +1021,9 @@ fn draw_motif(
                 let q = polar(origin, d, a);
                 p.out.push(Shape::stroked(
                     curve_path(&[origin, polar(origin, d * 0.5, a * 0.85), q]),
-                    p.tone(0.10), 0.5));
+                    p.tone(0.10),
+                    0.5,
+                ));
                 p.blossom(q, s * rng.range(0.38, 0.5), sp, rng);
             }
             if rng.chance(0.6) {
@@ -836,8 +1037,20 @@ fn draw_motif(
         "bud" => p.bud(centre, s * 0.62, sp, rng),
         "bells" => {
             let t0 = p.pal.flower_t(sp, Some(rng));
-            p.bell(Pt::new(centre.x - s * 0.25, centre.y - s * 0.5), s * 0.62, t0, sp, rng);
-            p.bell(Pt::new(centre.x + s * 0.3, centre.y - s * 0.35), s * 0.47, t0, sp, rng);
+            p.bell(
+                Pt::new(centre.x - s * 0.25, centre.y - s * 0.5),
+                s * 0.62,
+                t0,
+                sp,
+                rng,
+            );
+            p.bell(
+                Pt::new(centre.x + s * 0.3, centre.y - s * 0.35),
+                s * 0.47,
+                t0,
+                sp,
+                rng,
+            );
         }
         "tendril" => p.tendril(origin, angle, s, rng),
         _ => {}
@@ -850,7 +1063,13 @@ fn draw_motif(
 /// corner (copper arrows for math, none for chemistry), a shelf
 /// row / equation row along the foot, then largest-hole-first
 /// figures + glyphs/bubbles with paper around them.
-pub(crate) fn grow_figures(p: &mut Painter, field: &mut Field, opts: &Options, garden_top: f32, rng: &mut Rng) {
+pub(crate) fn grow_figures(
+    p: &mut Painter,
+    field: &mut Field,
+    opts: &Options,
+    garden_top: f32,
+    rng: &mut Rng,
+) {
     let rect = field.rect;
     let density = opts.density.clamp(0.2, 1.6);
     let chem = opts.theme == Theme::Chemistry;
@@ -858,7 +1077,11 @@ pub(crate) fn grow_figures(p: &mut Painter, field: &mut Field, opts: &Options, g
     // Corner figure, low where column meets foot.
     let cr = (rect.w * 0.36).min(64.0) * (0.7 + 0.3 * density);
     let corner = Pt::new(rect.x + cr + 4.0, rect.bottom() - cr - 4.0);
-    if chem { p.molecule(corner, cr, rng); } else { p.math_figure(corner, cr, rng); }
+    if chem {
+        p.molecule(corner, cr, rng);
+    } else {
+        p.math_figure(corner, cr, rng);
+    }
     field.occupy(corner, cr * 0.95);
     // Series down the column, growing toward the corner.
     let n_series = ((h / 150.0).round() as usize).clamp(3, 6);
@@ -870,7 +1093,9 @@ pub(crate) fn grow_figures(p: &mut Painter, field: &mut Field, opts: &Options, g
             rect.x + rect.w * (0.5 + 0.22 * (t * 5.0).sin()),
             garden_top + h * (0.08 + 0.62 * t),
         );
-        if field.free_radius(c) < r * 0.75 { continue; }
+        if field.free_radius(c) < r * 0.75 {
+            continue;
+        }
         if chem {
             // atoms in order / vessel filling: molecule figures
             p.molecule(c, r, rng);
@@ -880,10 +1105,14 @@ pub(crate) fn grow_figures(p: &mut Painter, field: &mut Field, opts: &Options, g
                 // small copper arrow joining the family
                 let mid = q.add(c).scale(0.5);
                 p.out.push(Shape::stroked(
-                    vec![Seg::Move(Pt::new(mid.x - 4.0, mid.y - 7.0)),
-                         Seg::Line(Pt::new(mid.x, mid.y + 2.0)),
-                         Seg::Line(Pt::new(mid.x + 4.0, mid.y - 7.0))],
-                    p.pal.accent.shade(-0.05).alpha(0.9), 1.1));
+                    vec![
+                        Seg::Move(Pt::new(mid.x - 4.0, mid.y - 7.0)),
+                        Seg::Line(Pt::new(mid.x, mid.y + 2.0)),
+                        Seg::Line(Pt::new(mid.x + 4.0, mid.y - 7.0)),
+                    ],
+                    p.pal.accent.shade(-0.05).alpha(0.9),
+                    1.1,
+                ));
             }
         }
         prev = Some(c);
@@ -893,42 +1122,77 @@ pub(crate) fn grow_figures(p: &mut Painter, field: &mut Field, opts: &Options, g
     let shelf_y = rect.bottom() - 6.0;
     if chem {
         p.out.push(Shape::stroked(
-            vec![Seg::Move(Pt::new(rect.x + 4.0, shelf_y)),
-                 Seg::Line(Pt::new(rect.right() - 4.0, shelf_y))],
-            p.pal.accent.shade(-0.05).alpha(0.85), 0.9));
+            vec![
+                Seg::Move(Pt::new(rect.x + 4.0, shelf_y)),
+                Seg::Line(Pt::new(rect.right() - 4.0, shelf_y)),
+            ],
+            p.pal.accent.shade(-0.05).alpha(0.85),
+            0.9,
+        ));
     }
     let n_row = ((rect.w / 74.0).round() as usize).clamp(1, 7);
     for i in 0..n_row {
         let r = (rect.w / n_row as f32 * 0.34).clamp(13.0, 34.0);
-        let c = Pt::new(rect.x + rect.w * (i as f32 + 0.5) / n_row as f32,
-                        shelf_y - r - 2.0);
-        if field.free_radius(c) < r * 0.7 { continue; }
-        if chem { p.glass_shard(c, r, rng); } else { p.math_glyph(c, r * 0.8, rng); }
+        let c = Pt::new(
+            rect.x + rect.w * (i as f32 + 0.5) / n_row as f32,
+            shelf_y - r - 2.0,
+        );
+        if field.free_radius(c) < r * 0.7 {
+            continue;
+        }
+        if chem {
+            p.glass_shard(c, r, rng);
+        } else {
+            p.math_glyph(c, r * 0.8, rng);
+        }
         field.occupy(c, r * 0.92);
     }
     // Largest hole first: more figures, glyphs/bubbles, dots.
     let min_r = (11.0 / density).max(6.5);
     let max_figs = (44.0 * density * (rect.w * h / (170.0 * 780.0)).max(0.35)) as usize + 6;
-    let mut placed = 0usize;
-    for _ in 0..300 {
-        if placed >= max_figs { break; }
-        let Some((c, free)) = field.largest_free(rng) else { break };
-        if free < min_r { break; }
+    for _placed in 0..300.min(max_figs) {
+        let Some((c, free)) = field.largest_free(rng) else {
+            break;
+        };
+        if free < min_r {
+            break;
+        }
         let r = (free * 0.85).min(40.0);
         match rng.f32() {
-            x if x < 0.62 => if chem { p.molecule(c, r, rng) } else { p.math_figure(c, r, rng) },
-            x if x < 0.88 => if chem { p.bubbles(c, r * 0.6, rng) } else { p.math_glyph(c, r * 0.85, rng) },
+            x if x < 0.62 => {
+                if chem {
+                    p.molecule(c, r, rng)
+                } else {
+                    p.math_figure(c, r, rng)
+                }
+            }
+            x if x < 0.88 => {
+                if chem {
+                    p.bubbles(c, r * 0.6, rng)
+                } else {
+                    p.math_glyph(c, r * 0.85, rng)
+                }
+            }
             _ => {
                 // dot / ring
                 if rng.chance(0.4) {
-                    p.out.push(Shape::stroked(circle_path(c, r * 0.4),
-                        if rng.chance(0.3) { p.pal.accent.shade(-0.05) } else { p.tone(0.4) }, 0.8));
+                    p.out.push(Shape::stroked(
+                        circle_path(c, r * 0.4),
+                        if rng.chance(0.3) {
+                            p.pal.accent.shade(-0.05)
+                        } else {
+                            p.tone(0.4)
+                        },
+                        0.8,
+                    ));
                 } else {
-                    p.out.push(Shape::filled(circle_path(c, r * 0.32), p.tone(0.35).alpha(0.85)));
+                    p.out.push(Shape::filled(
+                        circle_path(c, r * 0.32),
+                        p.tone(0.35).alpha(0.85),
+                    ));
                 }
             }
         }
-        placed += 1;
         field.occupy(c, free * 0.94);
     }
 }
@@ -938,14 +1202,27 @@ pub(crate) fn grow_figures(p: &mut Painter, field: &mut Field, opts: &Options, g
 /// tips — from a pebble in the corner up the column and along the
 /// foot, cabinet of four shells low in the corner (largest
 /// nearest), then shells packed largest-hole-first among wrack.
-pub(crate) fn grow_shells(p: &mut Painter, field: &mut Field, opts: &Options, garden_top: f32, rng: &mut Rng) {
+pub(crate) fn grow_shells(
+    p: &mut Painter,
+    field: &mut Field,
+    opts: &Options,
+    garden_top: f32,
+    rng: &mut Rng,
+) {
     let density = opts.density.clamp(0.2, 1.6);
     let rect = field.rect;
     let h = rect.bottom() - garden_top;
     // Pebble in the corner.
     let pebble = Pt::new(rect.x + rect.w * 0.24, rect.bottom() - 16.0);
-    p.out.push(Shape::filled(ellipse_path(pebble, 17.0, 10.0, 0.2), p.tone(0.55).alpha(0.9)));
-    p.out.push(Shape::stroked(ellipse_path(pebble, 17.0, 10.0, 0.2), p.tone(0.08).alpha(0.7), 0.8));
+    p.out.push(Shape::filled(
+        ellipse_path(pebble, 17.0, 10.0, 0.2),
+        p.tone(0.55).alpha(0.9),
+    ));
+    p.out.push(Shape::stroked(
+        ellipse_path(pebble, 17.0, 10.0, 0.2),
+        p.tone(0.08).alpha(0.7),
+        0.8,
+    ));
     // Wrack strands: 2-4 up the column, 1-2 along the foot.
     let n_strands = if density < 0.35 { 1 } else { 2 + rng.usize(3) };
     for s_idx in 0..n_strands {
@@ -957,39 +1234,69 @@ pub(crate) fn grow_shells(p: &mut Painter, field: &mut Field, opts: &Options, ga
         for i in 0..=steps {
             let t = i as f32 / steps as f32;
             let pt = if along_foot {
-                Pt::new(rect.x + 8.0 + t * (rect.w - 16.0),
-                        rect.bottom() - 22.0 - 26.0 * (t * 5.0 + ph).sin().abs())
+                Pt::new(
+                    rect.x + 8.0 + t * (rect.w - 16.0),
+                    rect.bottom() - 22.0 - 26.0 * (t * 5.0 + ph).sin().abs(),
+                )
             } else {
-                Pt::new((x0 + (t * 6.0 + ph).sin() * rect.w * 0.16)
-                            .clamp(rect.x + 10.0, rect.right() - 10.0),
-                        rect.bottom() - 14.0 - t * (h - 24.0))
+                Pt::new(
+                    (x0 + (t * 6.0 + ph).sin() * rect.w * 0.16)
+                        .clamp(rect.x + 10.0, rect.right() - 10.0),
+                    rect.bottom() - 14.0 - t * (h - 24.0),
+                )
             };
             pts.push(pt);
         }
         // Flat strap (ribbon) + midrib.
-        p.out.push(Shape::filled(ribbon_path(&pts, 5.5, 2.2), p.tone(0.38).alpha(0.85)));
-        p.out.push(Shape::stroked(curve_path(&pts), p.tone(0.10).alpha(0.8), 0.8));
+        p.out.push(Shape::filled(
+            ribbon_path(&pts, 5.5, 2.2),
+            p.tone(0.38).alpha(0.85),
+        ));
+        p.out.push(Shape::stroked(
+            curve_path(&pts),
+            p.tone(0.10).alpha(0.8),
+            0.8,
+        ));
         // Forks, paired bladders, swollen tip.
         for (i, at) in pts.iter().enumerate().step_by(4).skip(1) {
             let side = if i % 8 == 0 { 1.0 } else { -1.0 };
             if rng.chance(0.55) {
-                let end = Pt::new(at.x + side * rng.range(22.0, 42.0), at.y - rng.range(8.0, 30.0));
+                let end = Pt::new(
+                    at.x + side * rng.range(22.0, 42.0),
+                    at.y - rng.range(8.0, 30.0),
+                );
                 let fork = vec![*at, at.add(end).scale(0.5), end];
-                p.out.push(Shape::filled(ribbon_path(&fork, 3.4, 1.4), p.tone(0.42).alpha(0.85)));
-                p.out.push(Shape::filled(circle_path(end, 4.2), p.tone(0.30).alpha(0.9)));
+                p.out.push(Shape::filled(
+                    ribbon_path(&fork, 3.4, 1.4),
+                    p.tone(0.42).alpha(0.85),
+                ));
+                p.out.push(Shape::filled(
+                    circle_path(end, 4.2),
+                    p.tone(0.30).alpha(0.9),
+                ));
             }
             if rng.chance(0.7) {
                 for k in [-1.0f32, 1.0] {
                     let bc = Pt::new(at.x + k * 6.5, at.y + rng.sym(3.0));
-                    p.out.push(Shape::filled(ellipse_path(bc, 4.6, 6.2, k * 0.4), p.tone(0.30).alpha(0.92)));
-                    p.out.push(Shape::filled(circle_path(Pt::new(bc.x - 1.4, bc.y - 2.0), 1.3),
-                        Paint::rgb(1.0, 1.0, 1.0).alpha(0.75)));
+                    p.out.push(Shape::filled(
+                        ellipse_path(bc, 4.6, 6.2, k * 0.4),
+                        p.tone(0.30).alpha(0.92),
+                    ));
+                    p.out.push(Shape::filled(
+                        circle_path(Pt::new(bc.x - 1.4, bc.y - 2.0), 1.3),
+                        Paint::rgb(1.0, 1.0, 1.0).alpha(0.75),
+                    ));
                 }
             }
             field.occupy(*at, 7.0);
         }
-        let tip = *pts.last().unwrap();
-        p.out.push(Shape::filled(ellipse_path(tip, 5.0, 7.5, 0.3), p.tone(0.28).alpha(0.92)));
+        let Some(tip) = pts.last().copied() else {
+            continue;
+        };
+        p.out.push(Shape::filled(
+            ellipse_path(tip, 5.0, 7.5, 0.3),
+            p.tone(0.28).alpha(0.92),
+        ));
     }
     // Cabinet of four, low in the corner, largest nearest it.
     let cab = [34.0f32, 27.0, 21.0, 16.0];
@@ -1006,8 +1313,12 @@ pub(crate) fn grow_shells(p: &mut Painter, field: &mut Field, opts: &Options, ga
     let mut guard = 0;
     while guard < 140 {
         guard += 1;
-        let Some((c, r)) = field.largest_free(rng) else { break };
-        if r < min_r { break; }
+        let Some((c, r)) = field.largest_free(rng) else {
+            break;
+        };
+        if r < min_r {
+            break;
+        }
         p.shell(rng.usize(6), c, (r * 0.9).min(38.0), rng);
         field.occupy(c, r * 0.94);
     }
@@ -1040,13 +1351,7 @@ pub(crate) fn initial_frame(p: &mut Painter, rect: Rect, sp: &Species, rng: &mut
     ];
     for (i, corner) in corners.iter().enumerate() {
         p.leaf(*corner, i as f32 * PI / 2.0 + 0.6, 17.0, sp, rng);
-        p.flower(
-            *corner,
-            7.5,
-            sp,
-            0.45,
-            rng,
-        );
+        p.flower(*corner, 7.5, sp, 0.45, rng);
     }
     p.tendril(Pt::new(rect.right(), rect.y + 8.0), 1.4, 26.0, rng);
 }
@@ -1067,7 +1372,12 @@ pub fn specimen(opts: &Options, rect: Rect) -> Vec<Shape> {
         pages: 3,
         heading_ys: Vec::new(),
     };
-    grow_page(opts, &page, rect, Rect::new(rect.right(), rect.y, 10.0, rect.h))
+    grow_page(
+        opts,
+        &page,
+        rect,
+        Rect::new(rect.right(), rect.y, 10.0, rect.h),
+    )
 }
 
 #[cfg(test)]
@@ -1141,7 +1451,10 @@ mod tests {
                     Seg::Close => None,
                 };
                 if let Some(pt) = pt {
-                    assert!(pt.x < margin.right() + 70.0, "shape far from margin: {pt:?}");
+                    assert!(
+                        pt.x < margin.right() + 70.0,
+                        "shape far from margin: {pt:?}"
+                    );
                     assert!(pt.x > margin.x - 60.0 && pt.y > margin.y - 60.0);
                     assert!(pt.y < margin.bottom() + 30.0);
                 }
@@ -1155,9 +1468,13 @@ mod tests {
         for theme in Theme::ALL {
             opts.theme = theme;
             let shapes = grow_page(&opts, &page, margin, text);
-            let min = if matches!(theme, Theme::Chemistry|Theme::Math) { 40 } else { 80 };
+            let min = if matches!(theme, Theme::Chemistry | Theme::Math) {
+                40
+            } else {
+                80
+            };
             assert!(shapes.len() > min, "{theme:?} too sparse: {}", shapes.len());
-            if matches!(theme, Theme::Chemistry|Theme::Math) {
+            if matches!(theme, Theme::Chemistry | Theme::Math) {
                 assert!(shapes.len() < 400, "{theme:?} bloated: {}", shapes.len());
             }
         }
@@ -1202,8 +1519,16 @@ mod tests {
         for theme in Theme::ALL {
             opts.theme = theme;
             let shapes = grow_fill(&opts, &page, rect);
-            let min = if matches!(theme, Theme::Chemistry|Theme::Math) { 55 } else { 150 };
-            assert!(shapes.len() > min, "{theme:?} fill too sparse: {}", shapes.len());
+            let min = if matches!(theme, Theme::Chemistry | Theme::Math) {
+                55
+            } else {
+                150
+            };
+            assert!(
+                shapes.len() > min,
+                "{theme:?} fill too sparse: {}",
+                shapes.len()
+            );
             // Deterministic.
             assert_eq!(shapes, grow_fill(&opts, &page, rect));
             // Reaches across the width and down to the foot, and
@@ -1225,7 +1550,10 @@ mod tests {
                     }
                 }
             }
-            assert!(min_x < rect.x + 90.0 && max_x > rect.right() - 90.0, "{theme:?} x {min_x}..{max_x}");
+            assert!(
+                min_x < rect.x + 90.0 && max_x > rect.right() - 90.0,
+                "{theme:?} x {min_x}..{max_x}"
+            );
             assert!(max_y > rect.bottom() - 40.0, "{theme:?} max_y {max_y}");
             assert!(min_y > rect.y - 45.0, "{theme:?} rises into text: {min_y}");
         }
@@ -1233,4 +1561,3 @@ mod tests {
         assert!(grow_fill(&opts, &page, Rect::new(0.0, 0.0, 400.0, 40.0)).is_empty());
     }
 }
-

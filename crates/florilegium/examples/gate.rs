@@ -5,18 +5,41 @@ use florilegium::*;
 use std::fmt::Write as _;
 
 fn svg(shapes: &[Shape], w: f32, h: f32) -> String {
-    let mut s = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'><rect width='100%' height='100%' fill='white'/>");
+    let mut s = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'><rect width='100%' height='100%' fill='white'/>"
+    );
     for sh in shapes {
         let mut d = String::new();
         for seg in &sh.path {
             match seg {
-                Seg::Move(p) => { let _ = write!(d, "M{:.1} {:.1}", p.x, p.y); }
-                Seg::Line(p) => { let _ = write!(d, "L{:.1} {:.1}", p.x, p.y); }
-                Seg::Cubic(a, b, c) => { let _ = write!(d, "C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}", a.x, a.y, b.x, b.y, c.x, c.y); }
+                Seg::Move(p) => {
+                    let _ = write!(d, "M{:.1} {:.1}", p.x, p.y);
+                }
+                Seg::Line(p) => {
+                    let _ = write!(d, "L{:.1} {:.1}", p.x, p.y);
+                }
+                Seg::Cubic(a, b, c) => {
+                    let _ = write!(
+                        d,
+                        "C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+                        a.x, a.y, b.x, b.y, c.x, c.y
+                    );
+                }
                 Seg::Close => d.push('Z'),
             }
         }
-        let f = sh.fill.map(|p| format!("fill='rgb({},{},{})' fill-opacity='{:.2}'", (p.r * 255.) as u8, (p.g * 255.) as u8, (p.b * 255.) as u8, p.a)).unwrap_or("fill='none'".into());
+        let f = sh
+            .fill
+            .map(|p| {
+                format!(
+                    "fill='rgb({},{},{})' fill-opacity='{:.2}'",
+                    (p.r * 255.) as u8,
+                    (p.g * 255.) as u8,
+                    (p.b * 255.) as u8,
+                    p.a
+                )
+            })
+            .unwrap_or("fill='none'".into());
         let st = sh.stroke.map(|p| format!("stroke='rgb({},{},{})' stroke-opacity='{:.2}' stroke-width='{:.2}' stroke-linecap='round'", (p.r * 255.) as u8, (p.g * 255.) as u8, (p.b * 255.) as u8, p.a, sh.width)).unwrap_or_default();
         let _ = write!(s, "<path d='{d}' {f} {st}/>");
     }
@@ -34,29 +57,44 @@ fn flatten(sh: &Shape) -> Vec<Vec<(f32, f32)>> {
     for seg in &sh.path {
         match seg {
             Seg::Move(p) => {
-                if cur.len() > 1 { subs.push(std::mem::take(&mut cur)); }
+                if cur.len() > 1 {
+                    subs.push(std::mem::take(&mut cur));
+                }
                 at = (p.x, p.y);
                 cur.push(at);
             }
-            Seg::Line(p) => { at = (p.x, p.y); cur.push(at); }
+            Seg::Line(p) => {
+                at = (p.x, p.y);
+                cur.push(at);
+            }
             Seg::Cubic(a, b, c) => {
                 let p0 = at;
                 for i in 1..=14 {
                     let t = i as f32 / 14.0;
                     let u = 1.0 - t;
                     cur.push((
-                        u * u * u * p0.0 + 3.0 * u * u * t * a.x + 3.0 * u * t * t * b.x + t * t * t * c.x,
-                        u * u * u * p0.1 + 3.0 * u * u * t * a.y + 3.0 * u * t * t * b.y + t * t * t * c.y,
+                        u * u * u * p0.0
+                            + 3.0 * u * u * t * a.x
+                            + 3.0 * u * t * t * b.x
+                            + t * t * t * c.x,
+                        u * u * u * p0.1
+                            + 3.0 * u * u * t * a.y
+                            + 3.0 * u * t * t * b.y
+                            + t * t * t * c.y,
                     ));
                 }
                 at = (c.x, c.y);
             }
             Seg::Close => {
-                if let Some(&first) = cur.first() { cur.push(first); }
+                if let Some(&first) = cur.first() {
+                    cur.push(first);
+                }
             }
         }
     }
-    if cur.len() > 1 { subs.push(cur); }
+    if cur.len() > 1 {
+        subs.push(cur);
+    }
     subs
 }
 
@@ -128,7 +166,11 @@ fn ppm(shapes: &[Shape], w: f32, h: f32) -> Vec<u8> {
                             for dx in -rr..=rr {
                                 if dx * dx + dy * dy <= rr * rr {
                                     let (xi, yi) = (px + dx, py + dy);
-                                    if xi >= 0 && yi >= 0 && (xi as usize) < iw && (yi as usize) < ih {
+                                    if xi >= 0
+                                        && yi >= 0
+                                        && (xi as usize) < iw
+                                        && (yi as usize) < ih
+                                    {
                                         blend(&mut img[yi as usize * iw + xi as usize], stroke);
                                     }
                                 }
@@ -148,7 +190,9 @@ fn ppm(shapes: &[Shape], w: f32, h: f32) -> Vec<u8> {
             for dy in 0..SS {
                 for dx in 0..SS {
                     let p = img[(y * SS + dy) * iw + x * SS + dx];
-                    acc[0] += p[0]; acc[1] += p[1]; acc[2] += p[2];
+                    acc[0] += p[0];
+                    acc[1] += p[1];
+                    acc[2] += p[2];
                 }
             }
             let n = (SS * SS) as f32;
@@ -163,7 +207,11 @@ fn ppm(shapes: &[Shape], w: f32, h: f32) -> Vec<u8> {
 }
 
 fn emit(out: &str, name: &str, shapes: &[Shape], w: f32, h: f32) {
-    println!("{name} shapes={} segs={}", shapes.len(), shapes.iter().map(|s| s.path.len()).sum::<usize>());
+    println!(
+        "{name} shapes={} segs={}",
+        shapes.len(),
+        shapes.iter().map(|s| s.path.len()).sum::<usize>()
+    );
     std::fs::write(format!("{out}/{name}.svg"), svg(shapes, w, h)).unwrap();
     std::fs::write(format!("{out}/{name}.ppm"), ppm(shapes, w, h)).unwrap();
 }
@@ -171,12 +219,21 @@ fn emit(out: &str, name: &str, shapes: &[Shape], w: f32, h: f32) {
 fn main() {
     let out = std::env::args().nth(1).unwrap_or("/tmp/fl-gates".into());
     std::fs::create_dir_all(&out).unwrap();
-    let page = PageCtx { page: 1, pages: 4, heading_ys: vec![180., 420.] };
+    let page = PageCtx {
+        page: 1,
+        pages: 4,
+        heading_ys: vec![180., 420.],
+    };
     for theme in Theme::ALL {
         let mut o = Options::default();
         o.theme = theme;
         o.tracery = true;
-        let shapes = grow_page(&o, &page, Rect::new(10., 10., 170., 780.), Rect::new(200., 10., 380., 780.));
+        let shapes = grow_page(
+            &o,
+            &page,
+            Rect::new(10., 10., 170., 780.),
+            Rect::new(200., 10., 380., 780.),
+        );
         emit(&out, &format!("margin-{}", theme.id()), &shapes, 220., 800.);
         let fill = grow_fill(&o, &page, Rect::new(10., 10., 560., 420.));
         emit(&out, &format!("fill-{}", theme.id()), &fill, 580., 440.);
@@ -185,10 +242,19 @@ fn main() {
     for seed in [1u64, 2, 3, 6] {
         let mut o = Options::default();
         o.seed = seed;
-        let shapes = grow_page(&o, &page, Rect::new(10., 10., 170., 780.), Rect::new(200., 10., 380., 780.));
+        let shapes = grow_page(
+            &o,
+            &page,
+            Rect::new(10., 10., 170., 780.),
+            Rect::new(200., 10., 380., 780.),
+        );
         emit(&out, &format!("seed{seed}"), &shapes, 220., 800.);
         // last-page fill, wide
-        let last = PageCtx { page: 3, pages: 4, heading_ys: vec![] };
+        let last = PageCtx {
+            page: 3,
+            pages: 4,
+            heading_ys: vec![],
+        };
         let fill = grow_fill(&o, &last, Rect::new(10., 10., 560., 560.));
         emit(&out, &format!("lastpage-seed{seed}"), &fill, 580., 580.);
     }

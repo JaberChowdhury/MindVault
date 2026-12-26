@@ -329,6 +329,14 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut column = stack::column().gap(px(1.0));
+        if !self.core_plugin_enabled("related-notes") {
+            return column
+                .child(shell::hint(
+                    theme,
+                    "Related notes are off. Enable them in Settings → Core plugins.",
+                ))
+                .into_any_element();
+        }
         column = column.child(
             stack::row()
                 .items_center()

@@ -428,9 +428,7 @@ impl NotesApp {
             } => self.uri_new_note(name, folder.as_deref(), content.as_deref(), *append, cx),
             UriAction::Clip { url, .. } => {
                 if !self.core_plugin_enabled("web-clipper") {
-                    return Err(
-                        "Web clipper is off (Settings → Core plugins)".to_string(),
-                    );
+                    return Err("Web clipper is off (Settings → Core plugins)".to_string());
                 }
                 // Prefill and let the user confirm: a URI must not
                 // fetch silently.

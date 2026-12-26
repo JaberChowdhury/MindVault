@@ -4,6 +4,11 @@ import { gh, IMG } from '../data';
 import ThemeCompare from '../components/ThemeCompare.astro';
 import CompareLightbox from '../components/CompareLightbox.astro';
 import Icon from '../components/Icon.astro';
+import LatestVersion from '../components/LatestVersion.astro';
+import { getReleases } from '../lib/releases-server';
+const { releases } = await getReleases();
+const latestTag = releases[0]?.tag_name ?? 'v0.0.8';
+const latestDate = releases[0]?.published_at ?? '';
 const views = [
   ['editor', 'Editor', 'Live preview, with a table, callout and checklist in the note.'],
   ['source-mode', 'Source', 'Source mode, left aligned like a code editor.'],
@@ -23,7 +28,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
 <main class="wrap">
   <div class="page-head">
     <h1>Everything below is in the app.</h1>
-    <p class="lede">No plugin hunting for the tools people use daily. Each feature names what it cannot do yet, beside the claim. Screenshots are the real app, v0.0.8.</p>
+    <p class="lede">No plugin hunting for the tools people use daily. Each feature names what it cannot do yet, beside the claim. Screenshots are the real app, v0.0.8. Latest release: <span data-latest-version data-latest-date={latestDate}>{latestTag}</span>.</p>
     <div class="figure-row">
       <div data-reveal><div class="n">39</div><p>Core plugins in one registry. Turn one off and its icon, commands and panels go with it.</p></div>
       <div data-reveal><div class="n">55</div><p>MCP tools for agents, off by default, in four permission tiers you grant per vault.</p></div>
@@ -249,4 +254,5 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   document.addEventListener('astro:page-load', bindGallery);
   bindGallery();
 </script>
+<LatestVersion />
 </Base>

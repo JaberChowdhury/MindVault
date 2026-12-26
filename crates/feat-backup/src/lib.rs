@@ -436,7 +436,7 @@ pub fn create_backup(vault: &Path, options: &BackupOptions) -> io::Result<Backup
         .dest_dir
         .join(format!("{BACKUP_PREFIX}{}.{extension}", options.stamp));
     // Never overwrite an existing backup: suffix -2, -3, …
-    let mut candidate = path.clone();
+    let mut candidate = path;
     let mut n = 2;
     while candidate.exists() {
         candidate = options

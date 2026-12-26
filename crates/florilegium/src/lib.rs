@@ -25,15 +25,16 @@ pub(crate) mod shells;
 pub(crate) mod tracery;
 pub(crate) mod visitors;
 
-pub use geom::{Pt, Rect, Seg, Shape};
-pub use genome::{BodyPlan, FlowerForm, Fruit, LeafShape, SPECIES_TRAITS, Species, TraitDef, TraitKind, TraitValue, VisitorKind, sample_genome, species};
-pub use grow::{grow_fill, grow_page, headpiece, specimen};
-pub use ink::{Paint, Rng, mix};
 pub(crate) use flora::Painter;
+pub use genome::{
+    BodyPlan, FlowerForm, Fruit, LeafShape, SPECIES_TRAITS, Species, TraitDef, TraitKind,
+    TraitValue, VisitorKind, sample_genome, species,
+};
 pub(crate) use geom::*;
+pub use geom::{Pt, Rect, Seg, Shape};
+pub use grow::{grow_fill, grow_page, headpiece, specimen};
 pub(crate) use ink::Palette;
-pub(crate) use shells::col_of;
-use std::f32::consts::{PI, TAU};
+pub use ink::{Paint, Rng, mix};
 
 // --------------------------------------------------------------- options
 
@@ -105,7 +106,11 @@ impl Default for Options {
         Self {
             seed: 6,
             theme: Theme::Species,
-            ink: Paint::rgb(0x24 as f32/255.0, 0x56 as f32/255.0, 0xC4 as f32/255.0), // upstream ink #2456C4
+            ink: Paint::rgb(
+                0x24 as f32 / 255.0,
+                0x56 as f32 / 255.0,
+                0xC4 as f32 / 255.0,
+            ), // upstream ink #2456C4
             density: 1.0,
             visitors: true,
             shells: true,
@@ -139,4 +144,3 @@ impl PageCtx {
         self.page + 1 >= self.pages
     }
 }
-

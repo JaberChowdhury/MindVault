@@ -10,7 +10,12 @@ use std::f32::consts::{PI, TAU};
 // shapes, so a petal is ~7 shapes, not ~20.
 
 pub(crate) const CM: f32 = 28.3465;
-pub(crate) const WHITE: Paint = Paint { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+pub(crate) const WHITE: Paint = Paint {
+    r: 1.0,
+    g: 1.0,
+    b: 1.0,
+    a: 1.0,
+};
 
 pub(crate) struct Painter<'a> {
     pub(crate) out: Vec<Shape>,
@@ -22,7 +27,12 @@ pub(crate) struct Painter<'a> {
 
 impl<'a> Painter<'a> {
     pub(crate) fn new(pal: &'a Palette, theme: Theme) -> Self {
-        Self { out: Vec::new(), pal, theme, lift: 0.0 }
+        Self {
+            out: Vec::new(),
+            pal,
+            theme,
+            lift: 0.0,
+        }
     }
     pub(crate) fn tone(&self, t: f32) -> Paint {
         self.pal.tone_lift(t, self.lift)
@@ -49,9 +59,12 @@ impl<'a> Painter<'a> {
             // pale bore, liquid thread — bore runs through branches.
             let path = curve_path(&smooth);
             let w = (w0 * 2.4).max(3.2);
-            self.out.push(Shape::stroked(path.clone(), self.tone(0.07).alpha(0.9), w));
-            self.out.push(Shape::stroked(path.clone(), self.tone(0.90), w * 0.62));
-            self.out.push(Shape::stroked(path, self.tone(0.42).alpha(0.55), w * 0.28));
+            self.out
+                .push(Shape::stroked(path.clone(), self.tone(0.07).alpha(0.9), w));
+            self.out
+                .push(Shape::stroked(path.clone(), self.tone(0.90), w * 0.62));
+            self.out
+                .push(Shape::stroked(path, self.tone(0.42).alpha(0.55), w * 0.28));
             return;
         }
         let c = self.tone(0.07);
@@ -63,8 +76,16 @@ impl<'a> Painter<'a> {
     /// len, upstream W), wash tone `t0`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn petal(
-        &mut self, base: Pt, angle: f32, len: f32, w: f32, t0: f32,
-        pointed: bool, heart: bool, sp: &Species, rng: &mut Rng,
+        &mut self,
+        base: Pt,
+        angle: f32,
+        len: f32,
+        w: f32,
+        t0: f32,
+        pointed: bool,
+        heart: bool,
+        sp: &Species,
+        rng: &mut Rng,
     ) {
         let tip = polar(base, len, angle);
         let dir = Pt::new(angle.sin(), -angle.cos());
@@ -78,7 +99,11 @@ impl<'a> Painter<'a> {
         let wave = (0.012 + sp.trait_num("petalamp", 0.03)) * len * if pointed { 0.4 } else { 1.0 };
         let phase = rng.range(0.0, 40.0);
         let half = |v: f32| {
-            if pointed { pointed_half(w * len, v) } else { round_half(w * len, v) }
+            if pointed {
+                pointed_half(w * len, v)
+            } else {
+                round_half(w * len, v)
+            }
         };
         let outline = blade2(base, tip, bend, notch, wave, phase, half);
         self.fill(outline.clone(), self.tone(t0));
@@ -92,8 +117,15 @@ impl<'a> Painter<'a> {
             // 8 x alpha 0.1; merged into 3 layers here).
             for (k, a) in [(1.0f32, 0.26f32), (0.45, 0.32)] {
                 let blobs: Vec<Vec<Seg>> = (0..1)
-                    .map(|_| blob_path(at(0.10 * k, rng.sym(0.2)),
-                        w * len * 0.85 * k, len * 0.30 * k, angle, rng))
+                    .map(|_| {
+                        blob_path(
+                            at(0.10 * k, rng.sym(0.2)),
+                            w * len * 0.85 * k,
+                            len * 0.30 * k,
+                            angle,
+                            rng,
+                        )
+                    })
                     .collect();
                 self.fill(merge(blobs), WHITE.alpha(a));
             }
@@ -109,7 +141,12 @@ impl<'a> Painter<'a> {
             for _ in 0..6 {
                 let v = rng.range(0.1, 0.95);
                 let r = len * rng.range(0.006, 0.016);
-                dark.push(ellipse_path(at(v, rng.sym(0.8)), r, r * 0.6, rng.range(0.0, PI)));
+                dark.push(ellipse_path(
+                    at(v, rng.sym(0.8)),
+                    r,
+                    r * 0.6,
+                    rng.range(0.0, PI),
+                ));
             }
             self.fill(merge(dark), self.tone(t0 - 0.20).alpha(0.17));
             let mut light = Vec::new();
@@ -129,7 +166,8 @@ impl<'a> Painter<'a> {
                     at(v0 + (v1 - v0) * 0.35, f * 0.85),
                     at(v0 + (v1 - v0) * 0.7, f * 0.9),
                     at(v1, f * 0.9),
-                    len * rng.range(0.03, 0.07), 0.15,
+                    len * rng.range(0.03, 0.07),
+                    0.15,
                 ));
             }
             self.fill(merge(strokes), self.tone(t0 - 0.25).alpha(0.20));
@@ -137,7 +175,8 @@ impl<'a> Painter<'a> {
         // Pooling at the rim (upstream tone(0.08), 1.6*unit bp, a0.3).
         if len > 14.0 {
             self.out.push(Shape {
-                path: outline, fill: None,
+                path: outline,
+                fill: None,
                 stroke: Some(self.tone(0.08).alpha(0.30)),
                 width: (1.6 * len / CM).clamp(0.6, 2.2),
             });
@@ -145,14 +184,19 @@ impl<'a> Painter<'a> {
         if sp.trait_int("picotee", 0) == 1 {
             let inner = blade2(base, tip, bend, notch, wave, phase, |v| half(v) * 0.86);
             self.out.push(Shape {
-                path: inner, fill: None,
+                path: inner,
+                fill: None,
                 stroke: Some(WHITE.alpha(0.35)),
                 width: (len * 0.03).clamp(0.5, 1.4),
             });
         }
         // White streaks fanning from the base (upstream 9-13 round,
         // 3-5 pointed; two alpha groups, merged).
-        let ns = if pointed { rng.int(3, 5) } else { rng.int(9, 13) };
+        let ns = if pointed {
+            rng.int(3, 5)
+        } else {
+            rng.int(9, 13)
+        };
         let (mut s_hi, mut s_lo) = (Vec::new(), Vec::new());
         for k in 0..ns {
             let mut f = (k as f32 + 0.5) / ns as f32 * 2.0 - 1.0 + rng.sym(0.05);
@@ -163,11 +207,18 @@ impl<'a> Painter<'a> {
             }
             let wdt = (if pointed { 0.6 } else { 1.0 }) * rng.range(0.022, 0.045) * len;
             let path = streak_path(
-                at(0.0, f * 0.06), at(slen * 0.3, f * 0.35),
-                at(slen * 0.6, f * 0.6), at(slen, f * 0.85),
-                wdt.max(0.5), 0.06,
+                at(0.0, f * 0.06),
+                at(slen * 0.3, f * 0.35),
+                at(slen * 0.6, f * 0.6),
+                at(slen, f * 0.85),
+                wdt.max(0.5),
+                0.06,
             );
-            if k % 2 == 0 { s_hi.push(path) } else { s_lo.push(path) }
+            if k % 2 == 0 {
+                s_hi.push(path)
+            } else {
+                s_lo.push(path)
+            }
         }
         if len > 13.0 {
             self.fill(merge(s_hi), WHITE.alpha(0.82));
@@ -185,28 +236,40 @@ impl<'a> Painter<'a> {
         for k in 0..2 * np {
             let a = (k as f32 + 0.5) / (2 * np) as f32 * TAU + rng.sym(0.14);
             let len = rng.range(0.24, 0.36) * r;
-            star.push(streak_path(c, polar(c, len * 0.35, a + 0.03),
-                polar(c, len * 0.7, a - 0.03), polar(c, len, a),
-                (0.06 * r).max(0.5), 0.1));
+            star.push(streak_path(
+                c,
+                polar(c, len * 0.35, a + 0.03),
+                polar(c, len * 0.7, a - 0.03),
+                polar(c, len, a),
+                (0.06 * r).max(0.5),
+                0.1,
+            ));
         }
         self.fill(merge(star), WHITE.alpha(0.85));
         self.fill(circle_path(c, (0.13 * r).max(1.2)), WHITE.alpha(0.9));
         match sp.trait_choice("guides") {
             "dots" => {
                 let n = sp.trait_int("guidecount", 4).clamp(2, 6);
-                let dots: Vec<Vec<Seg>> = (0..n).map(|i| {
-                    circle_path(polar(c, 0.20 * r, i as f32 / n as f32 * TAU),
-                        (0.035 * r).max(0.6))
-                }).collect();
+                let dots: Vec<Vec<Seg>> = (0..n)
+                    .map(|i| {
+                        circle_path(
+                            polar(c, 0.20 * r, i as f32 / n as f32 * TAU),
+                            (0.035 * r).max(0.6),
+                        )
+                    })
+                    .collect();
                 self.fill(merge(dots), self.tone(0.06).alpha(0.85));
             }
             "blotch" => {
-                self.fill(blob_path(c, 0.20 * r, 0.16 * r, rng.range(0.0, PI), rng),
-                    self.tone(0.10).alpha(0.45));
+                self.fill(
+                    blob_path(c, 0.20 * r, 0.16 * r, rng.range(0.0, PI), rng),
+                    self.tone(0.10).alpha(0.45),
+                );
             }
             "eye" => {
                 self.out.push(Shape {
-                    path: circle_path(c, 0.19 * r), fill: None,
+                    path: circle_path(c, 0.19 * r),
+                    fill: None,
                     stroke: Some(self.tone(0.08).alpha(0.8)),
                     width: (r * 0.05).clamp(0.7, 1.8),
                 });
@@ -221,18 +284,32 @@ impl<'a> Painter<'a> {
                 dots.push(circle_path(tip, (0.02 * r).max(0.45)));
             }
             self.out.push(Shape {
-                path: merge(lines), fill: None,
-                stroke: Some(self.tone(0.10).alpha(0.7)), width: 0.45,
+                path: merge(lines),
+                fill: None,
+                stroke: Some(self.tone(0.10).alpha(0.7)),
+                width: 0.45,
             });
             self.fill(merge(dots), self.tone(0.05).alpha(0.9));
         }
-        self.fill(circle_path(c, (0.042 * r).max(0.8)), self.pal.accent_k(-0.15));
-        self.fill(circle_path(c, (0.022 * r).max(0.45)), self.pal.accent_k(0.3));
+        self.fill(
+            circle_path(c, (0.042 * r).max(0.8)),
+            self.pal.accent_k(-0.15),
+        );
+        self.fill(
+            circle_path(c, (0.022 * r).max(0.45)),
+            self.pal.accent_k(0.3),
+        );
     }
 
     /// Front-facing wheel flower (upstream M.flower).
     pub(crate) fn simple_flower(
-        &mut self, c: Pt, r: f32, petals: usize, t0: f32, sp: &Species, rng: &mut Rng,
+        &mut self,
+        c: Pt,
+        r: f32,
+        petals: usize,
+        t0: f32,
+        sp: &Species,
+        rng: &mut Rng,
     ) {
         let np = petals.max(3);
         let spin = rng.range(0.0, TAU / np as f32);
@@ -245,25 +322,53 @@ impl<'a> Painter<'a> {
         }
         for k in 0..np {
             let a = spin + k as f32 / np as f32 * TAU + rng.sym(0.10);
-            let len = r * rng.range(0.9, 1.06) * (0.88 + 0.18 * cup)
-                * if bilateral && a.cos().abs() < 0.4 { 0.82 } else { 1.0 };
-            self.petal(polar(c, 0.04 * r + claw, a), a, len, w,
-                t0 + rng.sym(0.04), false, true, sp, rng);
+            let len = r
+                * rng.range(0.9, 1.06)
+                * (0.88 + 0.18 * cup)
+                * if bilateral && a.cos().abs() < 0.4 {
+                    0.82
+                } else {
+                    1.0
+                };
+            self.petal(
+                polar(c, 0.04 * r + claw, a),
+                a,
+                len,
+                w,
+                t0 + rng.sym(0.04),
+                false,
+                true,
+                sp,
+                rng,
+            );
         }
         self.heart(c, r, np, sp, rng);
     }
 
-    pub(crate) fn is_glass(&self) -> bool { self.theme == Theme::Glass }
+    pub(crate) fn is_glass(&self) -> bool {
+        self.theme == Theme::Glass
+    }
 
     /// Small round-petalled blossom (upstream M.blossom).
     pub(crate) fn blossom(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { return self.molecule(c, r, rng); } // small molecule
+        if self.is_glass() {
+            return self.molecule(c, r, rng);
+        } // small molecule
         let t0 = (rng.range(0.30, 0.45) + sp.hue_shift).clamp(0.1, 0.8);
         let spin = rng.range(0.0, TAU / 5.0);
         for k in 0..5 {
             let a = spin + k as f32 / 5.0 * TAU + rng.sym(0.14);
-            self.petal(c, a, r * rng.range(0.9, 1.08), rng.range(0.36, 0.44),
-                t0 + rng.sym(0.05), false, true, sp, rng);
+            self.petal(
+                c,
+                a,
+                r * rng.range(0.9, 1.08),
+                rng.range(0.36, 0.44),
+                t0 + rng.sym(0.05),
+                false,
+                true,
+                sp,
+                rng,
+            );
         }
         self.fill(circle_path(c, 0.22 * r), WHITE.alpha(0.85));
         self.fill(circle_path(c, (0.09 * r).max(0.7)), self.tone(0.08));
@@ -271,10 +376,18 @@ impl<'a> Painter<'a> {
 
     /// Tiny floret (upstream M.floret): merged fill + white centre.
     pub(crate) fn floret(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { // bubble
+        if self.is_glass() {
+            // bubble
             self.fill(circle_path(c, r), self.tone(0.86).alpha(0.5));
-            self.out.push(Shape::stroked(circle_path(c, r), self.tone(0.16).alpha(0.85), 0.5));
-            self.fill(circle_path(Pt::new(c.x-r*0.32,c.y-r*0.32), r*0.24), WHITE.alpha(0.9));
+            self.out.push(Shape::stroked(
+                circle_path(c, r),
+                self.tone(0.16).alpha(0.85),
+                0.5,
+            ));
+            self.fill(
+                circle_path(Pt::new(c.x - r * 0.32, c.y - r * 0.32), r * 0.24),
+                WHITE.alpha(0.9),
+            );
             return;
         }
         let star = rng.chance(0.5);
@@ -285,7 +398,11 @@ impl<'a> Painter<'a> {
             let a = ph + k as f32 / 5.0 * TAU + rng.sym(0.15);
             let len = r * rng.range(0.85, 1.1);
             petals.push(blade2(c, polar(c, len, a), 0.0, 0.0, 0.0, 0.0, |v| {
-                if star { pointed_half(0.14 * len, v) } else { round_half(0.42 * len, v) }
+                if star {
+                    pointed_half(0.14 * len, v)
+                } else {
+                    round_half(0.42 * len, v)
+                }
             }));
         }
         self.fill(merge(petals), self.tone(t0));
@@ -297,8 +414,11 @@ impl<'a> Painter<'a> {
 
     /// One flower (or bud / fruit, by season) centred at `c`, radius r.
     pub(crate) fn flower(&mut self, c: Pt, r: f32, sp: &Species, season: f32, rng: &mut Rng) {
-        if self.is_glass() { // flask upright wherever tube arrives; salt in autumn
-            if season > 0.82 { return self.crystal(c, r*0.8, rng); }
+        if self.is_glass() {
+            // flask upright wherever tube arrives; salt in autumn
+            if season > 0.82 {
+                return self.crystal(c, r * 0.8, rng);
+            }
             return self.glass_shard(c, r, rng);
         }
         let season = (season + sp.trait_num("phenology", 0.0)).clamp(0.0, 1.0);
@@ -317,19 +437,33 @@ impl<'a> Painter<'a> {
                 let w = sp.petal_width.clamp(0.09, 0.20);
                 for i in 0..n {
                     let a = i as f32 / n as f32 * TAU + rng.sym(0.05);
-                    self.petal(c, a, r * rng.range(0.92, 1.05), w,
-                        t0 + rng.sym(0.04), true, false, sp, rng);
+                    self.petal(
+                        c,
+                        a,
+                        r * rng.range(0.92, 1.05),
+                        w,
+                        t0 + rng.sym(0.04),
+                        true,
+                        false,
+                        sp,
+                        rng,
+                    );
                 }
                 let dr = r * sp.centre_r.max(0.17);
-                self.fill(circle_path(c, dr),
-                    self.pal.accent_k(-0.25).mix(self.tone(0.25), 0.35));
+                self.fill(
+                    circle_path(c, dr),
+                    self.pal.accent_k(-0.25).mix(self.tone(0.25), 0.35),
+                );
                 let mut specks = Vec::new();
                 for _ in 0..16 {
                     let p = polar(c, dr * 0.85 * rng.f32().sqrt(), rng.range(0.0, TAU));
                     specks.push(circle_path(p, (r * 0.03).max(0.5)));
                 }
                 self.fill(merge(specks), self.tone(0.05).alpha(0.65));
-                self.fill(circle_path(c, dr * 0.45), self.pal.accent_k(0.05).alpha(0.8));
+                self.fill(
+                    circle_path(c, dr * 0.45),
+                    self.pal.accent_k(0.05).alpha(0.8),
+                );
             }
             FlowerForm::Umbel => self.umbel(c, r, sp, rng),
             FlowerForm::Spike => {
@@ -343,7 +477,9 @@ impl<'a> Painter<'a> {
                     let s = r * (0.40 - t * 0.22);
                     self.out.push(Shape::stroked(
                         vec![Seg::Move(Pt::new(c.x, at.y + s * 0.4)), Seg::Line(at)],
-                        self.tone(0.10).alpha(0.85), 0.5));
+                        self.tone(0.10).alpha(0.85),
+                        0.5,
+                    ));
                     if t > 0.85 {
                         self.fill(circle_path(at, s * 0.5), self.tone(t0 - 0.06));
                     } else {
@@ -354,9 +490,12 @@ impl<'a> Painter<'a> {
             FlowerForm::Bell | FlowerForm::Tube => {
                 let n = (2 + sp.cluster / 2).clamp(2, 5);
                 for i in 0..n {
-                    let t = if n > 1 { i as f32 / (n - 1) as f32 } else { 0.5 };
-                    let at = Pt::new(c.x + (t - 0.5) * 1.5 * r,
-                        c.y - r * 0.55 + t * r * 0.75);
+                    let t = if n > 1 {
+                        i as f32 / (n - 1) as f32
+                    } else {
+                        0.5
+                    };
+                    let at = Pt::new(c.x + (t - 0.5) * 1.5 * r, c.y - r * 0.55 + t * r * 0.75);
                     self.bell(at, r * 0.48, t0, sp, rng);
                 }
             }
@@ -375,8 +514,17 @@ impl<'a> Painter<'a> {
                     let n = 5 + ring * 2;
                     for i in 0..n {
                         let a = i as f32 / n as f32 * TAU + ring as f32 * 0.55 + rng.sym(0.08);
-                        self.petal(polar(c, rr * 0.22, a), a, rr * 0.82, 0.46,
-                            t0 + ring as f32 * 0.05 + rng.sym(0.03), false, ring == 2, sp, rng);
+                        self.petal(
+                            polar(c, rr * 0.22, a),
+                            a,
+                            rr * 0.82,
+                            0.46,
+                            t0 + ring as f32 * 0.05 + rng.sym(0.03),
+                            false,
+                            ring == 2,
+                            sp,
+                            rng,
+                        );
                     }
                 }
                 self.fill(circle_path(c, 0.20 * r), WHITE.alpha(0.75));
@@ -387,8 +535,10 @@ impl<'a> Painter<'a> {
                     dots.push(circle_path(tip, (r * 0.035).max(0.6)));
                 }
                 self.out.push(Shape {
-                    path: merge(lines), fill: None,
-                    stroke: Some(self.tone(0.10).alpha(0.6)), width: 0.45,
+                    path: merge(lines),
+                    fill: None,
+                    stroke: Some(self.tone(0.10).alpha(0.6)),
+                    width: 0.45,
                 });
                 self.fill(merge(dots), self.pal.accent_k(-0.05).alpha(0.95));
                 self.fill(circle_path(c, (0.05 * r).max(0.8)), self.pal.accent_k(-0.2));
@@ -402,8 +552,10 @@ impl<'a> Painter<'a> {
                     self.petal(c, s * 2.15, r * 0.85, 0.44, t0, false, true, sp, rng);
                 }
                 self.petal(c, PI, r * 0.58, 0.40, t0 - 0.05, false, true, sp, rng);
-                self.fill(blob_path(polar(c, r * 0.28, PI), r * 0.13, r * 0.20, 0.0, rng),
-                    self.pal.accent_k(0.1).alpha(0.85));
+                self.fill(
+                    blob_path(polar(c, r * 0.28, PI), r * 0.13, r * 0.20, 0.0, rng),
+                    self.pal.accent_k(0.1).alpha(0.85),
+                );
                 self.heart(c, r * 0.75, 3, sp, rng);
             }
             FlowerForm::Lily => self.lily(c, r, t0, sp, rng),
@@ -415,7 +567,17 @@ impl<'a> Painter<'a> {
                     let np = sp.petals.max(3);
                     for i in 0..np {
                         let a = i as f32 / np as f32 * TAU + rng.sym(0.07);
-                        self.petal(c, a, r * 1.08, 0.15, t0 + rng.sym(0.03), true, false, sp, rng);
+                        self.petal(
+                            c,
+                            a,
+                            r * 1.08,
+                            0.15,
+                            t0 + rng.sym(0.03),
+                            true,
+                            false,
+                            sp,
+                            rng,
+                        );
                     }
                     self.heart(c, r, np, sp, rng);
                     self.stamens(c, r, sp, rng);
@@ -428,9 +590,14 @@ impl<'a> Painter<'a> {
             let mut spurs = Vec::new();
             for i in 0..5 {
                 let a = i as f32 / 5.0 * TAU;
-                spurs.push(streak_path(c, polar(c, r * 0.7, a + 0.5),
-                    polar(c, r * 1.15, a + 0.9), polar(c, r * 1.3, a + 1.25),
-                    (r * 0.09).max(0.8), 0.15));
+                spurs.push(streak_path(
+                    c,
+                    polar(c, r * 0.7, a + 0.5),
+                    polar(c, r * 1.15, a + 0.9),
+                    polar(c, r * 1.3, a + 1.25),
+                    (r * 0.09).max(0.8),
+                    0.15,
+                ));
             }
             self.fill(merge(spurs), self.tone(t0 - 0.08).alpha(0.9));
         }
@@ -438,32 +605,72 @@ impl<'a> Painter<'a> {
 
     /// Star lily at a tilt (upstream M.lily).
     pub(crate) fn lily(&mut self, c: Pt, r: f32, t0: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { // funnel opening upward
+        if self.is_glass() {
+            // funnel opening upward
             let _ = (t0, sp);
-            let top=c.y-r*0.9; let stem_b=c.y+r*0.95;
-            let outline=vec![Seg::Move(Pt::new(c.x-r*0.85,top)),Seg::Line(Pt::new(c.x+r*0.85,top)),Seg::Line(Pt::new(c.x+r*0.14,c.y+r*0.25)),Seg::Line(Pt::new(c.x+r*0.14,stem_b)),Seg::Line(Pt::new(c.x-r*0.14,stem_b)),Seg::Line(Pt::new(c.x-r*0.14,c.y+r*0.25)),Seg::Close];
+            let top = c.y - r * 0.9;
+            let stem_b = c.y + r * 0.95;
+            let outline = vec![
+                Seg::Move(Pt::new(c.x - r * 0.85, top)),
+                Seg::Line(Pt::new(c.x + r * 0.85, top)),
+                Seg::Line(Pt::new(c.x + r * 0.14, c.y + r * 0.25)),
+                Seg::Line(Pt::new(c.x + r * 0.14, stem_b)),
+                Seg::Line(Pt::new(c.x - r * 0.14, stem_b)),
+                Seg::Line(Pt::new(c.x - r * 0.14, c.y + r * 0.25)),
+                Seg::Close,
+            ];
             self.fill(outline.clone(), self.tone(0.93).alpha(0.55));
-            self.fill(vec![Seg::Move(Pt::new(c.x-r*0.5,top+r*0.35)),Seg::Line(Pt::new(c.x+r*0.5,top+r*0.35)),Seg::Line(Pt::new(c.x+r*0.14,c.y+r*0.25)),Seg::Line(Pt::new(c.x-r*0.14,c.y+r*0.25)),Seg::Close], self.tone(0.44).alpha(0.9));
-            self.out.push(Shape::stroked(outline, self.tone(0.07).alpha(0.9), 0.85));
+            self.fill(
+                vec![
+                    Seg::Move(Pt::new(c.x - r * 0.5, top + r * 0.35)),
+                    Seg::Line(Pt::new(c.x + r * 0.5, top + r * 0.35)),
+                    Seg::Line(Pt::new(c.x + r * 0.14, c.y + r * 0.25)),
+                    Seg::Line(Pt::new(c.x - r * 0.14, c.y + r * 0.25)),
+                    Seg::Close,
+                ],
+                self.tone(0.44).alpha(0.9),
+            );
+            self.out
+                .push(Shape::stroked(outline, self.tone(0.07).alpha(0.9), 0.85));
             return;
         }
         let reflex = sp.trait_num("reflex", 0.0);
         let spin = rng.range(0.0, PI / 3.0);
-        let mut order: Vec<f32> =
-            (0..6).map(|k| spin + k as f32 * PI / 3.0 + rng.sym(0.14)).collect();
-        order.sort_by(|a, b| b.cos().partial_cmp(&a.cos()).unwrap_or(std::cmp::Ordering::Equal));
+        let mut order: Vec<f32> = (0..6)
+            .map(|k| spin + k as f32 * PI / 3.0 + rng.sym(0.14))
+            .collect();
+        order.sort_by(|a, b| {
+            b.cos()
+                .partial_cmp(&a.cos())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         for a in order {
             let back = a.cos();
-            let len = r * rng.range(0.88, 1.05) * (1.0 - 0.38 * back.max(0.0))
-                * (1.0 + reflex / 220.0);
-            self.petal(c, a, len, rng.range(0.11, 0.14),
-                t0 - 0.08 * back + rng.sym(0.03), true, false, sp, rng);
+            let len =
+                r * rng.range(0.88, 1.05) * (1.0 - 0.38 * back.max(0.0)) * (1.0 + reflex / 220.0);
+            self.petal(
+                c,
+                a,
+                len,
+                rng.range(0.11, 0.14),
+                t0 - 0.08 * back + rng.sym(0.03),
+                true,
+                false,
+                sp,
+                rng,
+            );
         }
         for (k, a) in [(1.0f32, 0.20f32), (0.6, 0.24)] {
-            self.fill(blob_path(c, r * 0.22 * k, r * 0.16 * k, 0.0, rng), WHITE.alpha(a));
+            self.fill(
+                blob_path(c, r * 0.22 * k, r * 0.16 * k, 0.0, rng),
+                WHITE.alpha(a),
+            );
         }
         self.stamens(c, r, sp, rng);
-        self.fill(circle_path(c, (0.035 * r).max(0.7)), self.pal.accent_k(-0.2));
+        self.fill(
+            circle_path(c, (0.035 * r).max(0.7)),
+            self.pal.accent_k(-0.2),
+        );
     }
 
     pub(crate) fn stamens(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
@@ -475,16 +682,24 @@ impl<'a> Painter<'a> {
             let len = r * rng.range(0.3, 0.48) * if exserted { 1.25 } else { 0.85 };
             let tip = polar(c, len, a);
             lines.push(curve_path(&[c, polar(c, len * 0.55, a * 0.7), tip]));
-            anthers.push(ellipse_path(tip, (r * 0.022).max(0.6), (r * 0.04).max(0.9), a));
+            anthers.push(ellipse_path(
+                tip,
+                (r * 0.022).max(0.6),
+                (r * 0.04).max(0.9),
+                a,
+            ));
             if rng.chance(0.5) {
                 pollen.push(circle_path(
                     tip.add(Pt::new(rng.sym(1.5), rng.range(-2.5, -0.5))),
-                    (r * 0.02).max(0.5)));
+                    (r * 0.02).max(0.5),
+                ));
             }
         }
         self.out.push(Shape {
-            path: merge(lines), fill: None,
-            stroke: Some(self.tone(0.12).alpha(0.85)), width: 0.55,
+            path: merge(lines),
+            fill: None,
+            stroke: Some(self.tone(0.12).alpha(0.85)),
+            width: 0.55,
         });
         self.fill(merge(anthers), self.tone(0.05));
         if !pollen.is_empty() {
@@ -494,8 +709,10 @@ impl<'a> Painter<'a> {
 
     /// Hanging bell (upstream M.bell).
     pub(crate) fn bell(&mut self, top: Pt, r: f32, t0: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { // receiver hanging from its mouth
-            let _=(t0,sp); return self.glass_shard(Pt::new(top.x, top.y+r*0.8), r*0.85, rng);
+        if self.is_glass() {
+            // receiver hanging from its mouth
+            let _ = (t0, sp);
+            return self.glass_shard(Pt::new(top.x, top.y + r * 0.8), r * 0.85, rng);
         }
         let t0 = t0.clamp(0.30, 0.44);
         let urn = sp.trait_choice("form") == "urceolate";
@@ -503,17 +720,27 @@ impl<'a> Painter<'a> {
         let mut pts = Vec::new();
         for i in 0..=8 {
             let v = i as f32 / 8.0;
-            pts.push(Pt::new(top.x + r * (0.08 + (mouth - 0.08) * v.powf(1.4)),
-                top.y + r * 1.55 * v));
+            pts.push(Pt::new(
+                top.x + r * (0.08 + (mouth - 0.08) * v.powf(1.4)),
+                top.y + r * 1.55 * v,
+            ));
         }
-        for (fx, fy) in [(mouth, 1.62), (0.16, 1.5), (0.05, 1.66),
-                         (-0.06, 1.66), (-0.16, 1.5), (-mouth, 1.62)] {
+        for (fx, fy) in [
+            (mouth, 1.62),
+            (0.16, 1.5),
+            (0.05, 1.66),
+            (-0.06, 1.66),
+            (-0.16, 1.5),
+            (-mouth, 1.62),
+        ] {
             pts.push(Pt::new(top.x + r * fx + rng.sym(0.02 * r), top.y + r * fy));
         }
         for i in (0..=8).rev() {
             let v = i as f32 / 8.0;
-            pts.push(Pt::new(top.x - r * (0.08 + (mouth - 0.08) * v.powf(1.4)),
-                top.y + r * 1.55 * v));
+            pts.push(Pt::new(
+                top.x - r * (0.08 + (mouth - 0.08) * v.powf(1.4)),
+                top.y + r * 1.55 * v,
+            ));
         }
         let mut outline = curve_path(&pts);
         outline.push(Seg::Close);
@@ -522,7 +749,11 @@ impl<'a> Painter<'a> {
         for _ in 0..5 {
             dark.push(blob_path(
                 Pt::new(top.x + rng.sym(0.16 * r), top.y + r * rng.range(0.3, 1.4)),
-                r * 0.12, r * 0.3, 0.0, rng));
+                r * 0.12,
+                r * 0.3,
+                0.0,
+                rng,
+            ));
         }
         self.fill(merge(dark), self.tone(t0 - 0.2).alpha(0.18));
         let (mut white_s, mut dark_s) = (Vec::new(), Vec::new());
@@ -533,55 +764,94 @@ impl<'a> Painter<'a> {
                 Pt::new(top.x + x * 0.8, top.y + r * 0.6),
                 Pt::new(top.x + x * 1.5, top.y + r * 1.1),
                 Pt::new(top.x + x * 2.1, top.y + r * 1.55),
-                (r * 0.035).max(0.5), (r * 0.02).max(0.35));
-            if k % 2 == 0 { white_s.push(path) } else { dark_s.push(path) }
+                (r * 0.035).max(0.5),
+                (r * 0.02).max(0.35),
+            );
+            if k % 2 == 0 {
+                white_s.push(path)
+            } else {
+                dark_s.push(path)
+            }
         }
         self.fill(merge(white_s), WHITE.alpha(0.55));
         self.fill(merge(dark_s), self.tone(0.08).alpha(0.30));
         self.out.push(Shape {
-            path: outline, fill: None,
+            path: outline,
+            fill: None,
             stroke: Some(self.tone(0.06).alpha(0.30)),
             width: (1.5 * r / CM).clamp(0.6, 2.0),
         });
         let mut sepals = Vec::new();
         for k in -1..=1 {
-            sepals.push(blade2(Pt::new(top.x, top.y + r * 0.05),
+            sepals.push(blade2(
+                Pt::new(top.x, top.y + r * 0.05),
                 polar(top, r * 0.42, PI + k as f32 * 0.7),
-                0.0, 0.0, 0.0, 0.0, |v| pointed_half(r * 0.07, v)));
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                |v| pointed_half(r * 0.07, v),
+            ));
         }
         self.fill(merge(sepals), self.tone(0.10));
     }
 
     pub(crate) fn bud(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { let _=sp; return self.glass_shard(c, r, rng); } // ampoule
+        if self.is_glass() {
+            let _ = sp;
+            return self.glass_shard(c, r, rng);
+        } // ampoule
         let t0 = (rng.range(0.30, 0.42) + sp.hue_shift).clamp(0.1, 0.8);
         let base = Pt::new(c.x, c.y + r * 0.55);
-        let outline = blade2(base, Pt::new(c.x, c.y - r * 0.95),
-            rng.sym(0.1) * r, 0.0, r * 0.01, rng.range(0.0, 9.0),
-            |v| r * 0.30 * (PI * v.powf(0.6)).sin().max(0.0).powf(0.8));
+        let outline = blade2(
+            base,
+            Pt::new(c.x, c.y - r * 0.95),
+            rng.sym(0.1) * r,
+            0.0,
+            r * 0.01,
+            rng.range(0.0, 9.0),
+            |v| r * 0.30 * (PI * v.powf(0.6)).sin().max(0.0).powf(0.8),
+        );
         self.fill(outline.clone(), self.tone(t0));
         let mut dark = Vec::new();
         for _ in 0..4 {
             dark.push(blob_path(
                 Pt::new(c.x + rng.sym(0.16 * r), c.y + rng.range(-0.6, 0.4) * r),
-                r * 0.14, r * 0.2, 0.0, rng));
+                r * 0.14,
+                r * 0.2,
+                0.0,
+                rng,
+            ));
         }
         self.fill(merge(dark), self.tone(t0 - 0.2).alpha(0.18));
-        self.fill(streak_path(
-            Pt::new(c.x - r * 0.08, c.y + r * 0.45),
-            Pt::new(c.x - r * 0.12, c.y),
-            Pt::new(c.x - r * 0.05, c.y - r * 0.5),
-            Pt::new(c.x, c.y - r * 0.85),
-            (r * 0.06).max(0.5), 0.1), WHITE.alpha(0.7));
+        self.fill(
+            streak_path(
+                Pt::new(c.x - r * 0.08, c.y + r * 0.45),
+                Pt::new(c.x - r * 0.12, c.y),
+                Pt::new(c.x - r * 0.05, c.y - r * 0.5),
+                Pt::new(c.x, c.y - r * 0.85),
+                (r * 0.06).max(0.5),
+                0.1,
+            ),
+            WHITE.alpha(0.7),
+        );
         self.out.push(Shape {
-            path: outline, fill: None,
+            path: outline,
+            fill: None,
             stroke: Some(self.tone(0.06).alpha(0.30)),
             width: (1.4 * r / CM).clamp(0.6, 1.8),
         });
         let mut sepals = Vec::new();
         for k in -1..=1 {
-            sepals.push(blade2(base, polar(c, r * 0.8, PI + k as f32 * 0.65),
-                0.0, 0.0, 0.0, 0.0, |v| pointed_half(r * 0.06, v)));
+            sepals.push(blade2(
+                base,
+                polar(c, r * 0.8, PI + k as f32 * 0.65),
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                |v| pointed_half(r * 0.06, v),
+            ));
         }
         self.fill(merge(sepals), self.tone(0.14).alpha(0.92));
     }
@@ -594,29 +864,45 @@ impl<'a> Painter<'a> {
                 let tip = polar(base, len, angle);
                 let side = Pt::new(angle.cos(), angle.sin()).scale(len * 0.20);
                 let mid = base.add(tip).scale(0.5);
-                let path = vec![Seg::Move(base), Seg::Line(mid.add(side)),
-                    Seg::Line(tip), Seg::Line(mid.sub(side)), Seg::Close];
+                let path = vec![
+                    Seg::Move(base),
+                    Seg::Line(mid.add(side)),
+                    Seg::Line(tip),
+                    Seg::Line(mid.sub(side)),
+                    Seg::Close,
+                ];
                 let t = self.pal.leaf_t(sp, rng, false);
                 self.fill(path.clone(), self.tone(t));
                 self.out.push(Shape {
-                    path, fill: None,
-                    stroke: Some(self.tone(0.06).alpha(0.35)), width: 0.8,
+                    path,
+                    fill: None,
+                    stroke: Some(self.tone(0.06).alpha(0.35)),
+                    width: 0.8,
                 });
                 self.fill(streak_path(base, mid, mid, tip, 1.0, 0.1), WHITE.alpha(0.7));
             }
             Theme::Glass => {
                 // Test tube mouth-up where leaf would be, delivery
                 // tube from stem turning over into its mouth.
-                let tip = polar(base, len*0.82, angle);
-                let c = Pt::new(tip.x, tip.y - len*0.18);
-                self.stem(&[base, Pt::new(base.x+(tip.x-base.x)*0.3, base.y-len*0.35), Pt::new(c.x, c.y-len*0.55)], 1.1, 0.8);
-                self.glass_shard(c, (len*0.42).clamp(9.0, 30.0), rng);
+                let tip = polar(base, len * 0.82, angle);
+                let c = Pt::new(tip.x, tip.y - len * 0.18);
+                self.stem(
+                    &[
+                        base,
+                        Pt::new(base.x + (tip.x - base.x) * 0.3, base.y - len * 0.35),
+                        Pt::new(c.x, c.y - len * 0.55),
+                    ],
+                    1.1,
+                    0.8,
+                );
+                self.glass_shard(c, (len * 0.42).clamp(9.0, 30.0), rng);
             }
             Theme::Math => {
                 let tip = polar(base, len, angle);
                 let t = self.pal.leaf_t(sp, rng, false);
-                let outline = blade2(base, tip, 0.0, 0.0, 0.0, 0.0,
-                    |v| len * 0.20 * (PI * v).sin());
+                let outline = blade2(base, tip, 0.0, 0.0, 0.0, 0.0, |v| {
+                    len * 0.20 * (PI * v).sin()
+                });
                 self.fill(outline, self.tone(t));
                 let mid = base.add(tip).scale(0.5);
                 self.fill(streak_path(base, mid, mid, tip, 1.0, 0.1), WHITE.alpha(0.7));
@@ -661,7 +947,8 @@ impl<'a> Painter<'a> {
         };
         let phase = rng.range(0.0, 30.0);
         let spine = |v: f32| {
-            base.add(dir.scale(len * v)).add(side.scale(bend * (v * v - 0.3 * v)))
+            base.add(dir.scale(len * v))
+                .add(side.scale(bend * (v * v - 0.3 * v)))
         };
         let body_w = if lobed { 1.0 - 0.75 * dissection } else { 1.0 };
         let half = |v: f32| leaf_half(w * len, v, leaflet) * body_w;
@@ -671,18 +958,26 @@ impl<'a> Painter<'a> {
             let lobes = (teeth as usize).clamp(3, 6);
             for s in [-1.0f32, 1.0] {
                 for k in 0..lobes {
-                    let v = 0.10 + 0.72
-                        * (k as f32 + if s > 0.0 { 0.75 } else { 0.25 }) / lobes as f32;
+                    let v =
+                        0.10 + 0.72 * (k as f32 + if s > 0.0 { 0.75 } else { 0.25 }) / lobes as f32;
                     let from = spine(v);
                     let reach = leaf_half(w * len, (v + 0.08).min(0.95), false);
                     let lobe_len = reach / 0.8 * 0.95;
                     let tip = polar(from, lobe_len, angle + s * rng.range(0.66, 1.01));
-                    shapes.push(blade2(from, tip, rng.sym(0.2) * lobe_len, 0.0,
-                        wave, phase + k as f32,
-                        |t| lobe_len * 0.28 * (PI * t.powf(0.62)).sin().max(0.0).powf(0.75)));
-                    vein_pts.push((from,
+                    shapes.push(blade2(
+                        from,
+                        tip,
+                        rng.sym(0.2) * lobe_len,
+                        0.0,
+                        wave,
+                        phase + k as f32,
+                        |t| lobe_len * 0.28 * (PI * t.powf(0.62)).sin().max(0.0).powf(0.75),
+                    ));
+                    vein_pts.push((
+                        from,
                         from.add(tip.sub(from).scale(0.45)),
-                        from.add(tip.sub(from).scale(0.92))));
+                        from.add(tip.sub(from).scale(0.92)),
+                    ));
                 }
             }
         }
@@ -703,20 +998,31 @@ impl<'a> Painter<'a> {
             for _ in 0..6 {
                 let v = rng.range(0.1, 0.95);
                 let r = len * 0.10 * rng.range(0.5, 1.3);
-                dark.push(blob_path(spine(v).add(side.scale(rng.sym(0.5) * half(v))),
-                    r * 0.8, r, angle, rng));
+                dark.push(blob_path(
+                    spine(v).add(side.scale(rng.sym(0.5) * half(v))),
+                    r * 0.8,
+                    r,
+                    angle,
+                    rng,
+                ));
             }
             self.fill(merge(dark), self.tone(t0 - 0.20).alpha(0.16));
             let mut light = Vec::new();
             for _ in 0..3 {
                 let v = rng.range(0.15, 0.9);
                 let r = len * 0.10 * rng.range(0.5, 1.2);
-                light.push(blob_path(spine(v).add(side.scale(rng.sym(0.5) * half(v))),
-                    r * 0.8, r, angle, rng));
+                light.push(blob_path(
+                    spine(v).add(side.scale(rng.sym(0.5) * half(v))),
+                    r * 0.8,
+                    r,
+                    angle,
+                    rng,
+                ));
             }
             self.fill(merge(light), self.tone(t0 + 0.22).alpha(0.17));
             self.out.push(Shape {
-                path: merge(shapes), fill: None,
+                path: merge(shapes),
+                fill: None,
                 stroke: Some(self.tone(0.06).alpha(0.24)),
                 width: (1.3 * len / CM).clamp(0.6, 1.9),
             });
@@ -724,23 +1030,35 @@ impl<'a> Painter<'a> {
         // White midrib + veins (venation trait), merged.
         let mut veins = vec![ribbon_path(
             &(0..=8).map(|i| spine(i as f32 / 8.0)).collect::<Vec<_>>(),
-            (len * 0.03).max(0.7), 0.1)];
+            (len * 0.03).max(0.7),
+            0.1,
+        )];
         match sp.trait_choice("venation") {
             "parallel" => {
                 for s in [-0.55f32, -0.28, 0.28, 0.55] {
                     veins.push(ribbon_path(
-                        &(0..=6).map(|i| {
-                            let v = i as f32 / 6.0;
-                            spine(v).add(side.scale(s * half(v) * 0.9))
-                        }).collect::<Vec<_>>(), 0.55, 0.08));
+                        &(0..=6)
+                            .map(|i| {
+                                let v = i as f32 / 6.0;
+                                spine(v).add(side.scale(s * half(v) * 0.9))
+                            })
+                            .collect::<Vec<_>>(),
+                        0.55,
+                        0.08,
+                    ));
                 }
             }
             "palmate" | "forked" => {
                 for s in [-1.0f32, -0.5, 0.5, 1.0] {
                     let tip = spine(0.75).add(side.scale(s * half(0.55)));
-                    veins.push(streak_path(base, spine(0.25),
+                    veins.push(streak_path(
+                        base,
+                        spine(0.25),
                         spine(0.5).add(side.scale(s * half(0.5) * 0.6)),
-                        tip, 0.6, 0.08));
+                        tip,
+                        0.6,
+                        0.08,
+                    ));
                 }
             }
             _ => {
@@ -751,9 +1069,14 @@ impl<'a> Painter<'a> {
                         let from = spine(v);
                         let tip = spine((v + 0.16).min(0.98))
                             .add(side.scale(s * half(v) * rng.range(0.75, 0.95)));
-                        veins.push(streak_path(from,
+                        veins.push(streak_path(
+                            from,
                             from.add(tip.sub(from).scale(0.4)),
-                            from.add(tip.sub(from).scale(0.75)), tip, 0.55, 0.08));
+                            from.add(tip.sub(from).scale(0.75)),
+                            tip,
+                            0.55,
+                            0.08,
+                        ));
                     }
                 } else {
                     for (a, m, e) in vein_pts {
@@ -769,22 +1092,31 @@ impl<'a> Painter<'a> {
                 let v = i as f32 / 14.0;
                 for s in [-1.0f32, 1.0] {
                     let from = spine(v).add(side.scale(s * half(v)));
-                    hairs.push(vec![Seg::Move(from), Seg::Line(
-                        from.add(side.scale(s * len * 0.025)).add(dir.scale(len * 0.015)))]);
+                    hairs.push(vec![
+                        Seg::Move(from),
+                        Seg::Line(
+                            from.add(side.scale(s * len * 0.025))
+                                .add(dir.scale(len * 0.015)),
+                        ),
+                    ]);
                 }
             }
             self.out.push(Shape {
-                path: merge(hairs), fill: None,
-                stroke: Some(self.tone(0.10).alpha(0.5)), width: 0.4,
+                path: merge(hairs),
+                fill: None,
+                stroke: Some(self.tone(0.10).alpha(0.5)),
+                width: 0.4,
             });
         }
     }
 
     /// Small entire leaflet (upstream M.leaflet).
     pub(crate) fn leaflet(&mut self, base: Pt, angle: f32, len: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { // ampoule on short tube
-            let tip=polar(base,len*0.7,angle); self.stem(&[base,tip],0.9,0.6);
-            return self.glass_shard(tip,(len*0.4).clamp(7.0,22.0),rng);
+        if self.is_glass() {
+            // ampoule on short tube
+            let tip = polar(base, len * 0.7, angle);
+            self.stem(&[base, tip], 0.9, 0.6);
+            return self.glass_shard(tip, (len * 0.4).clamp(7.0, 22.0), rng);
         }
         let mut sp2 = sp.clone();
         sp2.leaflets = 1;
@@ -809,19 +1141,42 @@ impl<'a> Painter<'a> {
         let w = (sp.leaf_width / 0.85).clamp(0.11, 0.20);
         let mut outlines = Vec::new();
         let mut veins = Vec::new();
-        let add_leaflet = |outlines: &mut Vec<Vec<Seg>>, veins: &mut Vec<Vec<Seg>>,
-                               at: Pt, a: f32, ll: f32, rng: &mut Rng| {
+        let add_leaflet = |outlines: &mut Vec<Vec<Seg>>,
+                           veins: &mut Vec<Vec<Seg>>,
+                           at: Pt,
+                           a: f32,
+                           ll: f32,
+                           rng: &mut Rng| {
             let bend = rng.sym(0.15) * ll;
-            outlines.push(blade2(at, polar(at, ll, a), bend, 0.0, ll * 0.004,
-                rng.range(0.0, 20.0), |v| leaf_half(w * ll, v, true)));
-            veins.push(streak_path(at, polar(at, ll * 0.4, a),
-                polar(at, ll * 0.75, a), polar(at, ll * 0.96, a), 0.65, 0.08));
+            outlines.push(blade2(
+                at,
+                polar(at, ll, a),
+                bend,
+                0.0,
+                ll * 0.004,
+                rng.range(0.0, 20.0),
+                |v| leaf_half(w * ll, v, true),
+            ));
+            veins.push(streak_path(
+                at,
+                polar(at, ll * 0.4, a),
+                polar(at, ll * 0.75, a),
+                polar(at, ll * 0.96, a),
+                0.65,
+                0.08,
+            ));
         };
         for i in 0..n {
             if palmate {
                 let f = i as f32 / (n - 1).max(1) as f32 * 2.0 - 1.0;
-                add_leaflet(&mut outlines, &mut veins, base,
-                    angle + f * 0.85, len * (0.95 - 0.3 * f.abs()), rng);
+                add_leaflet(
+                    &mut outlines,
+                    &mut veins,
+                    base,
+                    angle + f * 0.85,
+                    len * (0.95 - 0.3 * f.abs()),
+                    rng,
+                );
             } else {
                 let t = (i as f32 + 1.0) / (n as f32 + 0.5);
                 let at = base.add(tip.sub(base).scale(t));
@@ -831,10 +1186,22 @@ impl<'a> Painter<'a> {
                         let sub_tip = polar(at, ll, angle + s * 0.8);
                         for j in 1..=3 {
                             let p = at.add(sub_tip.sub(at).scale(j as f32 / 3.5));
-                            add_leaflet(&mut outlines, &mut veins, p,
-                                angle + s * 0.8 + 0.7, ll * 0.42, rng);
-                            add_leaflet(&mut outlines, &mut veins, p,
-                                angle + s * 0.8 - 0.7, ll * 0.42, rng);
+                            add_leaflet(
+                                &mut outlines,
+                                &mut veins,
+                                p,
+                                angle + s * 0.8 + 0.7,
+                                ll * 0.42,
+                                rng,
+                            );
+                            add_leaflet(
+                                &mut outlines,
+                                &mut veins,
+                                p,
+                                angle + s * 0.8 - 0.7,
+                                ll * 0.42,
+                                rng,
+                            );
                         }
                     } else {
                         add_leaflet(&mut outlines, &mut veins, at, angle + s * 0.72, ll, rng);
@@ -843,20 +1210,29 @@ impl<'a> Painter<'a> {
             }
         }
         if !palmate {
-            add_leaflet(&mut outlines, &mut veins,
-                base.add(tip.sub(base).scale(0.8)), angle, len * 0.36, rng);
+            add_leaflet(
+                &mut outlines,
+                &mut veins,
+                base.add(tip.sub(base).scale(0.8)),
+                angle,
+                len * 0.36,
+                rng,
+            );
         }
         self.fill(merge(outlines.clone()), self.tone(t0));
         self.out.push(Shape {
-            path: merge(outlines), fill: None,
-            stroke: Some(self.tone(0.06).alpha(0.22)), width: 0.7,
+            path: merge(outlines),
+            fill: None,
+            stroke: Some(self.tone(0.06).alpha(0.22)),
+            width: 0.7,
         });
         self.fill(merge(veins), WHITE.alpha(0.68));
         if sp.trait_choice("sori") == "dots" {
             let mut dots = Vec::new();
             for _ in 0..14 {
                 let t = rng.range(0.15, 0.95);
-                let p = base.add(tip.sub(base).scale(t))
+                let p = base
+                    .add(tip.sub(base).scale(t))
                     .add(Pt::new(rng.sym(len * 0.16), rng.sym(len * 0.1)));
                 dots.push(circle_path(p, 0.8));
             }
@@ -866,23 +1242,47 @@ impl<'a> Painter<'a> {
 
     /// Forget-me-not cyme (upstream M.cyme).
     pub(crate) fn cyme(&mut self, from: Pt, angle: f32, len: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { // serpentine coil + ampoule at end
-            let _=sp; let side=if rng.chance(0.5){1.0}else{-1.0};
-            let pts:Vec<Pt>=(0..=36).map(|i|{let t=i as f32/36.0;let a=angle+side*(t*3.0*TAU).sin()*0.55;polar(from,len*0.85*t,a)}).collect();
-            self.stem(&pts,1.3,0.8); let end=*pts.last().unwrap();
-            return self.glass_shard(end,(len*0.16).clamp(7.0,18.0),rng);
+        if self.is_glass() {
+            // serpentine coil + ampoule at end
+            let _ = sp;
+            let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
+            let pts: Vec<Pt> = (0..=36)
+                .map(|i| {
+                    let t = i as f32 / 36.0;
+                    let a = angle + side * (t * 3.0 * TAU).sin() * 0.55;
+                    polar(from, len * 0.85 * t, a)
+                })
+                .collect();
+            self.stem(&pts, 1.3, 0.8);
+            let end = pts.last().copied().unwrap_or(from);
+            return self.glass_shard(end, (len * 0.16).clamp(7.0, 18.0), rng);
         }
         let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
         self.cyme_curl(from, angle, len, side, sp, rng, 0.75);
         if rng.chance(0.45) {
             let fork = polar(from, len * 0.32, angle);
-            self.cyme_curl(fork, angle - side * rng.range(0.5, 0.9),
-                len * rng.range(0.45, 0.65), -side, sp, rng, 0.5);
+            self.cyme_curl(
+                fork,
+                angle - side * rng.range(0.5, 0.9),
+                len * rng.range(0.45, 0.65),
+                -side,
+                sp,
+                rng,
+                0.5,
+            );
         }
     }
 
-    fn cyme_curl(&mut self, from: Pt, angle: f32, len: f32, side: f32,
-                 sp: &Species, rng: &mut Rng, w0: f32) {
+    fn cyme_curl(
+        &mut self,
+        from: Pt,
+        angle: f32,
+        len: f32,
+        side: f32,
+        sp: &Species,
+        rng: &mut Rng,
+        w0: f32,
+    ) {
         let coil = sp.trait_num("coil", 0.7).clamp(0.2, 1.0);
         let turn = rng.range(2.9, 4.7) * coil;
         let n = 30;
@@ -915,25 +1315,41 @@ impl<'a> Painter<'a> {
         }
         if !stalks.is_empty() {
             self.out.push(Shape {
-                path: merge(stalks), fill: None,
-                stroke: Some(self.tone(0.12).alpha(0.9)), width: 0.45,
+                path: merge(stalks),
+                fill: None,
+                stroke: Some(self.tone(0.12).alpha(0.9)),
+                width: 0.45,
             });
         }
     }
 
     /// Wiry sprig (upstream M.sprig).
     pub(crate) fn sprig(&mut self, from: Pt, angle: f32, len: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { // tube with ampoules both sides + end
-            let _=sp; let end=polar(from,len*0.85,angle);
-            self.stem(&[from,from.add(end).scale(0.5),end],1.2,0.7);
-            let mut side=1.0;
-            for t in [0.3,0.55,0.8] { side=-side; let at=polar(from,len*0.85*t,angle);
-                let q=polar(at,len*0.22,angle+side*1.0); self.stem(&[at,q],0.8,0.5);
-                self.glass_shard(q,(len*0.13).clamp(6.0,16.0),rng); }
-            return self.glass_shard(end,(len*0.15).clamp(7.0,18.0),rng);
+        if self.is_glass() {
+            // tube with ampoules both sides + end
+            let _ = sp;
+            let end = polar(from, len * 0.85, angle);
+            self.stem(&[from, from.add(end).scale(0.5), end], 1.2, 0.7);
+            let mut side = 1.0;
+            for t in [0.3, 0.55, 0.8] {
+                side = -side;
+                let at = polar(from, len * 0.85 * t, angle);
+                let q = polar(at, len * 0.22, angle + side * 1.0);
+                self.stem(&[at, q], 0.8, 0.5);
+                self.glass_shard(q, (len * 0.13).clamp(6.0, 16.0), rng);
+            }
+            return self.glass_shard(end, (len * 0.15).clamp(7.0, 18.0), rng);
         }
-        fn branch(p: &mut Painter, at: Pt, a: f32, len: f32, depth: i32, w: f32,
-                  sp: &Species, rng: &mut Rng) {
+        fn branch(
+            p: &mut Painter,
+            at: Pt,
+            a: f32,
+            len: f32,
+            depth: i32,
+            w: f32,
+            sp: &Species,
+            rng: &mut Rng,
+        ) {
             let bend = rng.sym(0.35);
             let pts: Vec<Pt> = (0..=5)
                 .map(|i| polar(at, len * i as f32 / 5.0, a + bend * i as f32 / 5.0))
@@ -951,8 +1367,13 @@ impl<'a> Painter<'a> {
             }
             if depth >= 3 && rng.chance(0.45) {
                 let sg = if rng.chance(0.5) { 1.0 } else { -1.0 };
-                p.leaflet(end, ea + sg * rng.range(0.7, 1.2),
-                    len * rng.range(0.5, 0.8), sp, rng);
+                p.leaflet(
+                    end,
+                    ea + sg * rng.range(0.7, 1.2),
+                    len * rng.range(0.5, 0.8),
+                    sp,
+                    rng,
+                );
             }
             let kids = if rng.chance(0.25) { 3 } else { 2 };
             for k in 0..kids {
@@ -961,25 +1382,59 @@ impl<'a> Painter<'a> {
                 } else {
                     (k as f32 - 1.0) * rng.range(0.38, 0.63)
                 };
-                branch(p, end, ea + da, len * rng.range(0.58, 0.74), depth - 1, w * 0.72, sp, rng);
+                branch(
+                    p,
+                    end,
+                    ea + da,
+                    len * rng.range(0.58, 0.74),
+                    depth - 1,
+                    w * 0.72,
+                    sp,
+                    rng,
+                );
             }
         }
         let depth = 2 + i32::from(sp.trait_int("depth", 0) >= 1);
-        branch(self, from, angle + rng.sym(0.14), len * 0.36, depth, 0.7, sp, rng);
+        branch(
+            self,
+            from,
+            angle + rng.sym(0.14),
+            len * 0.36,
+            depth,
+            0.7,
+            sp,
+            rng,
+        );
     }
 
     /// Queen Anne's lace umbel (upstream M.umbel).
     pub(crate) fn umbel(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
-        if self.is_glass() { // fan of tubes ending in bulbs
-            let _=sp; let n=rng.int(4,6);
-            for k in 0..n { let a=(k as f32-(n-1)as f32/2.0)*(1.8/n as f32);
-                let end=polar(c,r*0.82,a); self.stem(&[c,polar(c,r*0.45,a*0.7),end],1.0,0.6);
-                self.fill(circle_path(end,(r*0.16).clamp(4.0,12.0)),self.tone(0.88).alpha(0.7));
-                self.out.push(Shape::stroked(circle_path(end,(r*0.16).clamp(4.0,12.0)),self.tone(0.07).alpha(0.85),0.7)); }
+        if self.is_glass() {
+            // fan of tubes ending in bulbs
+            let _ = sp;
+            let n = rng.int(4, 6);
+            for k in 0..n {
+                let a = (k as f32 - (n - 1) as f32 / 2.0) * (1.8 / n as f32);
+                let end = polar(c, r * 0.82, a);
+                self.stem(&[c, polar(c, r * 0.45, a * 0.7), end], 1.0, 0.6);
+                self.fill(
+                    circle_path(end, (r * 0.16).clamp(4.0, 12.0)),
+                    self.tone(0.88).alpha(0.7),
+                );
+                self.out.push(Shape::stroked(
+                    circle_path(end, (r * 0.16).clamp(4.0, 12.0)),
+                    self.tone(0.07).alpha(0.85),
+                    0.7,
+                ));
+            }
             return;
         }
         let rays_n = sp.trait_int("rays", 0);
-        let nr = if rays_n > 0 { rays_n.clamp(6, 11) } else { rng.int(8, 11) };
+        let nr = if rays_n > 0 {
+            rays_n.clamp(6, 11)
+        } else {
+            rng.int(8, 11)
+        };
         let mut rays = Vec::new();
         let mut heads = Vec::new();
         for k in 0..nr {
@@ -990,8 +1445,10 @@ impl<'a> Painter<'a> {
             heads.push((end, a));
         }
         self.out.push(Shape {
-            path: merge(rays), fill: None,
-            stroke: Some(self.tone(0.12).alpha(0.9)), width: 0.5,
+            path: merge(rays),
+            fill: None,
+            stroke: Some(self.tone(0.12).alpha(0.9)),
+            width: 0.5,
         });
         let mut stalks = Vec::new();
         let mut florets = Vec::new();
@@ -1005,8 +1462,10 @@ impl<'a> Painter<'a> {
             }
         }
         self.out.push(Shape {
-            path: merge(stalks), fill: None,
-            stroke: Some(self.tone(0.14).alpha(0.85)), width: 0.4,
+            path: merge(stalks),
+            fill: None,
+            stroke: Some(self.tone(0.14).alpha(0.85)),
+            width: 0.4,
         });
         for (q, fr) in florets {
             self.floret(q, fr, sp, rng);
@@ -1029,33 +1488,50 @@ impl<'a> Painter<'a> {
                     berries.push(circle_path(p, r * rng.range(0.2, 0.3)));
                 }
                 self.out.push(Shape {
-                    path: merge(stalks), fill: None,
-                    stroke: Some(self.tone(0.10).alpha(0.8)), width: 0.55,
+                    path: merge(stalks),
+                    fill: None,
+                    stroke: Some(self.tone(0.10).alpha(0.8)),
+                    width: 0.55,
                 });
                 self.fill(merge(berries.clone()), self.tone(t0 - 0.08));
-                let shine: Vec<Vec<Seg>> = berries.iter().map(|b| {
-                    circle_path(path_centre(b).add(Pt::new(-r * 0.07, -r * 0.07)),
-                        (r * 0.06).max(0.6))
-                }).collect();
+                let shine: Vec<Vec<Seg>> = berries
+                    .iter()
+                    .map(|b| {
+                        circle_path(
+                            path_centre(b).add(Pt::new(-r * 0.07, -r * 0.07)),
+                            (r * 0.06).max(0.6),
+                        )
+                    })
+                    .collect();
                 self.fill(merge(shine), WHITE.alpha(0.65));
             }
             Fruit::Pod => {
                 for s in [-0.35, 0.0, 0.35] {
                     let tip = polar(c, r * 1.5, PI + s);
-                    let outline = blade2(c, tip, s * r * 0.3, 0.0, r * 0.01, 3.0,
-                        |v| r * 0.16 * (PI * v.powf(0.7)).sin().max(0.0).powf(0.8));
+                    let outline = blade2(c, tip, s * r * 0.3, 0.0, r * 0.01, 3.0, |v| {
+                        r * 0.16 * (PI * v.powf(0.7)).sin().max(0.0).powf(0.8)
+                    });
                     self.fill(outline, self.tone(0.30));
-                    let seeds: Vec<Vec<Seg>> = (1..5).map(|i| {
-                        circle_path(c.add(tip.sub(c).scale(i as f32 / 5.0)), r * 0.07)
-                    }).collect();
+                    let seeds: Vec<Vec<Seg>> = (1..5)
+                        .map(|i| circle_path(c.add(tip.sub(c).scale(i as f32 / 5.0)), r * 0.07))
+                        .collect();
                     self.fill(merge(seeds), self.tone(0.08).alpha(0.5));
                 }
             }
             Fruit::Hip => {
-                self.fill(ellipse_path(c, r * 0.5, r * 0.7, 0.0),
-                    self.pal.accent_k(-0.1).mix(self.tone(0.3), 0.3));
-                self.fill(ellipse_path(c.add(Pt::new(-r * 0.16, -r * 0.24)),
-                    r * 0.16, r * 0.26, 0.4), WHITE.alpha(0.4));
+                self.fill(
+                    ellipse_path(c, r * 0.5, r * 0.7, 0.0),
+                    self.pal.accent_k(-0.1).mix(self.tone(0.3), 0.3),
+                );
+                self.fill(
+                    ellipse_path(
+                        c.add(Pt::new(-r * 0.16, -r * 0.24)),
+                        r * 0.16,
+                        r * 0.26,
+                        0.4,
+                    ),
+                    WHITE.alpha(0.4),
+                );
                 for s in [-0.6, 0.0, 0.6] {
                     self.leaflet(Pt::new(c.x, c.y - r * 0.65), s, r * 0.55, sp, rng);
                 }
@@ -1072,8 +1548,10 @@ impl<'a> Painter<'a> {
                     ]));
                 }
                 self.out.push(Shape {
-                    path: merge(ribs), fill: None,
-                    stroke: Some(self.tone(0.08).alpha(0.5)), width: 0.55,
+                    path: merge(ribs),
+                    fill: None,
+                    stroke: Some(self.tone(0.08).alpha(0.5)),
+                    width: 0.55,
                 });
             }
             Fruit::SeedHead => {
@@ -1088,13 +1566,17 @@ impl<'a> Painter<'a> {
                     let tip = polar(c, r * rng.range(0.72, 0.86), a);
                     rays.push(vec![Seg::Move(polar(c, r * 0.1, a)), Seg::Line(tip)]);
                     for j in -2..=2 {
-                        rays.push(vec![Seg::Move(tip),
-                            Seg::Line(polar(tip, r * 0.16, a + j as f32 * 0.32))]);
+                        rays.push(vec![
+                            Seg::Move(tip),
+                            Seg::Line(polar(tip, r * 0.16, a + j as f32 * 0.32)),
+                        ]);
                     }
                 }
                 self.out.push(Shape {
-                    path: merge(rays), fill: None,
-                    stroke: Some(self.tone(0.16).alpha(0.85)), width: 0.45,
+                    path: merge(rays),
+                    fill: None,
+                    stroke: Some(self.tone(0.16).alpha(0.85)),
+                    width: 0.45,
                 });
                 self.fill(circle_path(c, r * 0.13), self.tone(0.12));
             }
@@ -1105,11 +1587,16 @@ impl<'a> Painter<'a> {
     pub(crate) fn tendril(&mut self, from: Pt, angle: f32, len: f32, rng: &mut Rng) {
         let turns = rng.range(1.6, 2.3);
         let centre = polar(from, len * 0.55, angle);
-        let pts: Vec<Pt> = (0..=40).map(|i| {
-            let t = i as f32 / 40.0;
-            polar(centre, len * 0.55 * (1.0 - 0.92 * t).powf(1.6),
-                angle + PI + t * turns * TAU)
-        }).collect();
+        let pts: Vec<Pt> = (0..=40)
+            .map(|i| {
+                let t = i as f32 / 40.0;
+                polar(
+                    centre,
+                    len * 0.55 * (1.0 - 0.92 * t).powf(1.6),
+                    angle + PI + t * turns * TAU,
+                )
+            })
+            .collect();
         self.stem(&pts, 0.65, 0.15);
     }
 
@@ -1117,9 +1604,14 @@ impl<'a> Painter<'a> {
     pub(crate) fn sparkle(&mut self, c: Pt, r: f32) {
         let k = 0.12;
         let pts = [
-            Pt::new(0.0, -r), Pt::new(k * r, -k * r), Pt::new(r * 0.75, 0.0),
-            Pt::new(k * r, k * r), Pt::new(0.0, r), Pt::new(-k * r, k * r),
-            Pt::new(-r * 0.75, 0.0), Pt::new(-k * r, -k * r),
+            Pt::new(0.0, -r),
+            Pt::new(k * r, -k * r),
+            Pt::new(r * 0.75, 0.0),
+            Pt::new(k * r, k * r),
+            Pt::new(0.0, r),
+            Pt::new(-k * r, k * r),
+            Pt::new(-r * 0.75, 0.0),
+            Pt::new(-k * r, -k * r),
         ];
         let mut path = vec![Seg::Move(c.add(pts[0]))];
         for p in &pts[1..] {
@@ -1134,16 +1626,20 @@ impl<'a> Painter<'a> {
                 Seg::Move(Pt::new(c.x, c.y + r * 1.15)),
                 Seg::Line(Pt::new(c.x, c.y + r * 1.7)),
             ],
-            self.pal.accent_k(0.0).alpha(0.8), 0.45));
+            self.pal.accent_k(0.0).alpha(0.8),
+            0.45,
+        ));
     }
 
     pub(crate) fn rosette(&mut self, c: Pt, r: f32) {
-        let rings: Vec<Vec<Seg>> = (0..4).map(|k| {
-            circle_path(polar(c, r * 0.5, k as f32 * PI / 2.0 + PI / 4.0), r * 0.42)
-        }).collect();
+        let rings: Vec<Vec<Seg>> = (0..4)
+            .map(|k| circle_path(polar(c, r * 0.5, k as f32 * PI / 2.0 + PI / 4.0), r * 0.42))
+            .collect();
         self.out.push(Shape {
-            path: merge(rings), fill: None,
-            stroke: Some(self.pal.accent_k(0.0).alpha(0.85)), width: 0.5,
+            path: merge(rings),
+            fill: None,
+            stroke: Some(self.pal.accent_k(0.0).alpha(0.85)),
+            width: 0.5,
         });
         self.fill(circle_path(c, (r * 0.14).max(0.5)), self.pal.accent_k(0.0));
     }

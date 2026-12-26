@@ -181,20 +181,92 @@ impl Species {
         use FlowerForm as F;
         let (form, petals, leaf, fruit, visitor) = match plan {
             B::Rose => (F::Rose, 5, LeafShape::Oval, Fruit::Hip, VisitorKind::Bee),
-            B::Lily => (F::Lily, 6, LeafShape::Lance, Fruit::Capsule, VisitorKind::Hawkmoth),
+            B::Lily => (
+                F::Lily,
+                6,
+                LeafShape::Lance,
+                Fruit::Capsule,
+                VisitorKind::Hawkmoth,
+            ),
             B::Pea => (F::Pea, 5, LeafShape::Oval, Fruit::Pod, VisitorKind::Bee),
-            B::Umbellifer => (F::Umbel, 5, LeafShape::Lobed, Fruit::SeedHead, VisitorKind::Hoverfly),
+            B::Umbellifer => (
+                F::Umbel,
+                5,
+                LeafShape::Lobed,
+                Fruit::SeedHead,
+                VisitorKind::Hoverfly,
+            ),
             B::Mustard => (F::Wheel, 4, LeafShape::Oval, Fruit::Pod, VisitorKind::Bee),
-            B::Daisy => (F::Composite, 13, LeafShape::Lance, Fruit::SeedHead, VisitorKind::Butterfly),
-            B::Bell => (F::Bell, 5, LeafShape::Heart, Fruit::Capsule, VisitorKind::Bee),
-            B::Orchid => (F::Orchid, 6, LeafShape::Oval, Fruit::Capsule, VisitorKind::Moth),
-            B::Iris => (F::Lily, 6, LeafShape::Needle, Fruit::Capsule, VisitorKind::Bee),
-            B::Poppy => (F::Cup, 4, LeafShape::Lobed, Fruit::Capsule, VisitorKind::Beetle),
-            B::Heath => (F::Bell, 4, LeafShape::Needle, Fruit::Berries, VisitorKind::Bee),
-            B::Vine => (F::Star, 5, LeafShape::Heart, Fruit::Berries, VisitorKind::Bird),
-            B::Grass => (F::Spike, 3, LeafShape::Needle, Fruit::SeedHead, VisitorKind::Caterpillar),
-            B::Thistle => (F::Composite, 21, LeafShape::Lobed, Fruit::SeedHead, VisitorKind::Butterfly),
-            B::Foxglove => (F::Tube, 5, LeafShape::Oval, Fruit::Capsule, VisitorKind::Bee),
+            B::Daisy => (
+                F::Composite,
+                13,
+                LeafShape::Lance,
+                Fruit::SeedHead,
+                VisitorKind::Butterfly,
+            ),
+            B::Bell => (
+                F::Bell,
+                5,
+                LeafShape::Heart,
+                Fruit::Capsule,
+                VisitorKind::Bee,
+            ),
+            B::Orchid => (
+                F::Orchid,
+                6,
+                LeafShape::Oval,
+                Fruit::Capsule,
+                VisitorKind::Moth,
+            ),
+            B::Iris => (
+                F::Lily,
+                6,
+                LeafShape::Needle,
+                Fruit::Capsule,
+                VisitorKind::Bee,
+            ),
+            B::Poppy => (
+                F::Cup,
+                4,
+                LeafShape::Lobed,
+                Fruit::Capsule,
+                VisitorKind::Beetle,
+            ),
+            B::Heath => (
+                F::Bell,
+                4,
+                LeafShape::Needle,
+                Fruit::Berries,
+                VisitorKind::Bee,
+            ),
+            B::Vine => (
+                F::Star,
+                5,
+                LeafShape::Heart,
+                Fruit::Berries,
+                VisitorKind::Bird,
+            ),
+            B::Grass => (
+                F::Spike,
+                3,
+                LeafShape::Needle,
+                Fruit::SeedHead,
+                VisitorKind::Caterpillar,
+            ),
+            B::Thistle => (
+                F::Composite,
+                21,
+                LeafShape::Lobed,
+                Fruit::SeedHead,
+                VisitorKind::Butterfly,
+            ),
+            B::Foxglove => (
+                F::Tube,
+                5,
+                LeafShape::Oval,
+                Fruit::Capsule,
+                VisitorKind::Bee,
+            ),
         };
         let mut genome = sample_genome(rng);
         // The registry samples choices uniform; upstream weights
@@ -219,11 +291,14 @@ impl Species {
                 _ => {}
             }
         }
-        let margin = genome.iter()
+        let margin = genome
+            .iter()
             .find(|(n, _)| *n == "leafmargin")
             .map(|(_, v)| v.clone());
-        if !matches!(margin, Some(TraitValue::Choice(
-            "lobed" | "pinnatifid" | "palmatelobed"))) {
+        if !matches!(
+            margin,
+            Some(TraitValue::Choice("lobed" | "pinnatifid" | "palmatelobed"))
+        ) {
             for (name, v) in genome.iter_mut() {
                 if *name == "dissection" {
                     if let TraitValue::Num(d) = v {
@@ -236,10 +311,24 @@ impl Species {
         // registry samples uniform ranges, plan rules below win).
         // Before this, petal_width/petal_notch/centre_r/branch_angle/
         // naturalness and the whole genome vector drove nothing.
-        let g = |name: &str| genome.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone());
-        let num = |name: &str, d: f32| match g(name) { Some(TraitValue::Num(v)) => v, _ => d };
-        let int = |name: &str, d: i32| match g(name) { Some(TraitValue::Int(v)) => v, _ => d };
-        let choice = |name: &str| match g(name) { Some(TraitValue::Choice(v)) => v, _ => "" };
+        let g = |name: &str| {
+            genome
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.clone())
+        };
+        let num = |name: &str, d: f32| match g(name) {
+            Some(TraitValue::Num(v)) => v,
+            _ => d,
+        };
+        let int = |name: &str, d: i32| match g(name) {
+            Some(TraitValue::Int(v)) => v,
+            _ => d,
+        };
+        let choice = |name: &str| match g(name) {
+            Some(TraitValue::Choice(v)) => v,
+            _ => "",
+        };
         let color = choice("color");
         let leaf = match choice("leafshape") {
             "linear" => LeafShape::Needle,
@@ -249,7 +338,9 @@ impl Species {
             _ if matches!(plan, B::Umbellifer | B::Poppy | B::Thistle) => LeafShape::Lobed,
             _ => leaf,
         };
-        let fruit = if plan == B::Pea { Fruit::Pod } else {
+        let fruit = if plan == B::Pea {
+            Fruit::Pod
+        } else {
             match choice("fruit") {
                 "berry" | "drupe" | "pome" => Fruit::Berries,
                 "legume" | "silique" | "silicle" | "follicle" => Fruit::Pod,
@@ -274,8 +365,15 @@ impl Species {
             petal_width: (0.5 / num("petalaspect", 1.6).max(0.5)).clamp(0.08, 0.48),
             petal_notch: matches!(choice("apex"), "emarginate" | "bifid" | "fringed"),
             centre_r: match choice("guides") {
-                "eye" => 0.20, "blotch" => 0.16, "dots" => 0.14, _ => 0.12,
-            } + match choice("corona") { "trumpet" => 0.10, "cup" => 0.06, _ => 0.0 },
+                "eye" => 0.20,
+                "blotch" => 0.16,
+                "dots" => 0.14,
+                _ => 0.12,
+            } + match choice("corona") {
+                "trumpet" => 0.10,
+                "cup" => 0.06,
+                _ => 0.0,
+            },
             stamens: match choice("stamens") {
                 "exserted" => 6 + rng.usize(6),
                 "none" => 0,
@@ -291,27 +389,51 @@ impl Species {
             leaf_len: (0.78 + num("leafaspect", 2.5) / 22.0).clamp(0.78, 1.45),
             // leafaspect = length / full width -> max half-width fraction
             leaf_width: (0.5 / num("leafaspect", 2.5).max(0.5)).clamp(0.05, 0.42),
-            serrated: matches!(choice("leafmargin"),
-                "serrate" | "doubly" | "dentate" | "crenate" | "lobed" | "pinnatifid" | "palmatelobed"),
+            serrated: matches!(
+                choice("leafmargin"),
+                "serrate"
+                    | "doubly"
+                    | "dentate"
+                    | "crenate"
+                    | "lobed"
+                    | "pinnatifid"
+                    | "palmatelobed"
+            ),
             hairy: int("hairy", 0) == 1,
             tendrils: plan == B::Pea || plan == B::Vine || int("tendrils", 0) == 1,
             thorns: plan == B::Rose || plan == B::Thistle || choice("section") == "prickly",
-            stem_curve: (0.32 + num("curl", 0.1)
-                + if choice("habit") == "climbing" { 0.22 } else { 0.0 }).clamp(0.06, 0.85),
+            stem_curve: (0.32
+                + num("curl", 0.1)
+                + if choice("habit") == "climbing" {
+                    0.22
+                } else {
+                    0.0
+                })
+            .clamp(0.06, 0.85),
             branch_angle: (match choice("arrangement") {
-                "opposite" => 0.92, "whorled" => 1.02, "rosette" | "crown" => 1.12,
-                "distichous" => 0.68, _ => 0.58,
-            } + num("twist", 0.0) / 220.0).clamp(0.45, 1.25),
+                "opposite" => 0.92,
+                "whorled" => 1.02,
+                "rosette" | "crown" => 1.12,
+                "distichous" => 0.68,
+                _ => 0.58,
+            } + num("twist", 0.0) / 220.0)
+                .clamp(0.45, 1.25),
             fruit,
             visitor,
             naturalness: match color {
-                "white" => 0.30, "yellow" | "orange" | "red" => 0.35,
-                "pink" | "violet" => 0.20, _ => 0.05,
+                "white" => 0.30,
+                "yellow" | "orange" | "red" => 0.35,
+                "pink" | "violet" => 0.20,
+                _ => 0.05,
             },
             // Delft stays blue; colour trait shifts tone (white = pale)
             hue_shift: match color {
-                "white" => 0.20, "yellow" => 0.10, "pink" => 0.05,
-                "violet" => -0.06, "red" | "orange" => -0.03, _ => 0.0,
+                "white" => 0.20,
+                "yellow" => 0.10,
+                "pink" => 0.05,
+                "violet" => -0.06,
+                "red" | "orange" => -0.03,
+                _ => 0.0,
             } + rng.range(-0.03, 0.03),
         }
     }
@@ -374,7 +496,11 @@ impl Species {
             self.petals,
             self.visitor.label(),
             if self.hairy { "hairy, " } else { "" },
-            if self.serrated { "serrated" } else { "smooth-edged" },
+            if self.serrated {
+                "serrated"
+            } else {
+                "smooth-edged"
+            },
             leaf,
             if self.tendrils {
                 ", climbing by tendrils"
@@ -392,79 +518,421 @@ pub fn species(seed: u64) -> Vec<Species> {
     (0..8).map(|_| Species::sample(&mut rng)).collect()
 }
 
-
 // ---------------------------------------------------------- trait registry
 /// The 61 tabled species traits, in upstream draw order
 /// (`florilegium-species.lua`, docs/traits.md). Data-driven:
 /// adding a trait = one row here; sampling/validation follow.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TraitKind { Choice(&'static [&'static str]), Int(i32, i32), Num(f32, f32) }
+pub enum TraitKind {
+    Choice(&'static [&'static str]),
+    Int(i32, i32),
+    Num(f32, f32),
+}
 #[derive(Clone, Copy, Debug)]
-pub struct TraitDef { pub name: &'static str, pub kind: TraitKind }
+pub struct TraitDef {
+    pub name: &'static str,
+    pub kind: TraitKind,
+}
 #[derive(Clone, Debug, PartialEq)]
-pub enum TraitValue { Choice(&'static str), Int(i32), Num(f32) }
+pub enum TraitValue {
+    Choice(&'static str),
+    Int(i32),
+    Num(f32),
+}
 pub const SPECIES_TRAITS: &[TraitDef] = &[
-    TraitDef { name: "plan", kind: TraitKind::Choice(&["borage", "catkin", "columbine", "daisy", "eudicot", "fern", "heath", "iris", "lily", "mint", "monocot", "mustard", "pea", "rose", "umbellifer"]) },
-    TraitDef { name: "syndrome", kind: TraitKind::Choice(&["bee", "beetle", "bird", "butterfly", "fly", "moth", "none", "wind"]) },
-    TraitDef { name: "color", kind: TraitKind::Choice(&["blue", "green", "orange", "pink", "red", "violet", "white", "yellow"]) },
-    TraitDef { name: "form", kind: TraitKind::Choice(&["bilabiate", "campanulate", "cruciform", "funnelform", "head", "iris", "lily", "none", "orchid", "papilionaceous", "rosaceous", "rotate", "salverform", "spurred", "tubular", "urceolate"]) },
-    TraitDef { name: "symmetry", kind: TraitKind::Choice(&["bilateral", "none", "radial"]) },
-    TraitDef { name: "fused", kind: TraitKind::Int(0, 1) },
-    TraitDef { name: "merosity", kind: TraitKind::Int(0, 21) },
-    TraitDef { name: "merovar", kind: TraitKind::Int(0, 1) },
-    TraitDef { name: "petalshape", kind: TraitKind::Choice(&["lanceolate", "linear", "none", "oblong", "obovate", "orbicular", "spatulate"]) },
-    TraitDef { name: "petalaspect", kind: TraitKind::Num(0.9, 6.0) },
-    TraitDef { name: "apex", kind: TraitKind::Choice(&["acuminate", "acute", "bifid", "emarginate", "fringed", "none", "rounded"]) },
-    TraitDef { name: "petalmargin", kind: TraitKind::Choice(&["crenate", "entire", "fimbriate", "laciniate", "none", "undulate"]) },
-    TraitDef { name: "petalamp", kind: TraitKind::Num(0.0, 0.06) },
-    TraitDef { name: "claw", kind: TraitKind::Num(0.0, 0.5) },
-    TraitDef { name: "reflex", kind: TraitKind::Num(-80.0, 30.0) },
-    TraitDef { name: "overlap", kind: TraitKind::Num(0.0, 0.4) },
-    TraitDef { name: "cup", kind: TraitKind::Num(0.0, 1.0) },
-    TraitDef { name: "guides", kind: TraitKind::Choice(&["blotch", "dots", "eye", "lines", "none"]) },
-    TraitDef { name: "guidecount", kind: TraitKind::Int(0, 6) },
-    TraitDef { name: "picotee", kind: TraitKind::Int(0, 1) },
-    TraitDef { name: "corona", kind: TraitKind::Choice(&["cup", "none", "trumpet"]) },
-    TraitDef { name: "spurs", kind: TraitKind::Choice(&["all", "none"]) },
-    TraitDef { name: "stamens", kind: TraitKind::Choice(&["exserted", "included", "none"]) },
-    TraitDef { name: "orient", kind: TraitKind::Choice(&["erect", "horizontal", "nodding"]) },
-    TraitDef { name: "inflo", kind: TraitKind::Choice(&["catkin", "corymb", "cumbel", "dichasium", "head", "monochasium", "none", "panicle", "raceme", "solitary", "spike", "thyrse", "umbel"]) },
-    TraitDef { name: "count", kind: TraitKind::Int(0, 80) },
-    TraitDef { name: "rays", kind: TraitKind::Int(0, 20) },
-    TraitDef { name: "depth", kind: TraitKind::Int(0, 3) },
-    TraitDef { name: "openorder", kind: TraitKind::Choice(&["base", "center", "none", "outside"]) },
-    TraitDef { name: "siderule", kind: TraitKind::Choice(&["alternate", "none", "same"]) },
-    TraitDef { name: "coil", kind: TraitKind::Num(0.0, 1.0) },
-    TraitDef { name: "size", kind: TraitKind::Num(0.0, 90.0) },
-    TraitDef { name: "compound", kind: TraitKind::Choice(&["bipinnate", "frond", "palmate", "pinnate", "simple", "trifoliate"]) },
-    TraitDef { name: "leaflets", kind: TraitKind::Int(0, 9) },
-    TraitDef { name: "leafshape", kind: TraitKind::Choice(&["cordate", "deltoid", "elliptic", "hastate", "lanceolate", "linear", "oblong", "obovate", "orbicular", "ovate", "reniform", "sagittate"]) },
-    TraitDef { name: "leafaspect", kind: TraitKind::Num(0.6, 20.0) },
-    TraitDef { name: "leafmargin", kind: TraitKind::Choice(&["crenate", "dentate", "doubly", "entire", "lobed", "palmatelobed", "pinnatifid", "serrate", "undulate"]) },
-    TraitDef { name: "teeth", kind: TraitKind::Int(0, 28) },
-    TraitDef { name: "dissection", kind: TraitKind::Num(0.0, 0.92) },
-    TraitDef { name: "leafapex", kind: TraitKind::Choice(&["acuminate", "acute", "emarginate", "mucronate", "obtuse", "rounded"]) },
-    TraitDef { name: "leafbase", kind: TraitKind::Choice(&["auriculate", "cordate", "cuneate", "oblique", "rounded", "truncate"]) },
-    TraitDef { name: "venation", kind: TraitKind::Choice(&["arcuate", "forked", "palmate", "parallel", "pinnate"]) },
-    TraitDef { name: "attachment", kind: TraitKind::Choice(&["clasping", "none", "petiolate", "sessile", "sheathing"]) },
-    TraitDef { name: "stipules", kind: TraitKind::Choice(&["leafy", "none", "small"]) },
-    TraitDef { name: "arrangement", kind: TraitKind::Choice(&["alternate", "crown", "distichous", "opposite", "rosette", "whorled"]) },
-    TraitDef { name: "curl", kind: TraitKind::Num(-0.3, 0.6) },
-    TraitDef { name: "twist", kind: TraitKind::Num(0.0, 50.0) },
-    TraitDef { name: "taper", kind: TraitKind::Num(0.4, 1.0) },
-    TraitDef { name: "turns", kind: TraitKind::Int(0, 1) },
-    TraitDef { name: "habit", kind: TraitKind::Choice(&["climbing", "erect", "sprawling", "woody"]) },
-    TraitDef { name: "section", kind: TraitKind::Choice(&["prickly", "ribbed", "round", "square"]) },
-    TraitDef { name: "hairy", kind: TraitKind::Int(0, 1) },
-    TraitDef { name: "tendrils", kind: TraitKind::Int(0, 1) },
-    TraitDef { name: "fruit", kind: TraitKind::Choice(&["achene", "berry", "capsule", "drupe", "follicle", "hip", "legume", "nut", "nutlets", "pappus", "pome", "samara", "schizocarp", "silicle", "silique", "spores"]) },
-    TraitDef { name: "phenology", kind: TraitKind::Num(-0.15, 0.15) },
-    TraitDef { name: "division", kind: TraitKind::Int(0, 3) },
-    TraitDef { name: "pinnae", kind: TraitKind::Int(0, 26) },
-    TraitDef { name: "outline", kind: TraitKind::Choice(&["deltoid", "lanceolate", "none", "oblong", "ovate"]) },
-    TraitDef { name: "stipe", kind: TraitKind::Num(0.0, 0.4) },
-    TraitDef { name: "sori", kind: TraitKind::Choice(&["dots", "lines", "marginal", "none"]) },
-    TraitDef { name: "dimorphic", kind: TraitKind::Int(0, 1) },
+    TraitDef {
+        name: "plan",
+        kind: TraitKind::Choice(&[
+            "borage",
+            "catkin",
+            "columbine",
+            "daisy",
+            "eudicot",
+            "fern",
+            "heath",
+            "iris",
+            "lily",
+            "mint",
+            "monocot",
+            "mustard",
+            "pea",
+            "rose",
+            "umbellifer",
+        ]),
+    },
+    TraitDef {
+        name: "syndrome",
+        kind: TraitKind::Choice(&[
+            "bee",
+            "beetle",
+            "bird",
+            "butterfly",
+            "fly",
+            "moth",
+            "none",
+            "wind",
+        ]),
+    },
+    TraitDef {
+        name: "color",
+        kind: TraitKind::Choice(&[
+            "blue", "green", "orange", "pink", "red", "violet", "white", "yellow",
+        ]),
+    },
+    TraitDef {
+        name: "form",
+        kind: TraitKind::Choice(&[
+            "bilabiate",
+            "campanulate",
+            "cruciform",
+            "funnelform",
+            "head",
+            "iris",
+            "lily",
+            "none",
+            "orchid",
+            "papilionaceous",
+            "rosaceous",
+            "rotate",
+            "salverform",
+            "spurred",
+            "tubular",
+            "urceolate",
+        ]),
+    },
+    TraitDef {
+        name: "symmetry",
+        kind: TraitKind::Choice(&["bilateral", "none", "radial"]),
+    },
+    TraitDef {
+        name: "fused",
+        kind: TraitKind::Int(0, 1),
+    },
+    TraitDef {
+        name: "merosity",
+        kind: TraitKind::Int(0, 21),
+    },
+    TraitDef {
+        name: "merovar",
+        kind: TraitKind::Int(0, 1),
+    },
+    TraitDef {
+        name: "petalshape",
+        kind: TraitKind::Choice(&[
+            "lanceolate",
+            "linear",
+            "none",
+            "oblong",
+            "obovate",
+            "orbicular",
+            "spatulate",
+        ]),
+    },
+    TraitDef {
+        name: "petalaspect",
+        kind: TraitKind::Num(0.9, 6.0),
+    },
+    TraitDef {
+        name: "apex",
+        kind: TraitKind::Choice(&[
+            "acuminate",
+            "acute",
+            "bifid",
+            "emarginate",
+            "fringed",
+            "none",
+            "rounded",
+        ]),
+    },
+    TraitDef {
+        name: "petalmargin",
+        kind: TraitKind::Choice(&[
+            "crenate",
+            "entire",
+            "fimbriate",
+            "laciniate",
+            "none",
+            "undulate",
+        ]),
+    },
+    TraitDef {
+        name: "petalamp",
+        kind: TraitKind::Num(0.0, 0.06),
+    },
+    TraitDef {
+        name: "claw",
+        kind: TraitKind::Num(0.0, 0.5),
+    },
+    TraitDef {
+        name: "reflex",
+        kind: TraitKind::Num(-80.0, 30.0),
+    },
+    TraitDef {
+        name: "overlap",
+        kind: TraitKind::Num(0.0, 0.4),
+    },
+    TraitDef {
+        name: "cup",
+        kind: TraitKind::Num(0.0, 1.0),
+    },
+    TraitDef {
+        name: "guides",
+        kind: TraitKind::Choice(&["blotch", "dots", "eye", "lines", "none"]),
+    },
+    TraitDef {
+        name: "guidecount",
+        kind: TraitKind::Int(0, 6),
+    },
+    TraitDef {
+        name: "picotee",
+        kind: TraitKind::Int(0, 1),
+    },
+    TraitDef {
+        name: "corona",
+        kind: TraitKind::Choice(&["cup", "none", "trumpet"]),
+    },
+    TraitDef {
+        name: "spurs",
+        kind: TraitKind::Choice(&["all", "none"]),
+    },
+    TraitDef {
+        name: "stamens",
+        kind: TraitKind::Choice(&["exserted", "included", "none"]),
+    },
+    TraitDef {
+        name: "orient",
+        kind: TraitKind::Choice(&["erect", "horizontal", "nodding"]),
+    },
+    TraitDef {
+        name: "inflo",
+        kind: TraitKind::Choice(&[
+            "catkin",
+            "corymb",
+            "cumbel",
+            "dichasium",
+            "head",
+            "monochasium",
+            "none",
+            "panicle",
+            "raceme",
+            "solitary",
+            "spike",
+            "thyrse",
+            "umbel",
+        ]),
+    },
+    TraitDef {
+        name: "count",
+        kind: TraitKind::Int(0, 80),
+    },
+    TraitDef {
+        name: "rays",
+        kind: TraitKind::Int(0, 20),
+    },
+    TraitDef {
+        name: "depth",
+        kind: TraitKind::Int(0, 3),
+    },
+    TraitDef {
+        name: "openorder",
+        kind: TraitKind::Choice(&["base", "center", "none", "outside"]),
+    },
+    TraitDef {
+        name: "siderule",
+        kind: TraitKind::Choice(&["alternate", "none", "same"]),
+    },
+    TraitDef {
+        name: "coil",
+        kind: TraitKind::Num(0.0, 1.0),
+    },
+    TraitDef {
+        name: "size",
+        kind: TraitKind::Num(0.0, 90.0),
+    },
+    TraitDef {
+        name: "compound",
+        kind: TraitKind::Choice(&[
+            "bipinnate",
+            "frond",
+            "palmate",
+            "pinnate",
+            "simple",
+            "trifoliate",
+        ]),
+    },
+    TraitDef {
+        name: "leaflets",
+        kind: TraitKind::Int(0, 9),
+    },
+    TraitDef {
+        name: "leafshape",
+        kind: TraitKind::Choice(&[
+            "cordate",
+            "deltoid",
+            "elliptic",
+            "hastate",
+            "lanceolate",
+            "linear",
+            "oblong",
+            "obovate",
+            "orbicular",
+            "ovate",
+            "reniform",
+            "sagittate",
+        ]),
+    },
+    TraitDef {
+        name: "leafaspect",
+        kind: TraitKind::Num(0.6, 20.0),
+    },
+    TraitDef {
+        name: "leafmargin",
+        kind: TraitKind::Choice(&[
+            "crenate",
+            "dentate",
+            "doubly",
+            "entire",
+            "lobed",
+            "palmatelobed",
+            "pinnatifid",
+            "serrate",
+            "undulate",
+        ]),
+    },
+    TraitDef {
+        name: "teeth",
+        kind: TraitKind::Int(0, 28),
+    },
+    TraitDef {
+        name: "dissection",
+        kind: TraitKind::Num(0.0, 0.92),
+    },
+    TraitDef {
+        name: "leafapex",
+        kind: TraitKind::Choice(&[
+            "acuminate",
+            "acute",
+            "emarginate",
+            "mucronate",
+            "obtuse",
+            "rounded",
+        ]),
+    },
+    TraitDef {
+        name: "leafbase",
+        kind: TraitKind::Choice(&[
+            "auriculate",
+            "cordate",
+            "cuneate",
+            "oblique",
+            "rounded",
+            "truncate",
+        ]),
+    },
+    TraitDef {
+        name: "venation",
+        kind: TraitKind::Choice(&["arcuate", "forked", "palmate", "parallel", "pinnate"]),
+    },
+    TraitDef {
+        name: "attachment",
+        kind: TraitKind::Choice(&["clasping", "none", "petiolate", "sessile", "sheathing"]),
+    },
+    TraitDef {
+        name: "stipules",
+        kind: TraitKind::Choice(&["leafy", "none", "small"]),
+    },
+    TraitDef {
+        name: "arrangement",
+        kind: TraitKind::Choice(&[
+            "alternate",
+            "crown",
+            "distichous",
+            "opposite",
+            "rosette",
+            "whorled",
+        ]),
+    },
+    TraitDef {
+        name: "curl",
+        kind: TraitKind::Num(-0.3, 0.6),
+    },
+    TraitDef {
+        name: "twist",
+        kind: TraitKind::Num(0.0, 50.0),
+    },
+    TraitDef {
+        name: "taper",
+        kind: TraitKind::Num(0.4, 1.0),
+    },
+    TraitDef {
+        name: "turns",
+        kind: TraitKind::Int(0, 1),
+    },
+    TraitDef {
+        name: "habit",
+        kind: TraitKind::Choice(&["climbing", "erect", "sprawling", "woody"]),
+    },
+    TraitDef {
+        name: "section",
+        kind: TraitKind::Choice(&["prickly", "ribbed", "round", "square"]),
+    },
+    TraitDef {
+        name: "hairy",
+        kind: TraitKind::Int(0, 1),
+    },
+    TraitDef {
+        name: "tendrils",
+        kind: TraitKind::Int(0, 1),
+    },
+    TraitDef {
+        name: "fruit",
+        kind: TraitKind::Choice(&[
+            "achene",
+            "berry",
+            "capsule",
+            "drupe",
+            "follicle",
+            "hip",
+            "legume",
+            "nut",
+            "nutlets",
+            "pappus",
+            "pome",
+            "samara",
+            "schizocarp",
+            "silicle",
+            "silique",
+            "spores",
+        ]),
+    },
+    TraitDef {
+        name: "phenology",
+        kind: TraitKind::Num(-0.15, 0.15),
+    },
+    TraitDef {
+        name: "division",
+        kind: TraitKind::Int(0, 3),
+    },
+    TraitDef {
+        name: "pinnae",
+        kind: TraitKind::Int(0, 26),
+    },
+    TraitDef {
+        name: "outline",
+        kind: TraitKind::Choice(&["deltoid", "lanceolate", "none", "oblong", "ovate"]),
+    },
+    TraitDef {
+        name: "stipe",
+        kind: TraitKind::Num(0.0, 0.4),
+    },
+    TraitDef {
+        name: "sori",
+        kind: TraitKind::Choice(&["dots", "lines", "marginal", "none"]),
+    },
+    TraitDef {
+        name: "dimorphic",
+        kind: TraitKind::Int(0, 1),
+    },
 ];
 
 impl TraitDef {
@@ -479,6 +947,8 @@ impl TraitDef {
 
 /// Sample the full 61-trait genome in upstream order.
 pub fn sample_genome(rng: &mut Rng) -> Vec<(&'static str, TraitValue)> {
-    SPECIES_TRAITS.iter().map(|t| (t.name, t.sample(rng))).collect()
+    SPECIES_TRAITS
+        .iter()
+        .map(|t| (t.name, t.sample(rng)))
+        .collect()
 }
-

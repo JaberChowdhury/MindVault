@@ -990,12 +990,15 @@ fn watermark_ops(
                 }
                 let (r, g, b) = parse_hex(&wm.color_hex);
                 let w = wm.font.text_width(&wm.text, wm.size_pt);
+                // Bake the centering offset into Tm: Td after a
+                // rotated Tm does not land where it reads.
+                let (ox, oy) = (w / 2.0, wm.size_pt * 0.35);
+                let ex = cx - (cos * ox - sin * oy);
+                let ey = cy - (sin * ox + cos * oy);
                 out.push_str(&format!(
-                    "q /WmGS gs {r:.3} {g:.3} {b:.3} rg BT /WmFont {:.1} Tf {cos:.4} {sin:.4} {:.4} {cos:.4} {cx:.1} {cy:.1} Tm {:.1} {:.1} Td ({}) Tj ET Q\n",
+                    "q /WmGS gs {r:.3} {g:.3} {b:.3} rg BT /WmFont {:.1} Tf {cos:.4} {sin:.4} {:.4} {cos:.4} {ex:.1} {ey:.1} Tm ({}) Tj ET Q\n",
                     wm.size_pt,
                     -sin,
-                    -w / 2.0,
-                    -wm.size_pt * 0.35,
                     pdf_text(&wm.text)
                 ));
             }
@@ -1570,7 +1573,12 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
                         x += step;
                     }
                 }
-                _ => {}
+                BackgroundPreset::None
+                | BackgroundPreset::PaperTexture
+                | BackgroundPreset::AgedParchment
+                | BackgroundPreset::DarkSlate
+                | BackgroundPreset::MinimalTint
+                | BackgroundPreset::Custom => {}
             }
         }
     }

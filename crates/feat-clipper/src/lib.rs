@@ -365,13 +365,10 @@ fn split_headers(raw: &[u8]) -> (u32, String, Vec<u8>) {
     let mut rest = raw;
     let mut status = 0;
     let mut headers = String::new();
-    loop {
-        let Some(end) = find_subslice(rest, b"\r\n\r\n")
-            .map(|at| (at, 4))
-            .or_else(|| find_subslice(rest, b"\n\n").map(|at| (at, 2)))
-        else {
-            break;
-        };
+    while let Some(end) = find_subslice(rest, b"\r\n\r\n")
+        .map(|at| (at, 4))
+        .or_else(|| find_subslice(rest, b"\n\n").map(|at| (at, 2)))
+    {
         let block = String::from_utf8_lossy(&rest[..end.0]).into_owned();
         if !block.starts_with("HTTP/") {
             break;
@@ -1018,10 +1015,8 @@ fn inline_markdown(html: &str, base: &str, images: &mut Vec<String>) -> String {
                     out.push_str(&md);
                 }
             }
-            name if DROP_TAGS.contains(&name) => {
-                if !tag.self_closing {
-                    rest = skip_subtree(rest, name);
-                }
+            name if DROP_TAGS.contains(&name) && !tag.self_closing => {
+                rest = skip_subtree(rest, name);
             }
             _ => {}
         }

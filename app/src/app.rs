@@ -3543,9 +3543,18 @@ impl NotesApp {
         // and opens the duplicates overlay. In-memory only.
         if std::env::var_os("SHOT_DUPLICATES").is_some() {
             for (title, source) in [
-                ("Release plan", "# Release plan\n\nShip the release on Friday after testing the build carefully.\nWrite the changelog and tag the version.\nAnnounce in the community channel.\n"),
-                ("Release plan copy", "# Release plan\n\nShip the release on Friday after testing the build thoroughly.\nWrite the changelog and tag the version.\nBook the venue for the launch party.\n"),
-                ("Garden notes", "# Garden notes\n\nTomatoes need sunlight, water and rich soil in summer.\n"),
+                (
+                    "Release plan",
+                    "# Release plan\n\nShip the release on Friday after testing the build carefully.\nWrite the changelog and tag the version.\nAnnounce in the community channel.\n",
+                ),
+                (
+                    "Release plan copy",
+                    "# Release plan\n\nShip the release on Friday after testing the build thoroughly.\nWrite the changelog and tag the version.\nBook the venue for the launch party.\n",
+                ),
+                (
+                    "Garden notes",
+                    "# Garden notes\n\nTomatoes need sunlight, water and rich soil in summer.\n",
+                ),
             ] {
                 this.notes.push(Note {
                     id: NoteId::next(),
@@ -4357,25 +4366,21 @@ impl NotesApp {
             this.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
             this.open_pdf_export(cx);
         }
-// SHOT_PDF_WATERMARK=<preset-id|1> opens Export PDF on the
+        // SHOT_PDF_WATERMARK=<preset-id|1> opens Export PDF on the
         // Watermark & Pages tab seeded for screenshots.
         if let Some(raw) = std::env::var_os("SHOT_PDF_WATERMARK") {
             this.pdf_export.watermark.enabled = true;
             this.pdf_export.page_numbers.enabled = true;
             this.pdf_export.page_numbers.format =
                 crate::pdf_watermark::PageNumFormat::NumberOfTotal;
-            if let Some(preset) = raw
-                .to_str()
-                .and_then(|s| {
-                    crate::pdf_watermark::BackgroundPreset::ALL
-                        .into_iter()
-                        .find(|p| p.id() == s)
-                })
-            {
+            if let Some(preset) = raw.to_str().and_then(|s| {
+                crate::pdf_watermark::BackgroundPreset::ALL
+                    .into_iter()
+                    .find(|p| p.id() == s)
+            }) {
                 this.pdf_export.background.preset = preset;
             } else {
-                this.pdf_export.background.preset =
-                    crate::pdf_watermark::BackgroundPreset::Lined;
+                this.pdf_export.background.preset = crate::pdf_watermark::BackgroundPreset::Lined;
             }
             this.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
             this.open_pdf_export(cx);
@@ -4659,12 +4664,18 @@ impl NotesApp {
                 path: None,
             });
             let body = match mode.as_str() {
-                "spell" => "# Ghost suggestions\n\nTab accepts the faint completion. \
-                            Keep the two folders seperate",
-                "next" => "# Ghost suggestions\n\nTab accepts the faint completion. \
-                           The mindvault ",
-                _ => "# Ghost suggestions\n\nTab accepts the faint completion after \
-                      the caret. I write every day in mindv",
+                "spell" => {
+                    "# Ghost suggestions\n\nTab accepts the faint completion. \
+                            Keep the two folders seperate"
+                }
+                "next" => {
+                    "# Ghost suggestions\n\nTab accepts the faint completion. \
+                           The mindvault "
+                }
+                _ => {
+                    "# Ghost suggestions\n\nTab accepts the faint completion after \
+                      the caret. I write every day in mindv"
+                }
             };
             let note = this.notes.len();
             this.notes.push(Note {
@@ -4687,10 +4698,7 @@ impl NotesApp {
                 let editor = open.editor.clone();
                 editor.update(cx, |editor, cx| {
                     let end = editor.doc().blocks.len().saturating_sub(1);
-                    editor.select(
-                        Selection::at(Cursor::new(end, Part::Body, usize::MAX)),
-                        cx,
-                    );
+                    editor.select(Selection::at(Cursor::new(end, Part::Body, usize::MAX)), cx);
                 });
             }
         }
@@ -5140,7 +5148,6 @@ mod breadcrumb_pane;
 mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
-mod study_features;
 mod feat_index;
 mod feat_web_pane;
 pub(crate) mod file_ops;
@@ -5153,6 +5160,7 @@ mod mcp_log_pane;
 mod media_pane;
 mod multi_window;
 mod obsidian_pane;
+mod study_features;
 pub(crate) use obsidian_pane::render_migration;
 mod organise;
 mod paint;
@@ -5489,12 +5497,16 @@ impl Render for NotesApp {
                 .on_action(cx.listener(|this, _: &web_pane::WebAddressDismiss, _, cx| {
                     this.close_web_viewer(cx)
                 }))
-                .on_action(cx.listener(|this, _: &feat_web_pane::FeatWebConfirm, _, cx| {
-                    this.feat_web_confirm(cx)
-                }))
-                .on_action(cx.listener(|this, _: &feat_web_pane::FeatWebDismiss, _, cx| {
-                    this.close_feat_web(cx)
-                }))
+                .on_action(
+                    cx.listener(|this, _: &feat_web_pane::FeatWebConfirm, _, cx| {
+                        this.feat_web_confirm(cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &feat_web_pane::FeatWebDismiss, _, cx| {
+                        this.close_feat_web(cx)
+                    }),
+                )
                 .on_action(
                     cx.listener(|this, _: &crate::switcher::SwitcherNext, _, cx| {
                         this.switcher_step(1, cx)

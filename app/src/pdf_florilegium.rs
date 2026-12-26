@@ -170,12 +170,7 @@ pub fn overlay_pdf(
         let Some((page_w, page_h)) = media_box(doc, *page_id) else {
             continue;
         };
-        let margin = Rect::new(
-            12.0,
-            30.0,
-            (left_margin_pt - 22.0).max(30.0),
-            page_h - 60.0,
-        );
+        let margin = Rect::new(12.0, 30.0, (left_margin_pt - 22.0).max(30.0), page_h - 60.0);
         let text = Rect::new(
             left_margin_pt,
             top_margin_pt,
@@ -243,7 +238,14 @@ fn content_bottom_pt(doc: &lopdf::Document, page_id: lopdf::ObjectId, page_h: f3
         match o {
             lopdf::Object::Integer(v) => *v as f32,
             lopdf::Object::Real(v) => *v as f32,
-            _ => 0.0,
+            lopdf::Object::Null
+            | lopdf::Object::Boolean(_)
+            | lopdf::Object::Name(_)
+            | lopdf::Object::String(..)
+            | lopdf::Object::Array(_)
+            | lopdf::Object::Dictionary(_)
+            | lopdf::Object::Stream(_)
+            | lopdf::Object::Reference(_) => 0.0,
         }
     };
     // CTM as [a b c d e f]; point -> (a*x + c*y + e, b*x + d*y + f)
@@ -264,7 +266,7 @@ fn content_bottom_pt(doc: &lopdf::Document, page_id: lopdf::ObjectId, page_h: f3
     let (mut tx, mut ty, mut leading, mut font_size) = (0.0f32, 0.0f32, 0.0f32, 11.0f32);
     let mut path_min_y = f32::INFINITY;
     let mut lowest = f32::INFINITY; // PDF coords: smaller = lower
-    let mut note = |y_pdf: f32, lowest: &mut f32| {
+    let note = |y_pdf: f32, lowest: &mut f32| {
         if y_pdf >= 50.0 && y_pdf < *lowest {
             *lowest = y_pdf;
         }
@@ -279,7 +281,14 @@ fn content_bottom_pt(doc: &lopdf::Document, page_id: lopdf::ObjectId, page_h: f3
                 }
             }
             "cm" if a.len() >= 6 => {
-                let m = [num(&a[0]), num(&a[1]), num(&a[2]), num(&a[3]), num(&a[4]), num(&a[5])];
+                let m = [
+                    num(&a[0]),
+                    num(&a[1]),
+                    num(&a[2]),
+                    num(&a[3]),
+                    num(&a[4]),
+                    num(&a[5]),
+                ];
                 ctm = mul(m, ctm);
             }
             "BT" => {
@@ -358,7 +367,14 @@ fn media_box(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<(f32, f3
         match o {
             lopdf::Object::Integer(v) => Some(*v as f32),
             lopdf::Object::Real(v) => Some(*v as f32),
-            _ => None,
+            lopdf::Object::Null
+            | lopdf::Object::Boolean(_)
+            | lopdf::Object::Name(_)
+            | lopdf::Object::String(..)
+            | lopdf::Object::Array(_)
+            | lopdf::Object::Dictionary(_)
+            | lopdf::Object::Stream(_)
+            | lopdf::Object::Reference(_) => None,
         }
     };
     let x0 = num(arr.first()?)?;
@@ -417,7 +433,11 @@ fn shapes_to_pdf(shapes: &[Shape], page_h: f32, clip: Rect) -> String {
                 Seg::Close => out.push_str("h\n"),
             }
         }
-        out.push_str(match (shape.fill.is_some(), shape.stroke.is_some()) { (true, true) => "B\n", (true, false) => "f\n", _ => "S\n" });
+        out.push_str(match (shape.fill.is_some(), shape.stroke.is_some()) {
+            (true, true) => "B\n",
+            (true, false) => "f\n",
+            _ => "S\n",
+        });
     }
     out.push_str("Q\n");
     out
@@ -431,13 +451,7 @@ fn initial_letter_ops(letter: char, rect: Rect, page_h: f32, ink: Paint) -> Stri
     let y = page_h - (rect.y + rect.h / 2.0 + size * 0.36);
     format!(
         "q /FlGS20 gs {:.3} {:.3} {:.3} rg BT /FlInitial {:.0} Tf {:.1} {:.1} Td ({}) Tj ET Q\n",
-        ink.r,
-        ink.g,
-        ink.b,
-        size,
-        x,
-        y,
-        letter
+        ink.r, ink.g, ink.b, size, x, y, letter
     )
 }
 
@@ -447,14 +461,8 @@ fn append_page_content(doc: &mut lopdf::Document, page_id: lopdf::ObjectId, cont
     for bucket in 0..=20u32 {
         let mut gs = lopdf::Dictionary::new();
         gs.set("Type", lopdf::Object::Name(b"ExtGState".to_vec()));
-        gs.set(
-            "ca",
-            lopdf::Object::Real(f64::from(bucket as f32 / 20.0)),
-        );
-        gs.set(
-            "CA",
-            lopdf::Object::Real(f64::from(bucket as f32 / 20.0)),
-        );
+        gs.set("ca", lopdf::Object::Real(f64::from(bucket as f32 / 20.0)));
+        gs.set("CA", lopdf::Object::Real(f64::from(bucket as f32 / 20.0)));
         gstates.set(
             format!("FlGS{bucket}").as_str(),
             lopdf::Object::Dictionary(gs),
@@ -465,8 +473,8 @@ fn append_page_content(doc: &mut lopdf::Document, page_id: lopdf::ObjectId, cont
     font.set("Subtype", lopdf::Object::Name(b"Type1".to_vec()));
     font.set("BaseFont", lopdf::Object::Name(b"Helvetica-Bold".to_vec()));
 
-    let mut stream = lopdf::Stream::new(lopdf::Dictionary::new(), content.into_bytes())
-        .with_compression(true);
+    let mut stream =
+        lopdf::Stream::new(lopdf::Dictionary::new(), content.into_bytes()).with_compression(true);
     // lopdf only compresses on save for streams it created itself;
     // compress explicitly or the garden ships as ~600KB/page raw.
     let _ = stream.compress();
@@ -475,10 +483,7 @@ fn append_page_content(doc: &mut lopdf::Document, page_id: lopdf::ObjectId, cont
     // Resources may be a reference, shared, or inherited from the
     // page tree; resolve and clone into the page dict so existing
     // fonts/XObjects keep working.
-    fn resolve_dict(
-        doc: &lopdf::Document,
-        obj: Option<&lopdf::Object>,
-    ) -> lopdf::Dictionary {
+    fn resolve_dict(doc: &lopdf::Document, obj: Option<&lopdf::Object>) -> lopdf::Dictionary {
         match obj {
             Some(lopdf::Object::Dictionary(d)) => d.clone(),
             Some(lopdf::Object::Reference(id)) => match doc.get_object(*id) {
@@ -502,7 +507,7 @@ fn append_page_content(doc: &mut lopdf::Document, page_id: lopdf::ObjectId, cont
             }
             cur = match d.get(b"Parent") {
                 Ok(lopdf::Object::Reference(p)) => Some(*p),
-                _ => None,
+                Ok(_) | Err(_) => None,
             };
         }
         found
@@ -574,7 +579,14 @@ fn locate_headings(
             match o {
                 lopdf::Object::Integer(v) => *v as f32,
                 lopdf::Object::Real(v) => *v as f32,
-                _ => 0.0,
+                lopdf::Object::Null
+                | lopdf::Object::Boolean(_)
+                | lopdf::Object::Name(_)
+                | lopdf::Object::String(..)
+                | lopdf::Object::Array(_)
+                | lopdf::Object::Dictionary(_)
+                | lopdf::Object::Stream(_)
+                | lopdf::Object::Reference(_) => 0.0,
             }
         };
         for op in &parsed.operations {
@@ -822,9 +834,8 @@ fn preview(settings: &FlorilegiumSettings, theme: &Theme) -> AnyElement {
                     let sy = f32::from(bounds.size.height) / 842.0;
                     let ox = f32::from(bounds.origin.x);
                     let oy = f32::from(bounds.origin.y);
-                    let map = |p: florilegium::Pt| {
-                        gpui::point(px(ox + p.x * sx), px(oy + p.y * sy))
-                    };
+                    let map =
+                        |p: florilegium::Pt| gpui::point(px(ox + p.x * sx), px(oy + p.y * sy));
                     for shape in &shapes {
                         let Some(paint) = shape.fill.or(shape.stroke) else {
                             continue;
@@ -844,9 +855,10 @@ fn preview(settings: &FlorilegiumSettings, theme: &Theme) -> AnyElement {
                             match seg {
                                 Seg::Move(p) => builder.move_to(map(*p)),
                                 Seg::Line(p) => builder.line_to(map(*p)),
-                                Seg::Cubic(a, b, c) => {
-                                    builder.curve_to(map(*c), map(Pt::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)))
-                                }
+                                Seg::Cubic(a, b, c) => builder.curve_to(
+                                    map(*c),
+                                    map(Pt::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)),
+                                ),
                                 Seg::Close => builder.close(),
                             }
                         }

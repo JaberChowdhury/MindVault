@@ -112,14 +112,19 @@ impl Shape {
 /// multi-subpath shape (was 3 shapes); small paths skip mottle.
 /// Pooling is tone(0.08)-dark, derived from the base, width scaled
 /// by path size like upstream 1.6 * unit(cm).
+#[allow(dead_code)] // modular asset helper, kept for new species/themes
 pub(crate) fn wash(out: &mut Vec<Shape>, path: &[Seg], base: Paint, _ink: Paint, rng: &mut Rng) {
     out.push(Shape::filled(path.to_vec(), base.alpha(1.0)));
     let centre = path_centre(path);
-    let size = path.iter().filter_map(|sg| match sg {
-        Seg::Move(p) | Seg::Line(p) => Some(*p),
-        Seg::Cubic(_, _, p) => Some(*p),
-        Seg::Close => None,
-    }).map(|p| p.dist(centre)).fold(0.0f32, f32::max);
+    let size = path
+        .iter()
+        .filter_map(|sg| match sg {
+            Seg::Move(p) | Seg::Line(p) => Some(*p),
+            Seg::Cubic(_, _, p) => Some(*p),
+            Seg::Close => None,
+        })
+        .map(|p| p.dist(centre))
+        .fold(0.0f32, f32::max);
     if size > 9.0 {
         // Mottle: darker/lighter blobs inside, shrunk toward the
         // centre as the clip (no clip path in Shape).
@@ -134,7 +139,11 @@ pub(crate) fn wash(out: &mut Vec<Shape>, path: &[Seg], base: Paint, _ink: Paint,
                 size * scale * 0.55,
                 rng.range(0.0, PI),
             );
-            if i < 3 { dark.extend(blob); } else { light.extend(blob); }
+            if i < 3 {
+                dark.extend(blob);
+            } else {
+                light.extend(blob);
+            }
         }
         out.push(Shape::filled(dark, base.shade(-0.38).alpha(0.16)));
         out.push(Shape::filled(light, base.shade(0.34).alpha(0.18)));
@@ -147,6 +156,7 @@ pub(crate) fn wash(out: &mut Vec<Shape>, path: &[Seg], base: Paint, _ink: Paint,
     });
 }
 
+#[allow(dead_code)] // modular asset helper, kept for new species/themes
 pub(crate) fn map_seg(s: Seg, f: impl Fn(Pt) -> Pt) -> Seg {
     match s {
         Seg::Move(p) => Seg::Move(f(p)),
@@ -180,10 +190,12 @@ pub(crate) fn path_centre(path: &[Seg]) -> Pt {
 /// Petal/leaf outline, upstream blade(): spine sampled, half-width
 /// round_half (obovate: narrow claw, widest at 0.62, elliptical cap)
 /// or pointed lanceolate. `width` is max half-width in points.
+#[allow(dead_code)] // modular asset helper, kept for new species/themes
 pub(crate) fn petal_path(base: Pt, tip: Pt, width: f32, _bulge: f32) -> Vec<Seg> {
     blade_path(base, tip, width, false)
 }
 
+#[allow(dead_code)] // modular asset helper, kept for new species/themes
 pub(crate) fn blade_path(base: Pt, tip: Pt, width: f32, pointed: bool) -> Vec<Seg> {
     let axis = tip.sub(base);
     let len = axis.len().max(0.001);
@@ -249,7 +261,6 @@ pub(crate) fn curve_path(pts: &[Pt]) -> Vec<Seg> {
     out
 }
 
-
 // ------------------------------------------------- tapered ribbons etc.
 /// Merge several subpaths into one shape's path (one Shape, many
 /// subpaths: streaks/blotches/specks cost one shape, not dozens).
@@ -275,21 +286,31 @@ pub(crate) fn blob_path(c: Pt, rx: f32, ry: f32, rot: f32, rng: &mut Rng) -> Vec
 
 /// Sample a cubic Bezier.
 pub(crate) fn cubic_pts(p0: Pt, p1: Pt, p2: Pt, p3: Pt, n: usize) -> Vec<Pt> {
-    (0..=n).map(|i| {
-        let t = i as f32 / n as f32;
-        let u = 1.0 - t;
-        Pt::new(
-            u*u*u*p0.x + 3.0*u*u*t*p1.x + 3.0*u*t*t*p2.x + t*t*t*p3.x,
-            u*u*u*p0.y + 3.0*u*u*t*p1.y + 3.0*u*t*t*p2.y + t*t*t*p3.y,
-        )
-    }).collect()
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let u = 1.0 - t;
+            Pt::new(
+                u * u * u * p0.x
+                    + 3.0 * u * u * t * p1.x
+                    + 3.0 * u * t * t * p2.x
+                    + t * t * t * p3.x,
+                u * u * u * p0.y
+                    + 3.0 * u * u * t * p1.y
+                    + 3.0 * u * t * t * p2.y
+                    + t * t * t * p3.y,
+            )
+        })
+        .collect()
 }
 
 /// Tapered filled ribbon along points (upstream streak/stem: a
 /// filled shape, not a stroke, so it tapers). Widths are full
 /// widths at the ends; the first 12% swells in like upstream streak.
 pub(crate) fn ribbon_path(pts: &[Pt], w0: f32, w1: f32) -> Vec<Seg> {
-    if pts.len() < 2 { return Vec::new(); }
+    if pts.len() < 2 {
+        return Vec::new();
+    }
     let n = pts.len();
     let mut left = Vec::new();
     let mut right = Vec::new();
@@ -321,7 +342,12 @@ pub(crate) fn streak_path(p0: Pt, p1: Pt, p2: Pt, p3: Pt, w0: f32, w1: f32) -> V
 /// at the tip, quadratic), half(v) gives half-width, wave is margin
 /// noise amplitude (points), notch depth fraction at the tip.
 pub(crate) fn blade2(
-    base: Pt, tip: Pt, bend: f32, notch: f32, wave: f32, phase: f32,
+    base: Pt,
+    tip: Pt,
+    bend: f32,
+    notch: f32,
+    wave: f32,
+    phase: f32,
     half: impl Fn(f32) -> f32,
 ) -> Vec<Seg> {
     let axis = tip.sub(base);
@@ -333,11 +359,13 @@ pub(crate) fn blade2(
     let mut pts = Vec::new();
     for i in 0..=n {
         let v = i as f32 / n as f32;
-        let e = wave * (v * 19.0 + phase).sin() * v
-            + wave * 0.6 * (v * 43.0 + phase * 2.7).sin() * v;
+        let e =
+            wave * (v * 19.0 + phase).sin() * v + wave * 0.6 * (v * 43.0 + phase * 2.7).sin() * v;
         let nt = if notch > 0.0 && v > 0.9 {
             notch * len * (v - 0.9) * 10.0 * (1.0 - (v - 0.9) * 10.0)
-        } else { 0.0 };
+        } else {
+            0.0
+        };
         pts.push(spine(v).add(side.scale(half(v) + e)).sub(dir.scale(nt)));
     }
     for i in (1..n).rev() {
@@ -346,7 +374,9 @@ pub(crate) fn blade2(
             + wave * 0.6 * (v * 43.0 + phase * 1.3).sin() * v;
         let nt = if notch > 0.0 && v > 0.9 {
             notch * len * (v - 0.9) * 10.0 * (1.0 - (v - 0.9) * 10.0)
-        } else { 0.0 };
+        } else {
+            0.0
+        };
         pts.push(spine(v).sub(side.scale(half(v) + e)).sub(dir.scale(nt)));
     }
     let mut path = curve_path(&pts);

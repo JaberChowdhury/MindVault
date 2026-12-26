@@ -3861,9 +3861,7 @@ pub fn render(
             PdfTab::Style => style_tab.into_any_element(),
             PdfTab::Document => doc_tab.into_any_element(),
             PdfTab::Layout => layout_tab.into_any_element(),
-            PdfTab::Florilegium => {
-                crate::pdf_florilegium::render_tab(&st.florilegium, theme, cx)
-            }
+            PdfTab::Florilegium => crate::pdf_florilegium::render_tab(&st.florilegium, theme, cx),
             PdfTab::Watermark => crate::pdf_watermark::render_tab(st, theme, cx),
             PdfTab::Batch => crate::pdf_batch::render_batch_tab(app, theme, cx),
         })
@@ -3986,7 +3984,10 @@ mod tests {
     #[test]
     fn watermark_background_and_page_numbers_layer() {
         use crate::pdf_watermark::*;
-        let md = format!("# Title\n\n{}", "Body text that keeps flowing. ".repeat(900));
+        let md = format!(
+            "# Title\n\n{}",
+            "Body text that keeps flowing. ".repeat(900)
+        );
         let mut opts = PdfExportOptions::default();
         opts.background = Some(BackgroundSettings {
             preset: BackgroundPreset::DotGrid,
@@ -4014,7 +4015,11 @@ mod tests {
         // The prepended background+watermark stream precedes the
         // document content stream in the Contents array.
         let dict = doc.get_dictionary(pages[0]).expect("page dict");
-        let contents = dict.get(b"Contents").expect("contents").as_array().expect("array");
+        let contents = dict
+            .get(b"Contents")
+            .expect("contents")
+            .as_array()
+            .expect("array");
         assert!(contents.len() >= 2, "expected prepended stream");
         let first_id = contents[0].as_reference().expect("stream ref");
         let stream = doc.get_object(first_id).expect("stream");
@@ -4028,10 +4033,16 @@ mod tests {
         if pages.len() > 1 {
             let second = doc.get_page_content(pages[1]);
             let second_text = String::from_utf8_lossy(&second);
-            assert!(second_text.contains("2 of"), "page number missing: {second_text:.200}");
+            assert!(
+                second_text.contains("2 of"),
+                "page number missing: {second_text:.200}"
+            );
         }
         let raw = String::from_utf8_lossy(&bytes);
-        assert!(raw.contains("WmGS") && raw.contains("BgGS"), "alpha states missing");
+        assert!(
+            raw.contains("WmGS") && raw.contains("BgGS"),
+            "alpha states missing"
+        );
     }
 
     #[test]

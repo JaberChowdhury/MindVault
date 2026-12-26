@@ -20,10 +20,11 @@ const latest = releases[0];
     This page is built from GitHub data at deploy time{source === 'snapshot' ? ` (snapshot from ${formatDate(fetchedAt)}, GitHub was unreachable during the build)` : ''},
     so reading it costs no API quota. Your browser checks for anything newer at most once every six hours, with a conditional request that does not count against the limit when nothing changed.
   </p>
+  <div class="rel-list-wrap">
   <div class="skeleton" id="rel-skeleton" hidden aria-hidden="true"><span></span><span></span><span></span></div>
-
   <div id="release-list" data-latest-date={latest?.published_at}>
     {releases.map((release, i) => <Fragment set:html={releaseHtml(release, i === 0)} />)}
+  </div>
   </div>
 
   <p class="ledger-note">Older or missing something? The same list lives on <a href={`${gh}/releases`}>GitHub Releases</a>. Website screenshot bundles are not app releases, so they are not listed here.</p>

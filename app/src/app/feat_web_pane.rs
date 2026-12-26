@@ -290,7 +290,11 @@ impl NotesApp {
                             let year = chrono::Local::now().format("%Y").to_string().parse().ok();
                             feat_citation::reference_from_url(url, title.as_deref(), year)
                         }
-                        _ => feat_citation::fetch_reference(&identifier)?,
+                        feat_citation::Identifier::Doi(_)
+                        | feat_citation::Identifier::Arxiv(_)
+                        | feat_citation::Identifier::Isbn(_) => {
+                            feat_citation::fetch_reference(&identifier)?
+                        }
                     };
                     let bib_path = vault.join("references.bib");
                     let existing = std::fs::read_to_string(&bib_path).unwrap_or_default();

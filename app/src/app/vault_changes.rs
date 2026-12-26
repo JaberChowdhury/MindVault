@@ -1786,30 +1786,27 @@ impl NotesApp {
             self.plugin_settings = crate::plugins::PluginVaultSettings::default();
             self.reload_plugins(cx);
             self.refresh_git_status(cx);
-    // SHOT_PDF_WATERMARK=<preset-id|1> opens Export PDF on the
-        // Watermark & Pages tab seeded for screenshots.
-        if let Some(raw) = std::env::var_os("SHOT_PDF_WATERMARK") {
-            self.pdf_export.watermark.enabled = true;
-            self.pdf_export.page_numbers.enabled = true;
-            self.pdf_export.page_numbers.format =
-                crate::pdf_watermark::PageNumFormat::NumberOfTotal;
-            if let Some(preset) = raw
-                .to_str()
-                .and_then(|s| {
+            // SHOT_PDF_WATERMARK=<preset-id|1> opens Export PDF on the
+            // Watermark & Pages tab seeded for screenshots.
+            if let Some(raw) = std::env::var_os("SHOT_PDF_WATERMARK") {
+                self.pdf_export.watermark.enabled = true;
+                self.pdf_export.page_numbers.enabled = true;
+                self.pdf_export.page_numbers.format =
+                    crate::pdf_watermark::PageNumFormat::NumberOfTotal;
+                if let Some(preset) = raw.to_str().and_then(|s| {
                     crate::pdf_watermark::BackgroundPreset::ALL
                         .into_iter()
                         .find(|p| p.id() == s)
-                })
-            {
-                self.pdf_export.background.preset = preset;
-            } else {
-                self.pdf_export.background.preset =
-                    crate::pdf_watermark::BackgroundPreset::Lined;
+                }) {
+                    self.pdf_export.background.preset = preset;
+                } else {
+                    self.pdf_export.background.preset =
+                        crate::pdf_watermark::BackgroundPreset::Lined;
+                }
+                self.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
+                self.open_pdf_export(cx);
             }
-            self.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
-            self.open_pdf_export(cx);
-        }
-        self.arm_git_auto_commit_timer(cx);
+            self.arm_git_auto_commit_timer(cx);
             self.reset_sync_status();
             self.arm_sync_timers(cx);
             // No vault: LAN sync stops, never carries over.

@@ -494,6 +494,10 @@ impl NotesApp {
     // ---- pomodoro ------------------------------------------------------------
 
     pub(crate) fn toggle_pomodoro(&mut self, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("study-mode") {
+            self.show_notice("Study mode is off in Settings → Core plugins", cx);
+            return;
+        }
         self.load_feat_state();
         let (_, _, now) = local_now();
         let active_title = self
@@ -517,6 +521,10 @@ impl NotesApp {
     }
 
     fn reset_pomodoro(&mut self, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("study-mode") {
+            self.show_notice("Study mode is off in Settings → Core plugins", cx);
+            return;
+        }
         self.feat.study.pomodoro.reset();
         let json = self.feat.study.to_json();
         self.save_feat_file("study.json", &json);
@@ -601,6 +609,10 @@ impl NotesApp {
     }
 
     fn snooze_reminder(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("task-reminders") {
+            self.show_notice("Task reminders are off in Settings → Core plugins", cx);
+            return;
+        }
         let (today, minute, _) = local_now();
         self.feat
             .reminder_state
@@ -944,11 +956,7 @@ impl NotesApp {
                         card.front.clone(),
                     ));
                 if self.feat.revealed {
-                    card_el = card_el.child(shell::text(
-                        TextStyle::Callout,
-                        theme.text,
-                        card.back.clone(),
-                    ));
+                    card_el = card_el.child(shell::text(TextStyle::Callout, theme.text, card.back));
                     let mut grades = stack::row().flex_wrap().gap(px(8.0));
                     for (n, grade) in Grade::ALL.into_iter().enumerate() {
                         let hint = match grade {
@@ -1034,7 +1042,7 @@ impl NotesApp {
         let pomo = &self.feat.study.pomodoro;
         let pomo_label = match pomo.phase {
             Phase::Idle => "Pomodoro — ready".to_string(),
-            phase => format!(
+            phase @ (Phase::Focus | Phase::Break | Phase::LongBreak) => format!(
                 "{} — {} left{}",
                 phase.label(),
                 feat_study::format_mm_ss(pomo.remaining(now)),
@@ -1259,120 +1267,132 @@ impl NotesApp {
         }
 
         // Reminders.
-        let settings = &self.feat.reminder_state.settings;
-        let upcoming = feat_reminders::upcoming(
-            &self.feat.reminders,
-            today,
-            minute,
-            &self.feat.reminder_state,
-            7 * 24 * 60,
-        );
-        let overdue: Vec<&Reminder> = self
-            .feat
-            .reminders
-            .iter()
-            .filter(|reminder| reminder.due_stamp() <= feat_reminders::stamp(today, minute))
-            .collect();
-        body = body.child(self.feat_section(theme, "TASK REMINDERS"));
-        body = body.child(shell::text(
-            TextStyle::Caption,
-            theme.text_muted,
-            format!(
-                "From 📅 / due:: task dates and .todo card dues. Lead {}m · quiet {} {:02}:{:02}–{:02}:{:02} · snooze {}m. \
-                 Reminders fire only while MindVault is running (no OS scheduler).",
-                settings.lead_minutes,
-                if settings.quiet_hours_enabled { "on" } else { "off" },
-                settings.quiet_start_minute / 60,
-                settings.quiet_start_minute % 60,
-                settings.quiet_end_minute / 60,
-                settings.quiet_end_minute % 60,
-                settings.snooze_minutes,
-            ),
-        ));
-        if overdue.is_empty() && upcoming.is_empty() {
-            body = body.child(shell::hint(theme, "No dated tasks in the next 7 days."));
-        }
-        for (n, reminder) in overdue
-            .into_iter()
-            .chain(upcoming.iter())
-            .take(15)
-            .enumerate()
-        {
-            let id = reminder.id.clone();
-            body = body.child(
-                self.feat_card(theme).child(
-                    stack::row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            stack::column()
-                                .flex_1()
-                                .min_w_0()
-                                .child(shell::text(
-                                    TextStyle::Callout,
-                                    theme.text,
-                                    reminder.title.clone(),
-                                ))
-                                .child(shell::text(
-                                    TextStyle::Caption,
-                                    theme.text_muted,
-                                    format!("Due {} · {}", reminder.due_label(), reminder.source),
-                                )),
-                        )
-                        .child(self.feat_button(
-                            theme,
-                            SharedString::from(format!("feat-snooze-{n}")),
-                            format!("Snooze {}m", settings.snooze_minutes),
-                            false,
-                            cx,
-                            move |this, cx| this.snooze_reminder(&id, cx),
-                        )),
+        if !self.core_plugin_enabled("task-reminders") {
+            body = body.child(self.feat_section(theme, "TASK REMINDERS"));
+            body = body.child(shell::hint(
+                theme,
+                "Task reminders are off. Enable them in Settings → Core plugins.",
+            ));
+        } else {
+            let settings = &self.feat.reminder_state.settings;
+            let upcoming = feat_reminders::upcoming(
+                &self.feat.reminders,
+                today,
+                minute,
+                &self.feat.reminder_state,
+                7 * 24 * 60,
+            );
+            let overdue: Vec<&Reminder> = self
+                .feat
+                .reminders
+                .iter()
+                .filter(|reminder| reminder.due_stamp() <= feat_reminders::stamp(today, minute))
+                .collect();
+            body = body.child(self.feat_section(theme, "TASK REMINDERS"));
+            body = body.child(shell::text(
+                TextStyle::Caption,
+                theme.text_muted,
+                format!(
+                    "From 📅 / due:: task dates and .todo card dues. Lead {}m · quiet {} {:02}:{:02}–{:02}:{:02} · snooze {}m. \
+                     Reminders fire only while MindVault is running (no OS scheduler).",
+                    settings.lead_minutes,
+                    if settings.quiet_hours_enabled { "on" } else { "off" },
+                    settings.quiet_start_minute / 60,
+                    settings.quiet_start_minute % 60,
+                    settings.quiet_end_minute / 60,
+                    settings.quiet_end_minute % 60,
+                    settings.snooze_minutes,
                 ),
+            ));
+            if overdue.is_empty() && upcoming.is_empty() {
+                body = body.child(shell::hint(theme, "No dated tasks in the next 7 days."));
+            }
+            for (n, reminder) in overdue
+                .into_iter()
+                .chain(upcoming.iter())
+                .take(15)
+                .enumerate()
+            {
+                let id = reminder.id.clone();
+                body = body.child(
+                    self.feat_card(theme).child(
+                        stack::row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                stack::column()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(shell::text(
+                                        TextStyle::Callout,
+                                        theme.text,
+                                        reminder.title.clone(),
+                                    ))
+                                    .child(shell::text(
+                                        TextStyle::Caption,
+                                        theme.text_muted,
+                                        format!(
+                                            "Due {} · {}",
+                                            reminder.due_label(),
+                                            reminder.source
+                                        ),
+                                    )),
+                            )
+                            .child(self.feat_button(
+                                theme,
+                                SharedString::from(format!("feat-snooze-{n}")),
+                                format!("Snooze {}m", settings.snooze_minutes),
+                                false,
+                                cx,
+                                move |this, cx| this.snooze_reminder(&id, cx),
+                            )),
+                    ),
+                );
+            }
+            body = body.child(
+                stack::row()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(self.feat_button(
+                        theme,
+                        SharedString::from("feat-rem-check"),
+                        "Check reminders now".into(),
+                        false,
+                        cx,
+                        |this, cx| this.check_reminders_now(true, cx),
+                    ))
+                    .child(self.feat_button(
+                        theme,
+                        SharedString::from("feat-rem-lead"),
+                        format!("Lead time: {}m (tap to change)", settings.lead_minutes),
+                        false,
+                        cx,
+                        |this, cx| {
+                            let lead = &mut this.feat.reminder_state.settings.lead_minutes;
+                            *lead = match *lead {
+                                0 => 15,
+                                15 => 60,
+                                60 => 24 * 60,
+                                _ => 0,
+                            };
+                            let json = this.feat.reminder_state.to_json();
+                            this.save_feat_file("reminders.json", &json);
+                            cx.notify();
+                        },
+                    ))
+                    .child(self.feat_button(
+                        theme,
+                        SharedString::from("feat-study-refresh"),
+                        "Refresh".into(),
+                        false,
+                        cx,
+                        |this, cx| {
+                            this.refresh_feat_snapshot();
+                            cx.notify();
+                        },
+                    )),
             );
         }
-        body = body.child(
-            stack::row()
-                .flex_wrap()
-                .gap(px(8.0))
-                .child(self.feat_button(
-                    theme,
-                    SharedString::from("feat-rem-check"),
-                    "Check reminders now".into(),
-                    false,
-                    cx,
-                    |this, cx| this.check_reminders_now(true, cx),
-                ))
-                .child(self.feat_button(
-                    theme,
-                    SharedString::from("feat-rem-lead"),
-                    format!("Lead time: {}m (tap to change)", settings.lead_minutes),
-                    false,
-                    cx,
-                    |this, cx| {
-                        let lead = &mut this.feat.reminder_state.settings.lead_minutes;
-                        *lead = match *lead {
-                            0 => 15,
-                            15 => 60,
-                            60 => 24 * 60,
-                            _ => 0,
-                        };
-                        let json = this.feat.reminder_state.to_json();
-                        this.save_feat_file("reminders.json", &json);
-                        cx.notify();
-                    },
-                ))
-                .child(self.feat_button(
-                    theme,
-                    SharedString::from("feat-study-refresh"),
-                    "Refresh".into(),
-                    false,
-                    cx,
-                    |this, cx| {
-                        this.refresh_feat_snapshot();
-                        cx.notify();
-                    },
-                )),
-        );
         self.feat_page(theme, "bezel-study", body)
     }
 
