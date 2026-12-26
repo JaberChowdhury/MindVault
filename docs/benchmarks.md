@@ -170,12 +170,111 @@ a quiet-machine release run is needed to tell, and until then this
 is flagged, not explained away. Idle remains hundreds of MiB in
 the measured profile — see `context/footprint.md`.
 
-### Laptop
+### Laptop — 2026-12-26, MindVault v0.0.8 vs Obsidian 1.16.2
 
-TBD — filled from the laptop release run of the same harness
-(`footprint --profile release --label laptop --vk-icd system`, then
-the Obsidian side per the comparison protocol); until then no
-release or Obsidian-comparison claim is made.
+First laptop release run. Hardware: CachyOS (kernel
+7.4.0-3-cachyos), Intel i5-1240P (12C/16T), 15 GiB RAM, no swap,
+Intel Iris Xe (ADL GT2), GNOME/Wayland. Load average stayed
+0.05–0.9 during measurement (the owner's browser and MindVault
+were running; nothing was closed). MindVault is the installed
+v0.0.8 release (`~/.local/lib/mindvault`, GUI/CLI/MCP
+107.0/17.3/56.5 MiB, 180.7 MiB total, 56.9 MiB gzip proxy).
+Obsidian 1.16.2 was reinstalled as the official AppImage
+(128.5 MiB download, ~299 MiB extracted, sha256
+`f864abc0…b8b5`) in `~/.local/opt/obsidian` — portable because
+passwordless sudo is not available; the Arch `extra` package is
+the same version. Both apps only ever opened synthetic vault
+copies under a synthetic `$HOME`; the owner's vaults/configs
+were not touched, and MindVault remains the default markdown
+handler.
+
+Vaults are seeded synthetic notes (~3.1 KiB/note, 3 wikilinks and
+2 tags each): 238 notes / 0.71 MiB (owner-sized), 1,000 / 3.0 MiB,
+10,000 / 30.0 MiB. Medians of 3 reps unless stated; OS page cache
+was warm (caches were not purged for either app).
+
+**MindVault CLI (installed release, cold process per invocation)**
+
+| surface | 238 notes | 1,000 | 10,000 |
+|---|---|---|---|
+| `stats` scan+index, cold (no persisted index) | 12 ms | 31 ms | 296 ms |
+| `stats`, warm | 13 ms | 31 ms | 297 ms |
+| `list` / `tags` / `backlinks` | 7 / 8 / 8 ms | 21 / 20 / 23 ms | 200 / 173 / 178 ms |
+| cold search p50 (common/rare/tag/phrase) | 10 ms | 28 ms | 253 ms |
+| cold search p95 | 23 ms | 87 ms | 887 ms |
+| persisted search index | 0.13 MiB | 0.53 MiB | 5.3 MiB |
+
+Cold search here is process start + vault scan + index + BM25
+query every time — the in-app warm query is necessarily faster
+than these numbers, and was not separately measured. The 10k
+p95 is one first-ever search building the persisted index
+(887 ms); steady-state 10k searches were 246–278 ms. Process
+start alone: CLI `--version` 1.4 ms median (n=10), GUI
+`--version` 3.7 ms (n=5). Export of a 361 KiB note (400
+sections, tables, code fences): PDF 170 ms median (251 KiB out),
+HTML 13 ms.
+
+**MindVault GUI, headless `shot` (release build of `cd16ba0`,
+real Intel Vulkan; wall includes PNG encode, so it bounds
+startup-to-settled-frame rather than equalling first frame)**
+
+| shot | 238 | 1,000 | 10,000 |
+|---|---|---|---|
+| main wall / peak RSS | 1.00 s / 158 MiB | 0.96 s / 146 MiB | 1.19 s / 200 MiB |
+| graph wall / peak RSS | 1.24 s / 164 MiB | 2.70 s / 179 MiB | 3.24 s / 237 MiB |
+| search-panel wall / peak RSS | 1.04 s / 158 MiB | 1.02 s / 146 MiB | — |
+
+**Real-GUI launch + idle, both apps, same vault copies.**
+Launch is time to CPU-quiet (<0.15 core for 2 s) — a proxy for
+interactive+indexed with a ~1.5 s method floor, so small-vault
+values at the floor mean "≤1.5 s", not an exact start time.
+Memory is PSS summed over the process tree. MindVault ran on
+the real Wayland display; Obsidian ran
+`--ozone-platform=headless --disable-gpu` so no window disturbed
+the owner's session (this favours Obsidian's memory number, if
+anything). Fresh = first launch on a fresh copy/profile (index
+creation included); reuse = relaunch on the indexed copy.
+Idle = 60 s parked after settle.
+
+| | MindVault v0.0.8 | Obsidian 1.16.2 |
+|---|---|---|
+| launch→quiet, 238 fresh / reuse | ≤1.5 s / ≤1.5 s | 1.6 s / 1.6 s |
+| launch→quiet, 1k fresh / reuse | ≤1.5 s / — | 2.1 s / 1.6 s |
+| launch→quiet, 10k fresh / reuse | ≤1.5 s / ≤1.5 s | 6.3–6.8 s / 2.1 s |
+| PSS after launch, 238 / 1k / 10k fresh | 94 / 99 / 150 MiB | 331 / 369 / 633 MiB |
+| idle PSS (60 s), 238 / 10k | 89 / 145 MiB | 301 / 378 MiB |
+| idle CPU (60 s, % of one core), 238 / 10k | 0.28 / 0.28 | 0.63 / 1.12 |
+| install size | 180.7 MiB (GUI+CLI+MCP) | 128.5 MiB AppImage (~299 MiB extracted) |
+
+Reading it honestly: at owner scale (238 notes) both apps are
+at the launch-method floor and the difference is memory —
+MindVault idles at ~89 MiB PSS vs Obsidian's ~301 MiB. At 10k
+notes the gap widens on every axis measured: MindVault launches
+to CPU-quiet inside the 1.5 s floor even on a fresh copy and
+idles at 145 MiB; Obsidian's fresh 10k launch took 6.3–6.8 s
+(indexing) at 626–641 MiB PSS, settling to 378 MiB idle. Idle
+CPU is small for both, MindVault's about half of Obsidian's.
+
+**Not measured / protocol deviations** (see
+[the comparison protocol](obsidian-comparison.md) — this run
+does not fully satisfy it, so treat the table above as a laptop
+record, not a publishable protocol comparison): reps are 2–3,
+not ≥5; Obsidian was headless/GPU-disabled while MindVault used
+the real display; Obsidian is the AppImage, not the pacman
+package; typing latency/FPS and graph FPS were not measured for
+either app (no UI automation; MindVault editor unit timings
+from `editor_perf` release: parse 1.18 MB note 5.7 ms, 5.94 MB
+32 ms, per-frame block hash 0.35/1.66 ms, 200-line fence
+highlight 1.5 ms); Obsidian in-app search/graph were not
+measured — seeding its workspace with graph/search leaves
+headlessly was rewritten to a markdown leaf, so those launches
+were indistinguishable from main and are not reported as graph
+or search numbers; MindVault warm in-app search was not
+measured (cold-CLI numbers above bound it). The `leak_check`
+release example failed to build on the laptop (rustc SIGKILL,
+OOM during parallel fat-LTO of three examples; `shot` and
+`editor_perf` built fine) — idle above is the real GUI instead,
+which is the better surface anyway.
 
 ## Why it stays fast
 
