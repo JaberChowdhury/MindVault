@@ -290,7 +290,7 @@ pub(crate) fn validate_fetch_url(url: &str) -> Result<(), String> {
 pub(crate) fn fetch_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
     validate_fetch_url(url)?;
     let max = max_bytes.to_string();
-    let output = std::process::Command::new("curl")
+    let output = crate::platform::hidden_command("curl")
         .args([
             "-q",
             "-fsSL",

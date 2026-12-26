@@ -221,6 +221,9 @@ pub(crate) struct OpenNote {
     pub(crate) document: Entity<Document>,
     pub(crate) editor: Entity<Editor>,
     scroll: ScrollHandle,
+    /// Thumb-drag state for the editor scrollbar overlay (issue
+    /// #9); one per tab, like the scroll handle it reports on.
+    scroll_bar: scroll::ScrollbarState,
     /// The tab's face: block editor / live preview / source /
     /// reading, with the reading surface's selection and fold
     /// state (Wave 10).

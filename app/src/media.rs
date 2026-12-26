@@ -16,7 +16,7 @@
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::attachments::{self, Kind};
@@ -888,7 +888,7 @@ pub fn find_tool(name: &str) -> Option<PathBuf> {
 
 fn ffprobe_info(path: &Path) -> Option<MediaInfo> {
     let tool = find_tool("ffprobe")?;
-    let output = Command::new(tool)
+    let output = crate::platform::hidden_command(tool)
         .args([
             "-v",
             "error",
@@ -1057,7 +1057,7 @@ pub fn waveform(path: &Path, buckets: usize) -> Option<Vec<f32>> {
         return Some(peaks);
     }
     let ffmpeg = find_tool("ffmpeg")?;
-    let mut child = Command::new(ffmpeg)
+    let mut child = crate::platform::hidden_command(ffmpeg)
         .args(["-v", "error", "-i"])
         .arg(path)
         .args(["-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
@@ -1184,7 +1184,7 @@ impl Player {
             );
         };
         self.kill_child();
-        let mut command = Command::new(ffplay);
+        let mut command = crate::platform::hidden_command(ffplay);
         command
             .args(["-autoexit", "-loglevel", "error", "-ss"])
             .arg(format!("{from_secs:.2}"))
@@ -1334,7 +1334,7 @@ impl Player {
         if let Some(child) = self.child.as_ref() {
             crate::diagnostics::warn_on_err(
                 &format!("signalling media player ({sig})"),
-                Command::new("kill")
+                crate::platform::hidden_command("kill")
                     .arg(sig)
                     .arg(child.id().to_string())
                     .stdin(Stdio::null())
@@ -1453,7 +1453,7 @@ impl Recorder {
         let mut failures: Vec<String> = Vec::new();
         for (label, args) in candidates {
             let program = label.split_whitespace().next().unwrap_or("ffmpeg");
-            let spawned = Command::new(program)
+            let spawned = crate::platform::hidden_command(program)
                 .args(&args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -1510,7 +1510,7 @@ impl Recorder {
         if crate::platform::has_posix_signals(crate::platform::current_os()) {
             crate::diagnostics::warn_on_err(
                 "interrupting audio recorder",
-                Command::new("kill")
+                crate::platform::hidden_command("kill")
                     .arg("-INT")
                     .arg(self.child.id().to_string())
                     .stdin(Stdio::null())

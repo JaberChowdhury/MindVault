@@ -600,14 +600,8 @@ impl NotesApp {
             return;
         }
         if let Some(helper) = windows_helper {
-            let mut command = std::process::Command::new("powershell");
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt as _;
-                // CREATE_NO_WINDOW: the helper must not flash a
-                // console beside the GUI-subsystem app.
-                command.creation_flags(0x0800_0000);
-            }
+            let mut command = crate::platform::hidden_command("powershell");
+            // hidden_command: CREATE_NO_WINDOW, no console flash.
             let spawned = command
                 .args([
                     "-NoProfile",
@@ -643,7 +637,7 @@ impl NotesApp {
         // MINDVAULT_RESTARTING tells the new process to wait for
         // this one to release the single-instance slot instead of
         // forwarding a focus request to the dying process.
-        match std::process::Command::new(exe)
+        match crate::platform::hidden_command(exe)
             .env("MINDVAULT_RESTARTING", "1")
             .spawn()
         {
