@@ -95,3 +95,33 @@ secondary offsets. Fix: collapse secondaries when composition begins
    selected/expanded; PDF viewer icon controls labelled.
 5. PDF annotation: rectangle highlight + comment, sidecar JSON,
    overlay + list + delete in the viewer.
+
+## Outcome (2026-12-26, branch `muse/editor-depth`)
+
+All five slices landed as separate commits after this audit:
+
+1. Multi-cursor: Ctrl/Cmd+D (`SelectNextOccurrence`; first press selects
+   the word, then each next whole-word occurrence, wrapping), arrows /
+   Home / End / word motion plain+shift move or extend every caret,
+   secondary selection wash made translucent (it paints over glyphs).
+   Found and fixed a latent `Doc::replace_all` bug: landed carets were
+   not adjusted for earlier same-block replacements, so the second
+   keystroke of a Ctrl+D edit landed in the wrong word.
+2. Clipboard/drag: copy/cut join all selections (document order,
+   newline-joined; cut is one undo step), single-line plain paste
+   lands at every caret; dropped/pasted non-image files copy into
+   attachments and insert an embed/link (wikilink setting honoured);
+   Source-mode drop inserts markdown; external files dropped on the
+   explorer copy into that folder (folders reported, not recursed —
+   the import wizard owns trees). HTML flavour copy/paste stays a
+   platform limit (gpui clipboard has no HTML flavour).
+3. IME: composition start collapses secondary carets.
+4. Accessibility: editor surface `MultilineTextInput` role + per-mode
+   label; explorer rows TreeItem + label/level/selected/expanded; PDF
+   viewer fields/controls labelled. Document text is still not
+   published as AccessKit text runs — that remains a project.
+5. PDF annotation: Annotate mode drags a region highlight on the page,
+   comment in the rail, persisted to `<file>.pdf.annotations.json`
+   beside the PDF (atomic write; empty list removes the sidecar;
+   malformed sidecar reported, not emptied). Region-anchored, not
+   text-anchored: the viewer has no glyph positions.
