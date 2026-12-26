@@ -8,13 +8,14 @@ name: Release
 #   2. Tag the main commit:  git tag v0.2.0 && git push origin v0.2.0
 #      -> builds Linux + Windows ONLY and publishes a GitHub Release.
 #      (2026-12-26 direction: Windows+Linux are the released platforms;
-#      macOS/Android are not currently released -- their code stays, but
-#      they only build on an explicit manual opt-in below, so a tag
-#      release can never wait on or fail because of them.)
+#      macOS is not currently released -- its code stays, but it only
+#      builds on an explicit manual opt-in below, so a tag release can
+#      never wait on or fail because of it. There is no mobile build
+#      in this workflow at all.)
 #   Or run this workflow manually from the main branch (Actions tab ->
 #   Release -> Run workflow, branch: main) to get build artifacts without
-#   publishing a release. Manual runs may opt in to the macOS archive,
-#   the Android APK and/or the Flatpak bundle (all off by default);
+#   publishing a release. Manual runs may opt in to the macOS archive
+#   and/or the Flatpak bundle (both off by default);
 #   opt-in artifacts are never required for publish completeness.
 #
 # A tag pointing at a commit that is not on main is rejected by the
@@ -52,10 +53,6 @@ on:
     inputs:
       include_macos:
         description: "Also build macos-arm64 (not a released platform; artifact only)"
-        type: boolean
-        default: false
-      include_android:
-        description: "Also build the Android APK (not a released platform; artifact only)"
         type: boolean
         default: false
       include_flatpak:
@@ -552,7 +549,7 @@ jobs:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           shopt -s nullglob
-          files=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe dist/*.apk)
+          files=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::No archive in dist/ to add to release $TAG."
             exit 1
@@ -626,66 +623,6 @@ jobs:
             fi
           fi
 
-  # Opt-in only: Android is not a currently released platform, so a
-  # tag release never schedules (or waits on) this job. Manual main
-  # dispatch with include_android=true builds the APK as an artifact.
-  # Publish `needs` it but runs via always(), so a skipped android
-  # job does not block publishing.
-  android:
-    name: android arm64 APK (debug-signed, opt-in)
-    if: github.event_name == 'workflow_dispatch' && inputs.include_android && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - name: Verify ref is on main
-        if: github.ref_type == 'tag'
-        run: |
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: mobile
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version 4.1.2 --locked
-      - name: Install NDK
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;26.1.10909125" "platforms;android-34" >/dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> "$GITHUB_ENV"
-      - name: Build native lib into jniLibs
-        working-directory: mobile
-        run: cargo ndk -t arm64-v8a -P 26 -o android/app/src/main/jniLibs build --locked --release
-      # Debug-signed on purpose for now: no release keystore exists yet, and
-      # an unsigned release APK is not installable. Sideloadable; signature
-      # changes between CI builds, so upgrades may need uninstall first.
-      - name: Assemble debug APK
-        working-directory: mobile/android
-        run: ./gradlew assembleDebug --stacktrace
-      - name: Package APK
-        run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            VERSION="${{ github.ref_name }}"
-          else
-            VERSION="main-$(git rev-parse --short HEAD)"
-          fi
-          mkdir -p dist
-          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk \
-            "dist/mindvault-${VERSION}-android-arm64.apk"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mindvault-android-arm64
-          path: dist/*.apk
-          if-no-files-found: error
-          retention-days: 90
-
   publish:
     name: publish GitHub Release
     # Only tagged builds become releases; manual main runs stop at
@@ -697,7 +634,7 @@ jobs:
     # after an artifact uploaded; delete the partial release by hand if
     # that was not intended.
     if: ${{ always() && github.ref_type == 'tag' }}
-    needs: [build, android]
+    needs: [build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -760,7 +697,7 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe dist/*.apk)
+          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe)
           if [ "${#archives[@]}" -eq 0 ]; then
             echo "::error::No platform archives were produced; not publishing $TAG."
             ls -la dist 2>/dev/null || true
@@ -788,7 +725,7 @@ jobs:
           (
             cd dist
             shopt -s nullglob
-            files=(*.tar.gz *.zip *.deb *.AppImage *.rpm *.flatpak *-setup.exe *.apk)
+            files=(*.tar.gz *.zip *.deb *.AppImage *.rpm *.flatpak *-setup.exe)
             sha256sum "${files[@]}" | sort -k2,2 > SHA256SUMS
           )
           cat dist/SHA256SUMS
@@ -835,7 +772,7 @@ jobs:
           GENERATED: ${{ steps.changelog.outputs.generated }}
         run: |
           shopt -s nullglob
-          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe dist/*.apk)
+          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe)
           if [ "${#archives[@]}" -eq 0 ]; then
             echo "::error::No archives to publish for $TAG."
             exit 1
