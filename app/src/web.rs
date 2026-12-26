@@ -392,7 +392,7 @@ pub(crate) fn fetch(url: &str) -> Result<Fetched, String> {
     // final-url / status / content-type. `--max-filesize` bounds a
     // hostile body; `--proto` pins redirects to http(s) so a page
     // cannot bounce the reader into file://.
-    let output = std::process::Command::new("curl")
+    let output = crate::platform::hidden_command("curl")
         .args([
             "-q",
             "-sSL",

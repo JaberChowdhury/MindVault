@@ -226,11 +226,30 @@ pub(crate) fn parse_windows_accent(text: &str) -> Option<String> {
     Some(format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
+/// A subprocess that never flashes a console window on Windows.
+///
+/// The GUI binary is `windows_subsystem = "windows"`, so it owns no
+/// console; every console child (`reg`, `git`, `curl`, `tar`, …)
+/// spawned without `CREATE_NO_WINDOW` allocates a fresh console and
+/// flickers a Command Prompt on screen (issue #10: Settings →
+/// Appearance re-read the system accent on every frame, so `reg
+/// query` flickered repeatedly). Every spawn in the app goes
+/// through here; the terminal panel's PTY is the one deliberate
+/// exception, and it does not use `std::process::Command`.
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // CREATE_NO_WINDOW
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
 fn run_capture(program: &str, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new(program)
-        .args(args)
-        .output()
-        .ok()?;
+    let output = hidden_command(program).args(args).output().ok()?;
     output
         .status
         .success()
@@ -238,9 +257,35 @@ fn run_capture(program: &str, args: &[&str]) -> Option<String> {
 }
 
 /// The OS accent colour as `#rrggbb`, when the platform exposes one.
-/// Linux: KDE kdeglobals, else GNOME gsettings. Never blocks long:
-/// local file / two quick local commands, called on toggle/install.
+///
+/// Cached for [`ACCENT_TTL`]: callers include the Settings →
+/// Appearance render path and theme application, which run per
+/// frame, and detection spawns `reg`/`gsettings`/`defaults` —
+/// uncached, that was a subprocess (and on Windows a flickering
+/// console) every frame, issue #10. The TTL still picks up an OS
+/// accent change within half a minute without a restart.
 pub(crate) fn system_accent() -> Option<String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    const ACCENT_TTL: Duration = Duration::from_secs(30);
+    static CACHE: OnceLock<Mutex<Option<(Instant, Option<String>)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some((at, accent)) = &*guard
+        && at.elapsed() < ACCENT_TTL
+    {
+        return accent.clone();
+    }
+    let accent = detect_system_accent();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), accent.clone()));
+    }
+    accent
+}
+
+/// Linux: KDE kdeglobals, else GNOME gsettings. Never blocks long:
+/// local file / two quick local commands.
+fn detect_system_accent() -> Option<String> {
     match current_os() {
         Os::Linux | Os::Other => {
             if let Some(home) = home_dir() {

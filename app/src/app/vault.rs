@@ -265,6 +265,7 @@ impl NotesApp {
                 document,
                 editor,
                 scroll,
+                scroll_bar: scroll::ScrollbarState::new(Painter::of(cx)),
                 view,
             },
         );
