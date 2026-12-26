@@ -3581,6 +3581,13 @@ impl NotesApp {
                                     index == this.tree_cursor,
                                 )
                                 .id(id)
+                                .role(gpui::Role::TreeItem)
+                                .aria_label(entry.label.clone())
+                                .aria_level(entry.row.depth + 1)
+                                .aria_selected(selected || index == this.tree_cursor)
+                                .when_some(entry.row.expanded, |row, expanded| {
+                                    row.aria_expanded(expanded)
+                                })
                                 .h(px(shell::TREE_ROW))
                                 .gap(px(8.0))
                                 .when_some(row_tip, |row, tip| {

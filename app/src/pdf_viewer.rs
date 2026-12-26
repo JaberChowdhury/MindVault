@@ -504,6 +504,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             gpui::div()
                 .id("pdf-viewer-zoom-label")
+                .role(gpui::Role::Button)
+                .aria_label("Fit width")
                 .px(px(6.0))
                 .py(px(4.0))
                 .rounded(px(theme::corner::radius(6.0)))
@@ -599,6 +601,9 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     theme.surface_card
                 })
                 .cursor_pointer()
+                .role(gpui::Role::Button)
+                .aria_label(format!("Page {}", index + 1))
+                .aria_selected(active)
                 .hover(|el| el.bg(theme.element_hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.pdf_viewer_go(index, cx)));
             if let Some(image) = thumb {
@@ -760,6 +765,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     })
                     .bg(theme.surface_card)
                     .cursor_pointer()
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("Page {} search result", hit.page + 1))
                     .hover(|el| el.bg(theme.element_hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.pdf_viewer_go(target, cx)))
                     .child(
