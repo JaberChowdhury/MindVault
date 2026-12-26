@@ -19,9 +19,13 @@ npm run build   # dist/
 ## Content rules
 
 Every claim on the page must be checkable in this repo (README, roadmap,
-docs). No benchmark numbers on the page — link `docs/benchmarks.md` instead.
-Design is our own; DBDelve's site was inspiration for tone (plain, specific),
-not a template — no code, assets or text copied.
+docs). Benchmark numbers may appear only with their method and caveats beside
+them, linking `docs/benchmarks.md` (MD directed 2026-12-26).
+Design: Hallmark Coral material (warm grey paper, felt desk, cotton
+stationery, General Sans, letterpress cards; coral only as the pressed
+settled word), chosen by MD 2026-12-26 from usehallmark.com/themes/coral.
+Hallmark gates apply: no gradient text, no eyebrow or tracked-caps labels,
+no middle-dot meta strings, no em dashes in copy.
 
 Honesty rules (2026-12-25): desktop first; LAN sync is the v0.0.7 headline;
 v0.0.8 is the current desktop release. Mobile is parked (tried,
