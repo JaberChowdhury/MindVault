@@ -151,6 +151,39 @@ fn main() {
         .expect("drawing the keys frame");
     }
 
+    // SHOT_SCROLL=x,y,dy: dispatch wheel scrolls at (x, y) totalling
+    // dy pixels (negative scrolls down the page, GPUI's convention),
+    // in 100px steps, so below-the-fold content (the installed
+    // plugin card in Settings) photographs.
+    if let Ok(spec) = std::env::var("SHOT_SCROLL") {
+        let parts: Vec<f32> = spec.split(',').filter_map(|p| p.parse().ok()).collect();
+        if parts.len() == 3 {
+            let (x, y, mut remaining) = (parts[0], parts[1], parts[2]);
+            while remaining.abs() > 0.0 {
+                let step = remaining.clamp(-100.0, 100.0);
+                remaining -= step;
+                cx.update_window(handle, |_, window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                            position: gpui::point(px(x), px(y)),
+                            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(step))),
+                            modifiers: gpui::Modifiers::default(),
+                            touch_phase: gpui::TouchPhase::Moved,
+                            source: Default::default(),
+                        }),
+                        cx,
+                    );
+                })
+                .expect("dispatching scroll");
+                cx.run_until_parked();
+            }
+            cx.update_window(handle, |_, window, cx| {
+                let _ = window.draw(cx);
+            })
+            .expect("drawing the scrolled frame");
+        }
+    }
+
     // SHOT_A11Y=1 (Wave 14): visual testing via ui::automation —
     // request the accessibility tree, draw, and write the control
     // snapshot + problems beside the PNG (`<stem>.a11y.json`).
