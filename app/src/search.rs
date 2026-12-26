@@ -1551,9 +1551,9 @@ fn tokenize_doc(
                    vocab: &mut Vec<Arc<str>>,
                    term_ids: &mut HashMap<Arc<str>, u32>| {
         let flush = |token: &mut String,
-                         terms: &mut HashMap<u32, f32>,
-                         vocab: &mut Vec<Arc<str>>,
-                         term_ids: &mut HashMap<Arc<str>, u32>| {
+                     terms: &mut HashMap<u32, f32>,
+                     vocab: &mut Vec<Arc<str>>,
+                     term_ids: &mut HashMap<Arc<str>, u32>| {
             if token.is_empty() {
                 return;
             }

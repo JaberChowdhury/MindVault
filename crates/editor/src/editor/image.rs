@@ -298,12 +298,7 @@ impl Editor {
     /// The markdown for one non-picture file, when the store keeps
     /// such files. `None` is the store declining — paste then falls
     /// back to the path text, drop to a plain link where it stands.
-    fn file_markdown(
-        &self,
-        path: &Path,
-        editor: &Entity<Editor>,
-        cx: &App,
-    ) -> Option<String> {
+    fn file_markdown(&self, path: &Path, editor: &Entity<Editor>, cx: &App) -> Option<String> {
         (store(cx).keep_file)(path, editor, self.base.as_deref(), cx)
     }
 

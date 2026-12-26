@@ -30,14 +30,26 @@ pub(crate) fn attachment_markdown(name: &str, kind: Kind, wikilinks: bool) -> St
     if !wikilinks {
         let path = name.replace(' ', "%20");
         return match kind {
-            Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base | Kind::Todo => {
+            Kind::Image
+            | Kind::Pdf
+            | Kind::Audio
+            | Kind::Video
+            | Kind::Canvas
+            | Kind::Base
+            | Kind::Todo => {
                 format!("![{name}]({path})")
             }
             Kind::Archive | Kind::Other => format!("[{name}]({path})"),
         };
     }
     match kind {
-        Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base | Kind::Todo => {
+        Kind::Image
+        | Kind::Pdf
+        | Kind::Audio
+        | Kind::Video
+        | Kind::Canvas
+        | Kind::Base
+        | Kind::Todo => {
             format!("![[{name}]]")
         }
         Kind::Archive | Kind::Other => format!("[[{name}]]"),

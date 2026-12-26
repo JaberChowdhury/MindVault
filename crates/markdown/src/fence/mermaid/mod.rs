@@ -1145,7 +1145,11 @@ pub(crate) fn render_full(
     // display, longest side capped so a huge diagram's raster stays a
     // sane bitmap; the element scales it down to the column.
     let longest = natural.0.max(natural.1).max(1.0);
-    let doc = if doc_scale.is_finite() { doc_scale.clamp(0.1, 10.0) } else { 1.0 };
+    let doc = if doc_scale.is_finite() {
+        doc_scale.clamp(0.1, 10.0)
+    } else {
+        1.0
+    };
     let raster_scale = (MAX_SCALE_UP * doc * window.scale_factor())
         .min(4096.0 / longest)
         .max(0.05);

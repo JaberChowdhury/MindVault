@@ -1,0 +1,19 @@
+name: Bug report
+description: Something broken in MindVault
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: {label: MindVault version, placeholder: "v0.0.8"}
+    validations: {required: true}
+  - type: dropdown
+    id: os
+    attributes: {label: Operating system, options: [Linux, Windows, macOS (built from source), Other]}
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes: {label: What happened?, description: "What you did, what you expected, what happened instead. A screenshot helps a lot."}
+    validations: {required: true}
+  - type: textarea
+    id: repro
+    attributes: {label: Steps to reproduce, placeholder: "1. Open vault...\n2. Click..."}

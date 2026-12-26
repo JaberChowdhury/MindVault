@@ -5577,9 +5577,7 @@ impl NotesApp {
                                 this.set_vault_switcher_cursor(next, cx);
                             }
                             "enter" => {
-                                if let Some(path) =
-                                    key_paths.get(this.vault_switcher_cursor())
-                                {
+                                if let Some(path) = key_paths.get(this.vault_switcher_cursor()) {
                                     let path = path.clone();
                                     this.switch_to_vault(path, cx);
                                 }
