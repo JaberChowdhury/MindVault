@@ -7112,6 +7112,9 @@ fn core_plugin_page(
     // schema rows above.
     match id {
         "git" => col = col.child(git_settings_section(app, theme, cx)),
+        "quick-capture" | "voice-to-text" | "backup-health" => {
+            col = col.child(crate::system_features::settings_section(app, theme, id, cx))
+        }
         "linter" => col = col.child(crate::linter::settings_section(app, theme, cx)),
         "canvas" => col = col.child(canvas_tab(app, theme, cx)),
         "templates" | "daily-notes" | "calendar" => col = col.child(templates_tab(app, theme, cx)),

@@ -249,6 +249,11 @@ actions!(
         CmdMediaCopyPath,
         CmdMediaPlayPause,
         CmdRecordAudio,
+        CmdGlobalCapture,
+        CmdInboxTriage,
+        CmdVoiceToText,
+        CmdBackupNow,
+        CmdBackupHealth,
         CmdToggleBold,
         CmdToggleItalic,
         CmdToggleStrikethrough,
@@ -1539,6 +1544,56 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Mic,
         CmdRecordAudio
+    ),
+    command!(
+        "global-capture",
+        "Global capture to inbox",
+        "Capture",
+        "Capture a timestamped entry into Inbox.md (bind mindvault capture --inbox in your OS for a global hotkey)",
+        "inbox global jot triage",
+        Some("primary-shift-i"),
+        glyph::Inbox,
+        CmdGlobalCapture
+    ),
+    command!(
+        "inbox-triage",
+        "Triage inbox",
+        "Capture",
+        "Move untriaged Inbox.md entries into a note or today's daily note",
+        "inbox triage process",
+        None,
+        glyph::ListChecks,
+        CmdInboxTriage
+    ),
+    command!(
+        "voice-to-text",
+        "Voice to text",
+        "Capture",
+        "Transcribe audio with a system whisper engine into the active note",
+        "whisper speech transcribe dictation",
+        None,
+        glyph::AudioLines,
+        CmdVoiceToText
+    ),
+    command!(
+        "backup-now",
+        "Back up vault now",
+        "Vault",
+        "Create a zip backup of the vault in the configured backup folder",
+        "backup zip archive snapshot",
+        None,
+        glyph::Archive,
+        CmdBackupNow
+    ),
+    command!(
+        "backup-health",
+        "Backup health",
+        "Vault",
+        "Backup destination, schedule, retention, encryption and restore-test",
+        "backup restore verify retention schedule",
+        None,
+        glyph::ShieldCheck,
+        CmdBackupHealth
     ),
     command!(
         "graph-global",
@@ -3894,6 +3949,11 @@ where
     let root = on!(root, CmdMediaCopyPath, "media-copy-path");
     let root = on!(root, CmdMediaPlayPause, "media-play-pause");
     let root = on!(root, CmdRecordAudio, "record-audio");
+    let root = on!(root, CmdGlobalCapture, "global-capture");
+    let root = on!(root, CmdInboxTriage, "inbox-triage");
+    let root = on!(root, CmdVoiceToText, "voice-to-text");
+    let root = on!(root, CmdBackupNow, "backup-now");
+    let root = on!(root, CmdBackupHealth, "backup-health");
     let root = on!(root, CmdGraphGlobal, "graph-global");
     let root = on!(root, CmdGraphLocal, "graph-local");
     let root = on!(root, CmdGraphControls, "graph-controls");

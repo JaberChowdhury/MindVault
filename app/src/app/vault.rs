@@ -2831,6 +2831,7 @@ impl NotesApp {
         crate::vault_config::record_recent(&mut recents, &path);
         self.recent_vaults = recents.iter().map(PathBuf::from).collect();
         self.load_quick_capture_config(&path, cx);
+        self.maybe_scheduled_backup(cx);
         // Join the vault's shared model before watcher/index so
         // ownership and snapshot adoption see this window.
         self.attach_shared_vault(&path, cx);

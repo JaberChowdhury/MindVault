@@ -1134,6 +1134,8 @@ pub struct NotesApp {
     last_period: Option<(crate::periodic::Period, chrono::NaiveDate)>,
     /// Quick capture dialog + per-vault choices (see `quick_capture.rs`).
     capture: crate::quick_capture::CaptureState,
+    /// Global capture / voice / backup modal + fields (system_features.rs).
+    pub(crate) system: crate::system_features::SystemFeatures,
     /// False until the persisted state has been restored once. Guards
     /// `persist_state`: startup installs a default theme (which would
     /// otherwise write default settings over the global state file
@@ -1468,6 +1470,7 @@ impl NotesApp {
             .detach();
         }
         let capture = crate::quick_capture::CaptureState::new(cx);
+        let system = crate::system_features::SystemFeatures::new(cx);
         // Unique-note settings fields write through on every change.
         for field in [&capture.unique_format, &capture.unique_folder] {
             cx.subscribe(field, |this, _, event, cx| {
@@ -2107,6 +2110,7 @@ impl NotesApp {
             template_prompt: None,
             last_period: None,
             capture,
+            system,
             persist_ready: false,
             restoring_state: false,
             task_dialog: None,
@@ -2497,6 +2501,15 @@ impl NotesApp {
                     cx,
                 ),
             }
+        }
+        // SHOT_SYSTEM=<capture|voice|backup>: system-features modal open.
+        if let Ok(kind) = std::env::var("SHOT_SYSTEM") {
+            let modal = match kind.as_str() {
+                "voice" => crate::system_features::SysModal::Voice,
+                "backup" => crate::system_features::SysModal::Backup,
+                _ => crate::system_features::SysModal::Capture,
+            };
+            this.open_system_modal(modal, cx);
         }
         // SHOT_STATS=<overview|writing|links|tags|health>:
         // statistics tab open on that analytics tab.
@@ -5458,6 +5471,9 @@ impl Render for NotesApp {
         }
         if self.capture.open {
             frame = frame.child(crate::quick_capture::render(self, &theme, cx));
+        }
+        if self.system.modal.is_some() {
+            frame = frame.child(crate::system_features::render_modal(self, &theme, cx));
         }
         if self.vault_replace.open {
             frame = frame.child(crate::vault_replace::render(self, &theme, cx));

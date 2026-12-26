@@ -2929,6 +2929,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-backup"
+version = "0.1.0"
+dependencies = [
+ "chacha20",
+ "flate2",
+ "hkdf",
+ "hmac",
+ "rand 0.9.5",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "feat-capture"
+version = "0.1.0"
+
+[[package]]
+name = "feat-voice"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "filedescriptor"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4658,6 +4681,9 @@ dependencies = [
  "chrono",
  "diff-view",
  "excalidraw-render",
+ "feat-backup",
+ "feat-capture",
+ "feat-voice",
  "flate2",
  "font-kit",
  "hayro",

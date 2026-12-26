@@ -86,6 +86,7 @@ mod spellcheck;
 mod switcher;
 mod sync;
 mod sync_panel;
+mod system_features;
 mod tab_state;
 mod tags;
 mod tasks;

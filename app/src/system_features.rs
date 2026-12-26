@@ -1,0 +1,961 @@
+//! App wiring for the three optional system features (global
+//! quick capture, voice-to-text, backup health). The logic lives
+//! in the pure `feat-capture` / `feat-voice` / `feat-backup`
+//! crates; this module is the thin shell: modals, Settings
+//! sections, background runs and toasts. Each feature is a
+//! built-in plugin (see `builtin_plugins.rs`); off = its commands
+//! refuse and no scheduled backup runs.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use gpui::{AnyElement, Context, Entity, SharedString, prelude::*, px};
+use theme::Theme;
+use ui::input::TextField;
+use ui::stack;
+use ui::widgets::{ButtonStyle, Buttons as _};
+
+use crate::app::NotesApp;
+use crate::toast::ToastKind;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SysModal {
+    Capture,
+    Voice,
+    Backup,
+}
+
+/// Persisted backup settings (`<vault>/.mindvault/backup.json`).
+/// The password is deliberately never in here.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct BackupConfig {
+    #[serde(default)]
+    pub dest: String,
+    #[serde(default = "default_retention")]
+    pub retention: usize,
+    /// 0 = scheduling off.
+    #[serde(default)]
+    pub interval_hours: u64,
+    #[serde(default)]
+    pub encrypt: bool,
+}
+
+fn default_retention() -> usize {
+    7
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            dest: String::new(),
+            retention: default_retention(),
+            interval_hours: 0,
+            encrypt: false,
+        }
+    }
+}
+
+pub(crate) struct SystemFeatures {
+    pub(crate) modal: Option<SysModal>,
+    pub(crate) capture_text: Entity<TextField>,
+    pub(crate) audio_path: Entity<TextField>,
+    pub(crate) backup_dest: Entity<TextField>,
+    pub(crate) backup_retention: Entity<TextField>,
+    pub(crate) backup_interval: Entity<TextField>,
+    pub(crate) backup_password: Entity<TextField>,
+    pub(crate) backup_encrypt: bool,
+    pub(crate) busy: bool,
+    pub(crate) message: Option<String>,
+    /// Two-step model download: first click arms, showing exact
+    /// size/URL/SHA-256; second click downloads.
+    pub(crate) confirm_download: bool,
+    config_for: Option<PathBuf>,
+}
+
+impl SystemFeatures {
+    pub(crate) fn new(cx: &mut Context<NotesApp>) -> Self {
+        let field = |placeholder: &'static str, cx: &mut Context<NotesApp>| {
+            cx.new(|cx| TextField::new(cx).with_placeholder(placeholder))
+        };
+        Self {
+            modal: None,
+            capture_text: field("Capture to Inbox.md…", cx),
+            audio_path: field("Path to an audio file (.wav/.mp3/.m4a)…", cx),
+            backup_dest: field("Backup folder (outside the vault is best)…", cx),
+            backup_retention: field("Keep newest N backups", cx),
+            backup_interval: field("Every N hours (0 = off)", cx),
+            backup_password: field("Backup password (never stored)", cx),
+            backup_encrypt: false,
+            busy: false,
+            message: None,
+            confirm_download: false,
+            config_for: None,
+        }
+    }
+}
+
+fn now_stamp() -> (String, String) {
+    let now = chrono::Local::now();
+    (
+        now.format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+        now.format("%Y%m%d-%H%M%S").to_string(),
+    )
+}
+
+fn backup_config_path(vault: &Path) -> PathBuf {
+    vault.join(".mindvault").join("backup.json")
+}
+
+fn load_backup_config(vault: &Path) -> BackupConfig {
+    std::fs::read_to_string(backup_config_path(vault))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+impl NotesApp {
+    pub(crate) fn open_system_modal(&mut self, modal: SysModal, cx: &mut Context<Self>) {
+        self.sync_backup_fields(cx);
+        self.system.modal = Some(modal);
+        self.system.message = None;
+        self.system.confirm_download = false;
+        cx.notify();
+    }
+
+    pub(crate) fn close_system_modal(&mut self, cx: &mut Context<Self>) {
+        self.system.modal = None;
+        cx.notify();
+    }
+
+    fn sync_backup_fields(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        if self.system.config_for.as_deref() == Some(vault.as_path()) {
+            return;
+        }
+        let config = load_backup_config(&vault);
+        self.system.backup_encrypt = config.encrypt;
+        let dest = config.dest.clone();
+        let retention = config.retention.to_string();
+        let interval = config.interval_hours.to_string();
+        self.system
+            .backup_dest
+            .update(cx, |field, cx| field.set_content(dest, cx));
+        self.system
+            .backup_retention
+            .update(cx, |field, cx| field.set_content(retention, cx));
+        self.system
+            .backup_interval
+            .update(cx, |field, cx| field.set_content(interval, cx));
+        self.system.config_for = Some(vault);
+    }
+
+    fn backup_config_from_fields(&self, cx: &Context<Self>) -> BackupConfig {
+        BackupConfig {
+            dest: self
+                .system
+                .backup_dest
+                .read(cx)
+                .content()
+                .trim()
+                .to_string(),
+            retention: self
+                .system
+                .backup_retention
+                .read(cx)
+                .content()
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| default_retention()),
+            interval_hours: self
+                .system
+                .backup_interval
+                .read(cx)
+                .content()
+                .trim()
+                .parse()
+                .unwrap_or(0),
+            encrypt: self.system.backup_encrypt,
+        }
+    }
+
+    pub(crate) fn save_backup_config(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let config = self.backup_config_from_fields(cx);
+        let path = backup_config_path(&vault);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match serde_json::to_string_pretty(&config)
+            .map_err(|error| error.to_string())
+            .and_then(|text| std::fs::write(&path, text).map_err(|error| error.to_string()))
+        {
+            Ok(()) => {
+                self.system.message = Some("Backup settings saved.".to_string());
+                self.show_notice("Backup settings saved", cx);
+            }
+            Err(error) => self.show_error("Could not save backup settings", &error, cx),
+        }
+        cx.notify();
+    }
+
+    // ---- global capture -------------------------------------------------
+
+    pub(crate) fn submit_global_capture(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        let text = self.system.capture_text.read(cx).content().to_string();
+        if text.trim().is_empty() {
+            self.system.message = Some("Type something first.".to_string());
+            cx.notify();
+            return;
+        }
+        let (timestamp, _) = now_stamp();
+        match feat_capture::append_to_inbox(&vault, &timestamp, "app", &text) {
+            Ok(_) => {
+                self.system
+                    .capture_text
+                    .update(cx, |field, cx| field.set_content("", cx));
+                self.system.message = Some("Captured to Inbox.md.".to_string());
+                self.show_toast(
+                    ToastKind::Success,
+                    "Captured to Inbox.md",
+                    None,
+                    Some(vault.join(feat_capture::INBOX_FILE)),
+                    cx,
+                );
+            }
+            Err(error) => self.show_error("Capture failed", &error, cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn triage_inbox_entry(
+        &mut self,
+        index: usize,
+        to_daily: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let target = if to_daily {
+            let title = crate::app::daily_note_title(chrono::Local::now().date_naive());
+            crate::app::daily_note_path(&vault, vault.join("Daily").is_dir(), &title)
+        } else {
+            vault.join("Notes.md")
+        };
+        match feat_capture::triage_move_files(&vault, index, &target) {
+            Ok(entry) => {
+                self.system.message = Some(format!(
+                    "Moved “{}” to {}.",
+                    entry.text.lines().next().unwrap_or(""),
+                    target.file_name().unwrap_or_default().to_string_lossy()
+                ));
+                self.show_notice("Inbox entry triaged", cx);
+            }
+            Err(error) => self.show_error("Triage failed", &error, cx),
+        }
+        cx.notify();
+    }
+
+    // ---- voice-to-text ----------------------------------------------------
+
+    pub(crate) fn download_voice_model(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        if !self.system.confirm_download {
+            self.system.confirm_download = true;
+            cx.notify();
+            return;
+        }
+        self.system.confirm_download = false;
+        self.system.busy = true;
+        self.system.message = Some(format!(
+            "Downloading {} ({})…",
+            feat_voice::TINY_EN.file_name,
+            feat_voice::human_size(feat_voice::TINY_EN.size_bytes)
+        ));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let manifest = feat_voice::TINY_EN;
+                    let dir = feat_voice::model_dirs(&vault)[0].clone();
+                    std::fs::create_dir_all(&dir)
+                        .map_err(|error| format!("create {}: {error}", dir.display()))?;
+                    let dest = dir.join(manifest.file_name);
+                    let tmp = dir.join(format!("{}.part", manifest.file_name));
+                    let status = Command::new("curl")
+                        .args(["-fL", "--output"])
+                        .arg(&tmp)
+                        .arg(manifest.url)
+                        .status()
+                        .map_err(|error| {
+                            format!("could not run curl (needed for the download): {error}")
+                        })?;
+                    if !status.success() {
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err(format!("download failed (curl {status})"));
+                    }
+                    if let Err(error) = feat_voice::verify_manifest_file(&manifest, &tmp) {
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err(format!("downloaded model failed verification: {error}"));
+                    }
+                    std::fs::rename(&tmp, &dest)
+                        .map_err(|error| format!("install model: {error}"))?;
+                    Ok::<PathBuf, String>(dest)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.system.busy = false;
+                match result {
+                    Ok(path) => {
+                        this.system.message = Some(format!("Model ready: {}", path.display()));
+                        this.show_toast(
+                            ToastKind::Success,
+                            "Whisper model downloaded and verified",
+                            None,
+                            Some(path),
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        this.system.message = Some(error.clone());
+                        this.show_error("Model download failed", &error, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn transcribe_imported_audio(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        let raw = self.system.audio_path.read(cx).content().trim().to_string();
+        if raw.is_empty() {
+            self.system.message =
+                Some("Enter an audio file path (or record with Start/stop audio recording, then paste its path).".to_string());
+            cx.notify();
+            return;
+        }
+        self.system.busy = true;
+        self.system.message = Some("Transcribing…".to_string());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let audio = if Path::new(&raw).is_absolute() {
+                        PathBuf::from(&raw)
+                    } else {
+                        vault.join(&raw)
+                    };
+                    if !audio.is_file() {
+                        return Err(format!("audio file not found: {}", audio.display()));
+                    }
+                    let engine = feat_voice::detect_engine().ok_or(
+                        "no whisper engine found — install whisper.cpp (whisper-cli) or OpenAI whisper",
+                    )?;
+                    let models = feat_voice::find_models_in(&feat_voice::model_dirs(&vault));
+                    let model = models.first().cloned();
+                    if engine.kind == feat_voice::EngineKind::WhisperCpp && model.is_none() {
+                        return Err(
+                            "whisper.cpp found but no ggml model — download tiny.en above or place ggml-*.bin in .mindvault/models"
+                                .to_string(),
+                        );
+                    }
+                    // Copy the audio into the vault so the embed resolves.
+                    let attachments = vault.join("attachments");
+                    std::fs::create_dir_all(&attachments)
+                        .map_err(|error| format!("create attachments: {error}"))?;
+                    let file_name = audio
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "recording.wav".to_string());
+                    let mut dest = attachments.join(&file_name);
+                    if dest != audio {
+                        let mut n = 2;
+                        while dest.exists() {
+                            dest = attachments.join(format!("{n}-{file_name}"));
+                            n += 1;
+                        }
+                        std::fs::copy(&audio, &dest)
+                            .map_err(|error| format!("copy audio into vault: {error}"))?;
+                    }
+                    let out_prefix = dest.with_extension("");
+                    let args = engine.transcribe_args(model.as_deref(), &dest, &out_prefix);
+                    let output = Command::new(&engine.path)
+                        .args(&args)
+                        .output()
+                        .map_err(|error| format!("run {}: {error}", engine.label()))?;
+                    if !output.status.success() {
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        let tail = stderr.lines().last().unwrap_or("").trim().to_string();
+                        return Err(format!("{} failed: {tail}", engine.label()));
+                    }
+                    let txt = out_prefix.with_extension("txt");
+                    let transcript = std::fs::read_to_string(&txt)
+                        .map_err(|error| format!("read transcript {}: {error}", txt.display()))?;
+                    let _ = std::fs::remove_file(&txt);
+                    let audio_rel = dest
+                        .strip_prefix(&vault)
+                        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or(file_name);
+                    let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+                    Ok::<String, String>(feat_voice::format_transcript(
+                        &timestamp,
+                        &audio_rel,
+                        &transcript,
+                    ))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.system.busy = false;
+                match result {
+                    Ok(markdown) => {
+                        this.system.message =
+                            Some("Transcript inserted at the caret.".to_string());
+                        this.insert_text_at_caret(&markdown, 0..0, cx);
+                        this.show_notice("Voice transcript inserted", cx);
+                    }
+                    Err(error) => {
+                        this.system.message = Some(error.clone());
+                        this.show_error("Transcription failed", &error, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ---- backup health ----------------------------------------------------
+
+    pub(crate) fn run_backup_now(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        self.save_backup_config(cx);
+        let config = self.backup_config_from_fields(cx);
+        if config.dest.is_empty() {
+            self.system.message = Some("Set a backup folder first.".to_string());
+            cx.notify();
+            return;
+        }
+        let password = self.system.backup_password.read(cx).content().to_string();
+        if config.encrypt && password.is_empty() {
+            self.system.message =
+                Some("Encryption is on — enter a password (it is never stored).".to_string());
+            cx.notify();
+            return;
+        }
+        self.system.busy = true;
+        self.system.message = Some("Backing up…".to_string());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let (created, stamp) = now_stamp();
+                    feat_backup::create_backup(
+                        &vault,
+                        &feat_backup::BackupOptions {
+                            dest_dir: PathBuf::from(&config.dest),
+                            password: config.encrypt.then_some(password),
+                            retention: config.retention,
+                            stamp,
+                            created,
+                        },
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.system.busy = false;
+                match result {
+                    Ok(report) => {
+                        this.system.message = Some(format!(
+                            "Backed up {} files to {} ({} pruned).",
+                            report.files,
+                            report.path.display(),
+                            report.pruned.len()
+                        ));
+                        this.show_toast(
+                            ToastKind::Success,
+                            format!("Backup complete — {} files", report.files),
+                            Some(report.path.display().to_string()),
+                            Some(report.path),
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        this.system.message = Some(error.clone());
+                        this.show_error("Backup failed", &error, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn verify_latest_backup(&mut self, cx: &mut Context<Self>) {
+        let config = self.backup_config_from_fields(cx);
+        let status = feat_backup::status(Path::new(&config.dest));
+        let Some(path) = status.last_path else {
+            self.system.message = Some("No backup found in that folder yet.".to_string());
+            cx.notify();
+            return;
+        };
+        let password = self.system.backup_password.read(cx).content().to_string();
+        self.system.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    feat_backup::verify_backup(
+                        &path,
+                        (!password.is_empty()).then_some(password.as_str()),
+                    )
+                    .map(|report| (path, report))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.system.busy = false;
+                match result {
+                    Ok((path, report)) => {
+                        this.system.message = Some(format!(
+                            "Restore-test OK: {} files, {} bytes, created {}.",
+                            report.files, report.bytes, report.created
+                        ));
+                        this.show_toast(
+                            ToastKind::Success,
+                            "Backup verified (restore-test)",
+                            Some(format!("{} files · {}", report.files, report.created)),
+                            Some(path),
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        this.system.message = Some(error.clone());
+                        this.show_error("Backup verification failed", &error, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Scheduled backup check on vault open. Off when the plugin
+    /// is off, no interval/dest is set, or encryption is on (the
+    /// password is never stored, so an encrypted schedule cannot
+    /// run unattended — say so once instead of failing silently).
+    pub(crate) fn maybe_scheduled_backup(&mut self, cx: &mut Context<Self>) {
+        if !self.core_plugin_enabled("backup-health") {
+            return;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let config = load_backup_config(&vault);
+        if config.interval_hours == 0 || config.dest.is_empty() {
+            return;
+        }
+        let status = feat_backup::status(Path::new(&config.dest));
+        if !feat_backup::is_due(
+            status.last_unix,
+            config.interval_hours,
+            feat_backup::now_unix(),
+        ) {
+            return;
+        }
+        if config.encrypt {
+            self.show_notice(
+                "Scheduled backup is due, but encryption is on and the password is never stored — run it from Settings → Core plugins → Backup health",
+                cx,
+            );
+            return;
+        }
+        self.sync_backup_fields(cx);
+        self.run_backup_now(cx);
+    }
+}
+
+// ---- rendering --------------------------------------------------------------
+
+fn button(
+    theme: &Theme,
+    id: &str,
+    label: &str,
+    primary: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let style = if primary {
+        ButtonStyle::Prominent
+    } else {
+        ButtonStyle::Secondary
+    };
+    theme
+        .button(label.to_string(), style, None)
+        .id(SharedString::from(id.to_string()))
+        .on_click(on_click)
+        .into_any_element()
+}
+
+fn text(theme: &Theme, body: impl Into<String>, muted: bool) -> AnyElement {
+    gpui::div()
+        .text_size(crate::ui_tokens::TEXT_BODY)
+        .text_color(if muted { theme.text_muted } else { theme.text })
+        .child(body.into())
+        .into_any_element()
+}
+
+fn message_line(app: &NotesApp, theme: &Theme) -> Option<AnyElement> {
+    app.system
+        .message
+        .clone()
+        .map(|message| text(theme, message, false))
+}
+
+fn capture_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let mut col = stack::column().gap(px(12.0));
+    col = col.child(text(
+        theme,
+        "Append a timestamped entry to Inbox.md, then triage it into a note when ready. \
+         Global hotkey: bind `mindvault capture --inbox \"…\"` in your OS/window-manager \
+         shortcuts — that works on Wayland too, where apps cannot grab global keys.",
+        true,
+    ));
+    col = col.child(app.system.capture_text.clone());
+    col = col.child(stack::row().gap(px(8.0)).child(button(
+        theme,
+        "sys-capture-submit",
+        "Capture to inbox",
+        true,
+        cx.listener(|this, _, _, cx| this.submit_global_capture(cx)),
+    )));
+    if let Some(vault) = &app.vault_path {
+        let content =
+            std::fs::read_to_string(vault.join(feat_capture::INBOX_FILE)).unwrap_or_default();
+        let entries = feat_capture::parse_untriaged(&content);
+        col = col.child(text(
+            theme,
+            format!("Inbox triage — {} untriaged", entries.len()),
+            false,
+        ));
+        for (index, entry) in entries.iter().take(8).enumerate() {
+            let label = format!(
+                "{} · {} · {}",
+                entry.timestamp,
+                entry.source,
+                entry.text.lines().next().unwrap_or("")
+            );
+            col = col.child(
+                stack::row()
+                    .gap(px(8.0))
+                    .items_center()
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .truncate()
+                            .child(text(theme, label, true)),
+                    )
+                    .child(button(
+                        theme,
+                        &format!("sys-triage-daily-{index}"),
+                        "To daily",
+                        false,
+                        cx.listener(move |this, _, _, cx| this.triage_inbox_entry(index, true, cx)),
+                    ))
+                    .child(button(
+                        theme,
+                        &format!("sys-triage-note-{index}"),
+                        "To Notes.md",
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            this.triage_inbox_entry(index, false, cx)
+                        }),
+                    )),
+            );
+        }
+    }
+    if let Some(message) = message_line(app, theme) {
+        col = col.child(message);
+    }
+    col.into_any_element()
+}
+
+fn voice_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let engine = feat_voice::detect_engine();
+    let recorder = feat_voice::detect_recorder();
+    let models = app
+        .vault_path
+        .as_ref()
+        .map(|vault| feat_voice::find_models_in(&feat_voice::model_dirs(vault)))
+        .unwrap_or_default();
+    let engine_line = match &engine {
+        Some(engine) => format!("Engine: {} ({})", engine.label(), engine.path.display()),
+        None => {
+            "Engine: none found — install whisper.cpp (whisper-cli) or OpenAI whisper.".to_string()
+        }
+    };
+    let model_line = if models.is_empty() {
+        "Model: none found in .mindvault/models or ~/.cache/whisper.cpp.".to_string()
+    } else {
+        format!(
+            "Model: {}",
+            models
+                .iter()
+                .map(|model| model.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let recorder_line = match &recorder {
+        Some(path) => format!(
+            "Recorder: {} (or Start/stop audio recording in the palette). No bundled recorder/model — system tools only.",
+            path.display()
+        ),
+        None => "Recorder: none found (arecord/parecord/ffmpeg) — import an audio file instead."
+            .to_string(),
+    };
+    let manifest = feat_voice::TINY_EN;
+    let download_label = if app.system.confirm_download {
+        format!(
+            "Confirm download — {} ({})",
+            manifest.file_name,
+            feat_voice::human_size(manifest.size_bytes)
+        )
+    } else {
+        format!(
+            "Download {} ({})…",
+            manifest.name,
+            feat_voice::human_size(manifest.size_bytes)
+        )
+    };
+    let mut col = stack::column()
+        .gap(px(12.0))
+        .child(text(theme, engine_line, true))
+        .child(text(theme, model_line, true))
+        .child(text(theme, recorder_line, true));
+    if app.system.confirm_download {
+        col = col.child(text(
+            theme,
+            format!(
+                "Downloads {} bytes from {} and verifies SHA-256 {} before installing. Nothing is bundled with MindVault.",
+                manifest.size_bytes, manifest.url, manifest.sha256
+            ),
+            true,
+        ));
+    }
+    col = col.child(app.system.audio_path.clone()).child(
+        stack::row()
+            .gap(px(8.0))
+            .child(button(
+                theme,
+                "sys-voice-transcribe",
+                if app.system.busy {
+                    "Working…"
+                } else {
+                    "Transcribe into note"
+                },
+                true,
+                cx.listener(|this, _, _, cx| this.transcribe_imported_audio(cx)),
+            ))
+            .child(button(
+                theme,
+                "sys-voice-download",
+                &download_label,
+                false,
+                cx.listener(|this, _, _, cx| this.download_voice_model(cx)),
+            )),
+    );
+    if let Some(message) = message_line(app, theme) {
+        col = col.child(message);
+    }
+    col.into_any_element()
+}
+
+fn backup_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let dest = app.system.backup_dest.read(cx).content().trim().to_string();
+    let status = feat_backup::status(Path::new(&dest));
+    let interval: u64 = app
+        .system
+        .backup_interval
+        .read(cx)
+        .content()
+        .trim()
+        .parse()
+        .unwrap_or(0);
+    let next = feat_backup::next_due(status.last_unix, interval, feat_backup::now_unix())
+        .map(|due| {
+            chrono::DateTime::from_timestamp(due as i64, 0)
+                .map(|time| {
+                    time.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_else(|| due.to_string())
+        })
+        .unwrap_or_else(|| "scheduling off".to_string());
+    let last = status
+        .last_path
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "none yet".to_string());
+    let encrypt_label = if app.system.backup_encrypt {
+        "Encryption: on (.mvbackup, password never stored)"
+    } else {
+        "Encryption: off (plain .zip)"
+    };
+    let mut col = stack::column()
+        .gap(px(12.0))
+        .child(text(
+            theme,
+            "Zip of the whole vault (excluding .mindvault/cache and target/) with a SHA-256 manifest. \
+             Retention only deletes old mindvault-backup-* files in the destination — never vault data.",
+            true,
+        ))
+        .child(text(
+            theme,
+            format!("Last backup: {last} · {} kept · next due: {next}", status.count),
+            true,
+        ))
+        .child(text(theme, "Backup folder", false))
+        .child(app.system.backup_dest.clone())
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .child(gpui::div().flex_1().child(app.system.backup_retention.clone()))
+                .child(gpui::div().flex_1().child(app.system.backup_interval.clone())),
+        )
+        .child(button(
+            theme,
+            "sys-backup-encrypt",
+            encrypt_label,
+            false,
+            cx.listener(|this, _, _, cx| {
+                this.system.backup_encrypt = !this.system.backup_encrypt;
+                cx.notify();
+            }),
+        ));
+    if app.system.backup_encrypt {
+        col = col.child(app.system.backup_password.clone());
+    }
+    col = col.child(
+        stack::row()
+            .gap(px(8.0))
+            .child(button(
+                theme,
+                "sys-backup-run",
+                if app.system.busy {
+                    "Working…"
+                } else {
+                    "Back up now"
+                },
+                true,
+                cx.listener(|this, _, _, cx| this.run_backup_now(cx)),
+            ))
+            .child(button(
+                theme,
+                "sys-backup-verify",
+                "Verify latest (restore-test)",
+                false,
+                cx.listener(|this, _, _, cx| this.verify_latest_backup(cx)),
+            ))
+            .child(button(
+                theme,
+                "sys-backup-save",
+                "Save settings",
+                false,
+                cx.listener(|this, _, _, cx| this.save_backup_config(cx)),
+            )),
+    );
+    if let Some(message) = message_line(app, theme) {
+        col = col.child(message);
+    }
+    col.into_any_element()
+}
+
+pub(crate) fn render_modal(
+    app: &NotesApp,
+    theme: &Theme,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let Some(modal) = app.system.modal else {
+        return gpui::div().into_any_element();
+    };
+    let (title, body) = match modal {
+        SysModal::Capture => ("Global quick capture", capture_body(app, theme, cx)),
+        SysModal::Voice => ("Voice to text", voice_body(app, theme, cx)),
+        SysModal::Backup => ("Backup health", backup_body(app, theme, cx)),
+    };
+    let close = crate::modal::close_button(theme, app.painter(), "sys-modal-close", "Close")
+        .on_click(cx.listener(|this, _, _, cx| this.close_system_modal(cx)));
+    crate::modal::backdrop(theme, "sys-modal-backdrop")
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.close_system_modal(cx)),
+        )
+        .child(
+            crate::modal::card(theme)
+                .w(px(640.0))
+                .max_h(px(760.0))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(crate::modal::topbar(theme, title, close))
+                .child(
+                    gpui::div()
+                        .id("sys-modal-body")
+                        .p(px(20.0))
+                        .overflow_y_scroll()
+                        .child(body),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Settings → Core plugins page section for the three features.
+pub(crate) fn settings_section(
+    app: &NotesApp,
+    theme: &Theme,
+    plugin_id: &str,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let body = match plugin_id {
+        "quick-capture" => capture_body(app, theme, cx),
+        "voice-to-text" => voice_body(app, theme, cx),
+        "backup-health" => backup_body(app, theme, cx),
+        _ => return gpui::div().into_any_element(),
+    };
+    crate::settings::group_section(
+        theme,
+        match plugin_id {
+            "quick-capture" => "Global capture & inbox",
+            "voice-to-text" => "Engine & model",
+            _ => "Backup",
+        },
+        None,
+        None,
+        [gpui::div().p(px(16.0)).child(body).into_any_element()],
+    )
+}

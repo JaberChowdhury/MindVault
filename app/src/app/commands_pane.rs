@@ -585,6 +585,12 @@ impl NotesApp {
             "media-copy-path" => self.media_copy_path(cx),
             "media-play-pause" => self.media_play_pause(cx),
             "record-audio" => self.toggle_recording(cx),
+            "global-capture" | "inbox-triage" => {
+                self.open_system_modal(crate::system_features::SysModal::Capture, cx)
+            }
+            "voice-to-text" => self.open_system_modal(crate::system_features::SysModal::Voice, cx),
+            "backup-health" => self.open_system_modal(crate::system_features::SysModal::Backup, cx),
+            "backup-now" => self.run_backup_now(cx),
             "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
             "graph-controls" => self.graph_toggle_controls(cx),
@@ -900,7 +906,7 @@ impl NotesApp {
     /// `insert_math` path): one undo step through the document, note
     /// dirty like a typed edit, caret/selection at `select` (byte
     /// offsets inside `text`).
-    pub(super) fn insert_text_at_caret(
+    pub(crate) fn insert_text_at_caret(
         &mut self,
         text: &str,
         select: std::ops::Range<usize>,

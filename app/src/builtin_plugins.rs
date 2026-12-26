@@ -258,9 +258,9 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         plugin(
             "quick-capture",
             "Quick capture",
-            "Capture a thought into the inbox without leaving the note.",
+            "Capture a thought into the inbox without leaving the note; global capture appends timestamped entries to Inbox.md for triage.",
             glyph::Zap,
-            &["quick-capture"],
+            &["quick-capture", "global-capture", "inbox-triage"],
         ),
         "ribbon-quick-capture",
         "quick-capture",
@@ -588,6 +588,20 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
             &["lint-current-file", "lint-vault"],
         ),
         "linter",
+    ),
+    plugin(
+        "voice-to-text",
+        "Voice to text",
+        "Transcribe recordings with a system whisper engine; model downloads on demand, never bundled.",
+        glyph::AudioLines,
+        &["voice-to-text"],
+    ),
+    plugin(
+        "backup-health",
+        "Backup health",
+        "Scheduled zip backups of the vault with retention, optional password encryption and restore-test verification.",
+        glyph::ShieldCheck,
+        &["backup-now", "backup-health"],
     ),
     plugin(
         "audio-recorder",

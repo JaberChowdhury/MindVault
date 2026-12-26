@@ -47,6 +47,11 @@ diff-view = { path = "../crates/diff_view" }
 # diff-view; the crate is edition-2021/self-contained so the mobile
 # workspace can depend on it unchanged.
 vault-sync = { path = "../crates/vault-sync" }
+# Optional system features (global capture / voice-to-text / backup
+# health): pure crates, no new external deps (see each crate's docs).
+feat-capture = { path = "../crates/feat-capture" }
+feat-voice = { path = "../crates/feat-voice" }
+feat-backup = { path = "../crates/feat-backup" }
 markdown2pdf = { version = "1.6.3", default-features = false, features = ["svg"] }
 font-kit = "0.14"
 usvg.workspace = true
