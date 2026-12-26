@@ -19,17 +19,27 @@ Releases are built by `.github/workflows/release.yml` from `main` only
    `main`) build the same archives as downloadable artifacts but publish
    nothing.
 
-3. The workflow builds three platforms in parallel
-   (`linux-x86_64`, `macos-arm64`, `windows-x86_64`), then a publish job
+3. **Releases are Windows + Linux only** (2026-12-26). A tag builds
+   `linux-x86_64` + `windows-x86_64` in parallel, then a publish job
    creates the GitHub Release with:
 
    | Asset | Platform |
    |---|---|
    | `mindvault-vX.Y.Z-linux-x86_64.tar.gz` | Linux (binaries + `install.sh`) |
    | `mindvault-vX.Y.Z-linux-x86_64.deb` | Debian/Ubuntu package |
-   | `mindvault-vX.Y.Z-macos-arm64.tar.gz` | macOS Apple Silicon (unsigned, see below) |
-   | `mindvault-vX.Y.Z-windows-x86_64.zip` | Windows (unsigned, see below) |
+   | `mindvault-vX.Y.Z-linux-x86_64.AppImage` | Linux AppImage (non-blocking step) |
+   | `mindvault-vX.Y.Z-linux-x86_64.rpm` | Fedora/RHEL package (non-blocking step) |
+   | `mindvault-vX.Y.Z-windows-x86_64.zip` | Windows (unsigned unless signing configured) |
+   | `mindvault-vX.Y.Z-windows-x86_64-setup.exe` | Windows per-user installer (non-blocking step) |
    | `SHA256SUMS` | SHA-256 of every archive above |
+   | `SHA256SUMS.asc` | GPG signature over `SHA256SUMS` (only when configured, [signing.md](signing.md)) |
+
+   **macOS and Android are not currently released**, and there is no
+   Flatpak bundle. Their build code is retained behind manual-dispatch
+   opt-ins (`include_macos` / `include_android` / `include_flatpak`,
+   all default off) that produce artifacts only: a tag release never
+   schedules, waits on, or is marked partial by them. Publish
+   completeness is Linux + Windows.
 
    Each archive contains `markdown-editor` (GUI), `mindvault` (CLI) and
    `mindvault-mcp` (MCP server), plus icons, the desktop entry and the
@@ -169,7 +179,7 @@ duplicates assets.
 
 ## Adding a missing platform afterwards
 
-Say `macos-arm64` was cancelled and the release published without it.
+Say `windows-x86_64` was cancelled and the release published without it.
 Three ways to add it, best first:
 
 ### 1. Re-run failed jobs (preferred)
@@ -202,33 +212,32 @@ installers) expect the tag in the name:
 
 ```sh
 TAG=v0.0.1
-PLATFORM=macos-arm64
+PLATFORM=windows-x86_64
 # Only do this if main is still the tagged commit; otherwise the
 # archive would contain newer code than the tag claims.
 git rev-parse --short "$TAG"   # must match the <sha> in the artifact name
 
-mv "mindvault-main-<sha>-${PLATFORM}.tar.gz" "mindvault-${TAG}-${PLATFORM}.tar.gz"
+mv "mindvault-main-<sha>-${PLATFORM}.zip" "mindvault-${TAG}-${PLATFORM}.zip"
 
 # Merge the new archive into the release's SHA256SUMS (never upload an
 # archive without its checksum entry; the installers will refuse it).
 gh release download "$TAG" --pattern SHA256SUMS --clobber
-grep -v "mindvault-${TAG}-${PLATFORM}.tar.gz" SHA256SUMS > SHA256SUMS.new || true
-sha256sum "mindvault-${TAG}-${PLATFORM}.tar.gz" >> SHA256SUMS.new
+grep -v "mindvault-${TAG}-${PLATFORM}.zip" SHA256SUMS > SHA256SUMS.new || true
+sha256sum "mindvault-${TAG}-${PLATFORM}.zip" >> SHA256SUMS.new
 sort -k2,2 SHA256SUMS.new > SHA256SUMS
 
-gh release upload "$TAG" "mindvault-${TAG}-${PLATFORM}.tar.gz" SHA256SUMS --clobber
+gh release upload "$TAG" "mindvault-${TAG}-${PLATFORM}.zip" SHA256SUMS --clobber
 ```
 
 Then remove the partial warning from the release notes if present
 (edit the release and delete the marked
-`<!-- mindvault-partial-warning -->` block). On macOS use
-`shasum -a 256` instead of `sha256sum`.
+`<!-- mindvault-partial-warning -->` block).
 
 **Do not move a published tag** to retry a release: anyone who already
 downloaded it would silently get different code under the same version.
 Fix forward with the paths above, or cut a new patch version.
 
-### v0.0.1 specifically
+### v0.0.1 specifically (historical; macOS no longer released)
 
 v0.0.1 was published by hand after the macOS cancellation, using the
 old workflow. Re-running that run would still use the old workflow file
@@ -255,48 +264,31 @@ after it lands on `main`.
   repository, so there are no automatic updates through apt; download
   the new `.deb` per release. It is covered by `SHA256SUMS` like every
   other asset.
-- **AppImage / rpm / Flatpak (Wave 15):** built non-blocking in CI
-  (`packaging/`); AppImage bundles only MindVault binaries (host provides
-  Wayland/Vulkan/fonts), rpm is unsigned, Flatpak bundle needs home access
-  (no portal picking yet). First real pack is in CI.
+- **AppImage / rpm:** built non-blocking in CI (`packaging/`);
+  AppImage bundles only MindVault binaries (host provides
+  Wayland/Vulkan/fonts), rpm is unsigned.
+- **Flatpak: not a released format.** The bundle never shipped
+  (flatpak-builder/appstream validation unproven), so it was removed
+  from the tag pipeline; the manifest/scripts remain behind the
+  manual `include_flatpak` dispatch opt-in to prove it. See
+  `packaging/README.md`.
 - The `.tar.gz` + `install.sh` path remains the primary Linux install.
 
-## macOS and Windows: unsigned builds
+## Windows: unsigned builds (signing is config-only)
 
-Both are currently **unsigned**, and there is no `.app`/`.dmg` (macOS)
-or installer (Windows) yet — just the binaries in a `.tar.gz` / `.zip`,
-installed by `install.sh` / `install.ps1`. Expect OS warnings:
+Windows builds are currently **unsigned** unless signing has been
+configured (see [signing.md](signing.md) for options, exact costs,
+and the secrets/vars that activate the pre-wired Azure Artifact
+Signing / signtool / GPG hooks). Expect SmartScreen: running the
+`.exe` may show "Windows protected your PC" — choose
+*More info → Run anyway*. Verify against `SHA256SUMS` first.
+The per-user `setup.exe` installer needs no admin and installs to
+`%LOCALAPPDATA%\Programs\MindVault`, the same directory
+`install.ps1` and the in-app updater use.
 
-- **macOS Gatekeeper:** downloaded binaries are quarantined and macOS
-  may refuse to run them ("cannot be opened because the developer
-  cannot be verified"). After extracting/installing, clear quarantine:
-
-  ```sh
-  xattr -dr com.apple.quarantine <path-to-extracted-binaries>
-  ```
-
-  (or right-click → Open once per binary). This is expected for
-  unsigned builds, not a sign of tampering — verify `SHA256SUMS` if in
-  doubt.
-- **Windows SmartScreen:** running the `.exe` may show "Windows
-  protected your PC". Choose *More info → Run anyway*. Again, verify
-  against `SHA256SUMS` first.
-
-### Signing TODO
-
-- [ ] macOS: Apple Developer Program membership, Developer ID
-  Application certificate, codesign + notarize (`notarytool`) in the
-  workflow, ideally with a real `.app` bundle and `.dmg`. Store the
-  certificate (base64 `.p12`), its password, and notarization
-  credentials as GitHub Actions secrets; never commit them.
-- [ ] Windows: Authenticode signing — an OV/EV code-signing certificate
-  or Azure Trusted Signing — applied to all three `.exe`s in the
-  workflow, with credentials in Actions secrets. Consider an
-  signing for the Inno Setup installer added in Wave 15 (unsigned until
-  then, SmartScreen will flag it).
-- [ ] Revisit once signed: Gatekeeper/SmartScreen instructions above can
-  then be dropped, and auto-update can rely on OS trust in addition to
-  `SHA256SUMS`.
+macOS is not currently released (no archive, no `.dmg`); if it
+returns it will need Apple Developer ID signing + notarization
+before it is advertised again.
 
 ## Verifying a download
 
@@ -304,6 +296,7 @@ installed by `install.sh` / `install.ps1`. Expect OS warnings:
 sha256sum --check SHA256SUMS --ignore-missing
 ```
 
-(On macOS: `shasum -a 256 --check SHA256SUMS --ignore-missing`.)
 `--ignore-missing` lets you verify just the archive you downloaded from
-a possibly-partial release.
+a possibly-partial release. When `SHA256SUMS.asc` is published, verify
+it first: `gpg --verify SHA256SUMS.asc SHA256SUMS` (see
+[signing.md](signing.md)).

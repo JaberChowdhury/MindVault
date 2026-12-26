@@ -14,7 +14,7 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 
 ## Install
 
-**Linux / macOS**
+**Linux**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh
@@ -26,13 +26,18 @@ curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/insta
 irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex
 ```
 
-Prebuilt releases: Linux x86_64, macOS arm64, Windows x86_64. The installer
-detects your OS/architecture, downloads the latest release (built from `main`
-only), verifies it against the release's `SHA256SUMS`, and installs the app
-with its icon/entry: Linux to `~/.local/lib/mindvault` (symlinks in
-`~/.local/bin`, desktop entry + icon in `~/.local/share`), macOS to
-`~/Applications/MindVault.app`, Windows to
+Prebuilt releases: **Linux x86_64 and Windows x86_64 only** (Linux
+`.tar.gz` / `.deb` / AppImage / `.rpm`; Windows `.zip` + per-user
+`setup.exe`). **macOS and Android are not currently released** — no
+archive/APK is published for them, and there is no Flatpak bundle.
+The installer detects your OS/architecture, downloads the latest
+release (built from `main` only), verifies it against the release's
+`SHA256SUMS`, and installs the app with its icon/entry: Linux to
+`~/.local/lib/mindvault` (symlinks in `~/.local/bin`, desktop entry +
+icon in `~/.local/share`), Windows to
 `%LOCALAPPDATA%\Programs\MindVault` with a Start Menu shortcut.
+Builds are currently unsigned (Windows SmartScreen may warn once);
+see [docs/signing.md](docs/signing.md).
 Pin a version with `MINDVAULT_VERSION=v0.0.1`, or preview what the installer
 would do with `MINDVAULT_DRY_RUN=1`. Prefer manual downloads? Grab an archive
 from [GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases).
@@ -105,10 +110,10 @@ markdown tool. That's the deal, loudly.
 - Integrated PTY terminal, plugin registry, secrets keychain, MCP server (off by default), CLI
 - Stress-tested: 10k-note vaults, hostile/corrupt files, memory soak with flat RSS
 
-**In progress (honest status):** Wave 14 release packaging (AppImage/deb/rpm/Flatpak,
-signed macOS dmg, Windows installer — unsigned for now), internationalisation,
-native mobile apps (a LAN read/capture companion ships today), visual regression
-tests, and published battery/memory numbers.
+**In progress (honest status):** code signing (unsigned for now — see
+[docs/signing.md](docs/signing.md)), internationalisation, visual regression
+tests, and published battery/memory numbers. Releases are Windows + Linux
+only; macOS/Android builds and Flatpak are not currently released.
 
 ## Examples
 
