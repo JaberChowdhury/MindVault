@@ -485,7 +485,7 @@ const TOOLS: &[ToolSpec] = &[
     tool(
         "settings_set",
         Admin,
-        "Write app settings: scope=global|vault, key (dotted for nested, e.g. fonts.zoom, periodic.daily.folder), value (any JSON). Covers theme, editor mode/alignment, zoom, icon size, dev overlay, plugin order/on-off, ribbon, hotkeys… Refuses mcp.* capability keys. Running GUI picks changes up on next launch/vault reload; use command_execute for live actions.",
+        "Write app settings: scope=global|vault, key (dotted for nested, e.g. fonts.zoom, periodic.daily.folder), value (any JSON). Covers theme, editor mode/alignment, zoom, icon size, line height (fonts.line_height), dev overlay, plugin order/on-off, ribbon, hotkeys… Refuses mcp.* capability keys. Running GUI picks changes up on next launch/vault reload; use command_execute for live actions.",
         &["scope", "key!", "value!"],
     ),
     tool(

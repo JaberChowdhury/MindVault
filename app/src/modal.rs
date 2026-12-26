@@ -71,7 +71,7 @@ pub fn topbar_with(
             gpui::div()
                 .flex_none()
                 .truncate()
-                .text_size(px(15.0))
+                .text_size(crate::ui_tokens::TEXT_HEADLINE)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(title.to_string()),
@@ -97,14 +97,14 @@ pub fn content_header(theme: &Theme, title: &str, description: &str) -> Div {
                 .gap(px(4.0))
                 .child(
                     gpui::div()
-                        .text_size(px(24.0))
+                        .text_size(crate::ui_tokens::TEXT_TITLE_LG)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(theme.text_muted)
                         .child(description.to_string()),
                 ),

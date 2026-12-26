@@ -2210,7 +2210,7 @@ impl NotesApp {
                     .border_color(theme.border_faint)
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child("Documentation:"),
                     )
@@ -2241,7 +2241,7 @@ impl NotesApp {
                         .map(|(id, label, url)| {
                             gpui::div()
                                 .id(id)
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.accent)
                                 .cursor_pointer()
                                 .hover(|style| style.underline())

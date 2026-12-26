@@ -2101,6 +2101,10 @@ impl NotesApp {
             self.close_tab_group_editor(cx);
             return;
         }
+        if self.vault_switcher_open {
+            self.close_vault_switcher(cx);
+            return;
+        }
         if self.workspace_switcher_open {
             self.close_workspace_switcher(cx);
             return;

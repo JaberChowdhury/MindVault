@@ -1756,14 +1756,14 @@ pub(crate) fn render_global_panel(
             .py(px(4.0))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .child("Tasks"),
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child(format!("{open} open")),
             ),
@@ -1772,7 +1772,7 @@ pub(crate) fn render_global_panel(
         col = col.child(
             div()
                 .px(px(6.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_faint)
                 .child("No tasks in this vault yet. Add one with Create task, or write - [ ] in a note."),
         );
@@ -1782,7 +1782,7 @@ pub(crate) fn render_global_panel(
             div()
                 .pt(px(8.0))
                 .px(px(6.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if label == "Overdue" {
                     theme.danger
@@ -1798,7 +1798,7 @@ pub(crate) fn render_global_panel(
             col = col.child(
                 div()
                     .px(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child(format!(
                         "…and {} more (use a ```tasks query to filter)",

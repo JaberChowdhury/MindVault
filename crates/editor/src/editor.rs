@@ -625,6 +625,9 @@ pub struct Editor {
     /// this document's base size; zoom scales it in proportion to
     /// the prose. `None` takes the typography ladder's code rung.
     code_text_size: Option<f32>,
+    /// Central document typography (line height + spacing),
+    /// set by the host's settings. `None` takes defaults.
+    document_typography: Option<markdown::DocumentTypography>,
     /// Overrides document text-size settings for an embedded editing surface.
     pub typography: Option<Typography>,
     pub text_color: Option<Hsla>,
@@ -761,6 +764,7 @@ impl Editor {
             text_size: None,
             font_family: None,
             code_text_size: None,
+            document_typography: None,
             typography: None,
             text_color: None,
             base: None,
@@ -878,6 +882,25 @@ impl Editor {
         self.code_text_size
     }
 
+    /// Set (or clear, back to defaults) the central document
+    /// typography. Applies on the next paint of every face
+    /// (Reading/Live Preview/Block/Source all resolve through
+    /// [`Self::resolved_typography`]), so open notes move live.
+    pub fn set_document_typography(
+        &mut self,
+        doc: Option<markdown::DocumentTypography>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.document_typography != doc {
+            self.document_typography = doc;
+            cx.notify();
+        }
+    }
+
+    pub fn document_typography(&self) -> Option<markdown::DocumentTypography> {
+        self.document_typography
+    }
+
     pub fn resolved_typography(&self, cx: &App) -> Typography {
         if let Some(typography) = self.typography {
             return typography;
@@ -896,6 +919,9 @@ impl Editor {
             typography.code = typography
                 .code
                 .scaled(typography.code.scale * target / typography.code.size());
+        }
+        if let Some(doc) = self.document_typography {
+            typography = typography.with_document(doc);
         }
         typography
     }
