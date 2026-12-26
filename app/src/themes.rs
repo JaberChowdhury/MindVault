@@ -26,6 +26,7 @@ static LOCAL_FAMILIES: LazyLock<Vec<ThemeFamily>> = LazyLock::new(|| {
     [
         include_str!("../assets/themes/dbdelve.toml"),
         include_str!("../assets/themes/dbdelve-black.toml"),
+        include_str!("../assets/themes/coral.toml"),
     ]
     .into_iter()
     .filter_map(|s| toml::from_str::<ThemeFamily>(s).ok())
@@ -1142,6 +1143,31 @@ mod tests {
             assert!(brand.ink.dark.text > brand.ink.dark.muted);
             assert!(brand.ink.dark.muted > brand.ink.dark.faint);
         }
+    }
+
+    #[test]
+    fn coral_family_registered_with_contrast() {
+        for name in [
+            "Coral Dark",
+            "Coral Dark Glass",
+            "Coral Light",
+            "Coral Light Glass",
+        ] {
+            let def = find_def(name).unwrap_or_else(|| panic!("{name} registered"));
+            let t = build(&def, 65);
+            for surface in [t.bg, t.surface_card, theme::flatten(t.surface_dialog, t.bg)] {
+                let ink = theme::contrast_ratio(theme::flatten(t.text, surface), surface);
+                assert!(ink >= 7.0, "{name} text {ink:.2}");
+                let muted = theme::contrast_ratio(theme::flatten(t.text_dim, surface), surface);
+                assert!(muted >= 4.5, "{name} dim {muted:.2}");
+            }
+            let on_accent = theme::contrast_ratio(t.on_accent, t.accent_strong);
+            assert!(on_accent >= 4.5, "{name} on_accent {on_accent:.2}");
+        }
+        assert_eq!(
+            counterpart("Coral Dark", Appearance::Light),
+            Some("Coral Light")
+        );
     }
 
     #[test]
