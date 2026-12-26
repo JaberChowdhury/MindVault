@@ -1733,7 +1733,7 @@ mod specimen_dump {
             VisitorKind::Ladybird, VisitorKind::Caterpillar, VisitorKind::Snail, VisitorKind::Bird, VisitorKind::Hummingbird,
         ];
         for (sheet, seed0) in [(0u64, 11u64), (1, 101)] {
-            let mut p = Painter { out: Vec::new(), pal: &pal, theme: Theme::Species };
+            let mut p = Painter { out: Vec::new(), pal: &pal, theme: Theme::Species, lift: 0.0 };
             for (i, k) in kinds.iter().enumerate() {
                 let c = Pt::new(90.0 + (i % 5) as f32 * 180.0, 95.0 + (i / 5) as f32 * 190.0);
                 let before = p.out.len();
@@ -1744,7 +1744,7 @@ mod specimen_dump {
             std::fs::write(format!("{dir}/visitors{sheet}.svg"), svg(&p.out, 900.0, 570.0)).unwrap();
         }
         // shells: 6 kinds x 4 seeds
-        let mut p = Painter { out: Vec::new(), pal: &pal, theme: Theme::Shells };
+        let mut p = Painter { out: Vec::new(), pal: &pal, theme: Theme::Shells, lift: 0.0 };
         for kind in 0..6 {
             for j in 0..6 {
                 let c = Pt::new(85.0 + j as f32 * 170.0, 90.0 + kind as f32 * 175.0);

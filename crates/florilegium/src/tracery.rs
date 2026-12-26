@@ -986,7 +986,7 @@ mod tests {
         Painter {
             out: Vec::new(),
             pal,
-            theme: Theme::Species,
+            theme: Theme::Species, lift: 0.0,
         }
     }
 
