@@ -228,6 +228,11 @@ actions!(
         CmdAiChat,
         CmdSuggestTags,
         CmdShowVaultStats,
+        CmdOpenFlashcards,
+        CmdExportFlashcardsAnki,
+        CmdOpenStudyMode,
+        CmdCheckTaskReminders,
+        CmdTogglePomodoro,
         CmdRandomNote,
         CmdRandomNoteFromSearch,
         CmdRenameTag,
@@ -1379,6 +1384,56 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::ChartColumn,
         CmdShowVaultStats
+    ),
+    command!(
+        "open-flashcards",
+        "Open flashcards review",
+        "Study",
+        "Review due flashcards with SM-2 scheduling",
+        "flashcards srs spaced repetition review cards anki",
+        None,
+        glyph::Layers,
+        CmdOpenFlashcards
+    ),
+    command!(
+        "export-flashcards-anki",
+        "Export flashcards as Anki CSV",
+        "Study",
+        "Write all flashcards to a CSV file Anki can import",
+        "flashcards anki export csv deck",
+        None,
+        glyph::Layers,
+        CmdExportFlashcardsAnki
+    ),
+    command!(
+        "open-study-mode",
+        "Open study mode",
+        "Study",
+        "Exam countdowns, syllabus progress, revision due, pomodoro",
+        "study exam syllabus revision pomodoro countdown",
+        None,
+        glyph::BookOpen,
+        CmdOpenStudyMode
+    ),
+    command!(
+        "check-task-reminders",
+        "Check task reminders now",
+        "Study",
+        "Fire any due task reminders (quiet hours still apply)",
+        "reminders due tasks notify snooze",
+        None,
+        glyph::Clock,
+        CmdCheckTaskReminders
+    ),
+    command!(
+        "toggle-pomodoro",
+        "Start or pause pomodoro",
+        "Study",
+        "25 minute focus timer tied to the active note",
+        "pomodoro focus timer break study",
+        None,
+        glyph::Clock,
+        CmdTogglePomodoro
     ),
     command!(
         "random-note",
@@ -3875,6 +3930,11 @@ where
     let root = on!(root, CmdAiChat, "ai-chat");
     let root = on!(root, CmdSuggestTags, "suggest-tags");
     let root = on!(root, CmdShowVaultStats, "show-vault-statistics");
+    let root = on!(root, CmdOpenFlashcards, "open-flashcards");
+    let root = on!(root, CmdExportFlashcardsAnki, "export-flashcards-anki");
+    let root = on!(root, CmdOpenStudyMode, "open-study-mode");
+    let root = on!(root, CmdCheckTaskReminders, "check-task-reminders");
+    let root = on!(root, CmdTogglePomodoro, "toggle-pomodoro");
     let root = on!(root, CmdRandomNote, "random-note");
     let root = on!(root, CmdRandomNoteFromSearch, "random-note-from-search");
     let root = on!(root, CmdRenameTag, "rename-tag");

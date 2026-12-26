@@ -901,6 +901,9 @@ pub struct NotesApp {
     /// `layout::STATS_TAB_PATH`. At most one such tab exists
     /// across both panes: opening focuses the existing one.
     stats_tab_id: NoteId,
+    /// Optional study features (flashcards / study mode / task
+    /// reminders; see app/study_features.rs).
+    feat: study_features::FeatState,
     /// The delete awaiting confirmation, if the dialog is up.
     pending_delete: Option<PendingDelete>,
     /// Vault-wide index over every `.md` file (see `vault_index.rs`), so
@@ -2021,6 +2024,7 @@ impl NotesApp {
             version_history: None,
             history_tab_active: false,
             stats_tab_id: NoteId::next(),
+            feat: study_features::FeatState::new(cx),
             pending_delete: None,
             index: crate::vault_index::VaultIndex::default(),
             index_generation: 0,
@@ -2506,6 +2510,21 @@ impl NotesApp {
             this.stats_tab = tab;
             this.open_stats_tab(cx);
         }
+        // SHOT_FEAT=flashcards|study: study-feature tabs seeded
+        // in memory (never persisted) for their screenshots.
+        if let Ok(mode) = std::env::var("SHOT_FEAT") {
+            let kind = match mode.as_str() {
+                "study" => Some(study_features::FeatTab::Study),
+                "flashcards" => Some(study_features::FeatTab::Flashcards),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                this.seed_feat_shot(kind, cx);
+            }
+        }
+        // Task-reminder background check (only while its plugin
+        // is on; the loop stops itself when turned off).
+        this.arm_feat_timers(cx);
         if let Ok(raw) = std::env::var("SHOT_SETTINGS_JUMP")
             && let Some((tab, title)) = raw.split_once(':')
             && let Some(tab) = crate::settings::SettingsTab::from_id(tab)
@@ -4914,6 +4933,7 @@ mod breadcrumb_pane;
 mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
+mod study_features;
 pub(crate) mod file_ops;
 mod formatting_pane;
 mod graph_kanban;

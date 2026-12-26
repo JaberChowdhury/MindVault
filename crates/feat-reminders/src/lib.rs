@@ -140,11 +140,12 @@ fn find_datetime(text: &str, from: usize) -> Option<(i64, Option<u32>, usize, us
                 let candidate = &rest[time_at..time_at + 5];
                 let cb = candidate.as_bytes();
                 if cb[2] == b':'
-                    && cb.iter().enumerate().all(|(n, b)| n == 2 || b.is_ascii_digit())
-                    && let (Ok(hour), Ok(min)) = (
-                        candidate[..2].parse::<u32>(),
-                        candidate[3..].parse::<u32>(),
-                    )
+                    && cb
+                        .iter()
+                        .enumerate()
+                        .all(|(n, b)| n == 2 || b.is_ascii_digit())
+                    && let (Ok(hour), Ok(min)) =
+                        (candidate[..2].parse::<u32>(), candidate[3..].parse::<u32>())
                     && hour < 24
                     && min < 60
                 {

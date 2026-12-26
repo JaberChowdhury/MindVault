@@ -132,9 +132,7 @@ pub fn exam_from_frontmatter(source: &str, title: &str, frontmatter: &str) -> Op
 /// by (subject, day), soonest first. Past exams are kept (the UI
 /// dims them) but sort after upcoming ones.
 pub fn merge_exams(mut exams: Vec<Exam>, today: i64) -> Vec<Exam> {
-    exams.sort_by(|a, b| {
-        (a.subject.to_lowercase(), a.day).cmp(&(b.subject.to_lowercase(), b.day))
-    });
+    exams.sort_by(|a, b| (a.subject.to_lowercase(), a.day).cmp(&(b.subject.to_lowercase(), b.day)));
     exams.dedup_by(|a, b| a.subject.eq_ignore_ascii_case(&b.subject) && a.day == b.day);
     exams.sort_by_key(|exam| (exam.day < today, exam.day));
     exams
@@ -294,11 +292,7 @@ pub fn revision_due(
     for syllabus in syllabi {
         if syllabus.done() < syllabus.total() {
             items.push(RevisionItem {
-                title: format!(
-                    "{} syllabus {}% done",
-                    syllabus.title,
-                    syllabus.percent()
-                ),
+                title: format!("{} syllabus {}% done", syllabus.title, syllabus.percent()),
                 detail: match syllabus.next_open() {
                     Some(next) => format!("Next: {next}"),
                     None => String::new(),
@@ -563,8 +557,8 @@ mod tests {
         assert_eq!(exam.countdown_label(today), "in 20 days");
         assert_eq!(exam.countdown_label(exam.day), "today");
         // Fallbacks: course, then title; exam_date spelling.
-        let other = exam_from_frontmatter("OS.md", "OS", "---\nexam_date: \"2027-01-02\"\n---\n")
-            .unwrap();
+        let other =
+            exam_from_frontmatter("OS.md", "OS", "---\nexam_date: \"2027-01-02\"\n---\n").unwrap();
         assert_eq!(other.subject, "OS");
         assert!(exam_from_frontmatter("X.md", "X", "---\ntags: [a]\n---\n").is_none());
         let merged = merge_exams(vec![exam.clone(), exam, other], today);
@@ -576,7 +570,10 @@ mod tests {
     fn checklist_progress_skips_fences() {
         let body = "# Syllabus\n- [x] Normalisation\n- [ ] Indexing\n  - [X] B-trees\n1. [ ] Transactions\n```\n- [ ] not real\n```\n- plain bullet\n";
         let syllabus = parse_checklist("DBMS.md", "DBMS", body).unwrap();
-        assert_eq!((syllabus.done(), syllabus.total(), syllabus.percent()), (2, 4, 50));
+        assert_eq!(
+            (syllabus.done(), syllabus.total(), syllabus.percent()),
+            (2, 4, 50)
+        );
         assert_eq!(syllabus.next_open(), Some("Indexing"));
         assert!(parse_checklist("X.md", "X", "no tasks here").is_none());
     }

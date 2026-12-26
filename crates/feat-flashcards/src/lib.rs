@@ -216,7 +216,12 @@ pub fn parse_note(source: &str, body: &str, tags: &[String]) -> Vec<Card> {
                 j += 1;
             }
             if !back_lines.is_empty() {
-                push(front, back_lines.join("\n"), CardKind::FlashcardTag, &mut cards);
+                push(
+                    front,
+                    back_lines.join("\n"),
+                    CardKind::FlashcardTag,
+                    &mut cards,
+                );
                 i = j;
                 continue;
             }
@@ -279,13 +284,7 @@ fn cloze_cards(line: &str) -> Vec<(String, String)> {
                         None => (inner, None),
                     };
                     if let Ok(number) = line[i + 3..j].parse::<u32>() {
-                        spans.push((
-                            number,
-                            hidden.trim().to_string(),
-                            hint,
-                            i,
-                            j + 2 + end + 2,
-                        ));
+                        spans.push((number, hidden.trim().to_string(), hint, i, j + 2 + end + 2));
                     }
                     i = j + 2 + end + 2;
                     continue;
@@ -505,10 +504,7 @@ impl DeckFilter {
     pub fn matches(&self, card: &Card) -> bool {
         match self {
             DeckFilter::All => true,
-            DeckFilter::Tag(tag) => card
-                .tags
-                .iter()
-                .any(|held| held.eq_ignore_ascii_case(tag)),
+            DeckFilter::Tag(tag) => card.tags.iter().any(|held| held.eq_ignore_ascii_case(tag)),
             DeckFilter::Folder(folder) => &card.folder == folder,
         }
     }
@@ -537,16 +533,13 @@ pub fn due_cards<'a>(
             }
         })
         .collect();
-    due.sort_by(|a, b| (a.2, a.1, &a.0.source, &a.0.front).cmp(&(b.2, b.1, &b.0.source, &b.0.front)));
+    due.sort_by(|a, b| {
+        (a.2, a.1, &a.0.source, &a.0.front).cmp(&(b.2, b.1, &b.0.source, &b.0.front))
+    });
     due.into_iter().map(|(card, _, _)| card).collect()
 }
 
-pub fn due_count(
-    cards: &[Card],
-    state: &FlashcardState,
-    today: i64,
-    filter: &DeckFilter,
-) -> usize {
+pub fn due_count(cards: &[Card], state: &FlashcardState, today: i64, filter: &DeckFilter) -> usize {
     due_cards(cards, state, today, filter).len()
 }
 
@@ -579,11 +572,7 @@ pub fn decks(cards: &[Card]) -> (Vec<String>, Vec<String>) {
 pub fn anki_csv(cards: &[Card]) -> String {
     let mut out = String::from("#separator:comma\n#html:false\n#columns:Front,Back,Tags\n");
     for card in cards {
-        let mut tags: Vec<String> = card
-            .tags
-            .iter()
-            .map(|tag| tag.replace(' ', "_"))
-            .collect();
+        let mut tags: Vec<String> = card.tags.iter().map(|tag| tag.replace(' ', "_")).collect();
         if !card.folder.is_empty() {
             tags.push(card.folder.replace(' ', "_"));
         }
@@ -617,7 +606,10 @@ mod tests {
         let day = parse_day("2026-12-26").unwrap();
         assert_eq!(format_day(day), "2026-12-26");
         assert_eq!(parse_day("2026-02-31"), None);
-        assert_eq!(parse_day("2024-02-29").map(format_day).as_deref(), Some("2024-02-29"));
+        assert_eq!(
+            parse_day("2024-02-29").map(format_day).as_deref(),
+            Some("2024-02-29")
+        );
         assert_eq!(parse_day("not a date"), None);
     }
 
@@ -669,7 +661,10 @@ mod tests {
         let today = parse_day("2026-12-26").unwrap();
         let mut s = Schedule::new(today);
         s = s.review(Grade::Good, today);
-        assert_eq!((s.repetitions, s.interval_days, s.due_day), (1, 1, today + 1));
+        assert_eq!(
+            (s.repetitions, s.interval_days, s.due_day),
+            (1, 1, today + 1)
+        );
         s = s.review(Grade::Good, today + 1);
         assert_eq!((s.repetitions, s.interval_days), (2, 6));
         let ef = s.easiness;
@@ -681,7 +676,10 @@ mod tests {
         assert!(hard.easiness < 2.5 && hard.interval_days == 1);
         // Again lapses: reset, due today again, easiness floored.
         let lapsed = s.review(Grade::Again, today + 30);
-        assert_eq!((lapsed.repetitions, lapsed.interval_days, lapsed.due_day), (0, 0, today + 30));
+        assert_eq!(
+            (lapsed.repetitions, lapsed.interval_days, lapsed.due_day),
+            (0, 0, today + 30)
+        );
         assert_eq!(lapsed.lapses, 1);
         let mut floor = Schedule::new(today);
         for _ in 0..20 {
@@ -705,9 +703,18 @@ mod tests {
         let due = due_cards(&cards, &state, today, &DeckFilter::All);
         assert_eq!(due.len(), 2, "a (due) + cloze (new)");
         assert_eq!(due[0].front, "a?");
-        assert_eq!(due_count(&cards, &state, today, &DeckFilter::Tag("EXAM".into())), 2);
-        assert_eq!(due_count(&cards, &state, today, &DeckFilter::Folder("Bio".into())), 2);
-        assert_eq!(due_count(&cards, &state, today, &DeckFilter::Folder("Chem".into())), 0);
+        assert_eq!(
+            due_count(&cards, &state, today, &DeckFilter::Tag("EXAM".into())),
+            2
+        );
+        assert_eq!(
+            due_count(&cards, &state, today, &DeckFilter::Folder("Bio".into())),
+            2
+        );
+        assert_eq!(
+            due_count(&cards, &state, today, &DeckFilter::Folder("Chem".into())),
+            0
+        );
         state.include_cloze = false;
         assert_eq!(due_count(&cards, &state, today, &DeckFilter::All), 1);
         let (tags, folders) = decks(&cards);
@@ -717,7 +724,11 @@ mod tests {
 
     #[test]
     fn state_json_round_trip_and_anki_csv_quoting() {
-        let cards = parse_note("Bio/Cells.md", "Q:: a, b?\nA:: \"quoted\"\n", &["exam prep".into()]);
+        let cards = parse_note(
+            "Bio/Cells.md",
+            "Q:: a, b?\nA:: \"quoted\"\n",
+            &["exam prep".into()],
+        );
         let mut state = FlashcardState::default();
         state.grade(&cards[0], Grade::Easy, 100);
         let loaded = FlashcardState::from_json(&state.to_json()).unwrap();

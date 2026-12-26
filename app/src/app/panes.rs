@@ -164,7 +164,7 @@ impl NotesApp {
         // The statistics tab drags like any tab; group chips
         // (also note-less) are rejected just below.
         let note = self.note_index(id);
-        if note.is_none() && !self.is_stats_tab(id) {
+        if note.is_none() && !self.is_stats_tab(id) && self.feat_tab_kind(id).is_none() {
             return None;
         }
         // Group chips ride the strip as pseudo-tabs; they are not
@@ -951,6 +951,8 @@ impl NotesApp {
         }
         let title = if self.is_stats_tab(id) {
             "Vault statistics".to_string()
+        } else if let Some(kind) = self.feat_tab_kind(id) {
+            kind.title().to_string()
         } else {
             self.note_index(id)
                 .map(|note| self.note_title(note))
@@ -1111,8 +1113,8 @@ impl NotesApp {
         for id in ids {
             if self.is_stats_tab(id) {
                 self.close_stats_tab(cx);
-            } else if self.is_stats_tab(id) {
-                self.close_stats_tab(cx);
+            } else if let Some(kind) = self.feat_tab_kind(id) {
+                self.close_feat_tab(kind, cx);
             } else if let Some(note) = self.note_index(id) {
                 self.close(note, cx);
             }
@@ -1340,7 +1342,10 @@ impl NotesApp {
         // Act in the pane the menu was opened in.
         self.focus_pane(key.visual_second, cx);
         let id = key.id;
-        if self.note_index(id).is_none() && !self.is_stats_tab(id) {
+        if self.note_index(id).is_none()
+            && !self.is_stats_tab(id)
+            && self.feat_tab_kind(id).is_none()
+        {
             return;
         }
         let has_groups = !self.tab_state.groups().is_empty();
@@ -1379,6 +1384,8 @@ impl NotesApp {
             [i] if *i == 7 + base => {
                 if self.is_stats_tab(id) {
                     self.close_stats_tab(cx);
+                } else if let Some(kind) = self.feat_tab_kind(id) {
+                    self.close_feat_tab(kind, cx);
                 } else if let Some(note) = self.note_index(id) {
                     self.close(note, cx);
                 }

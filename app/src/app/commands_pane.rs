@@ -427,6 +427,10 @@ impl NotesApp {
             "close-tab" => {
                 if self.stats_tab_active() {
                     self.close_stats_tab(cx);
+                } else if let Some(kind) =
+                    self.active_note_id().and_then(|id| self.feat_tab_kind(id))
+                {
+                    self.close_feat_tab(kind, cx);
                 } else if let Some(id) = self.active_note_id().filter(|id| self.is_todo_tab(*id)) {
                     self.close_todo_tab(id, cx);
                 } else if let Some(note) = self.active_note() {
@@ -563,6 +567,11 @@ impl NotesApp {
                 self.show_in_left(LeftView::Ai, cx);
             }
             "show-vault-statistics" => self.open_stats_tab(cx),
+            "open-flashcards" => self.open_feat_tab(super::study_features::FeatTab::Flashcards, cx),
+            "export-flashcards-anki" => self.export_flashcards_anki(cx),
+            "open-study-mode" => self.open_feat_tab(super::study_features::FeatTab::Study, cx),
+            "check-task-reminders" => self.check_reminders_now(true, cx),
+            "toggle-pomodoro" => self.toggle_pomodoro(cx),
             "random-note" => self.open_random_note(cx),
             "random-note-from-search" => self.open_random_from_search(cx),
             "rename-tag" => match self.selected_tag.clone() {
