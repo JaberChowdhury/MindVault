@@ -74,6 +74,7 @@ const RESERVED_FENCES: [&str; 4] = ["tasks", "dataview", "dataviewjs", "mermaid"
 pub(crate) enum Permission {
     ReadNotes,
     WriteNotes,
+    EditorWrite,
     Commands,
     Ribbon,
     Settings,
@@ -86,6 +87,7 @@ impl Permission {
         match self {
             Self::ReadNotes => "read-notes",
             Self::WriteNotes => "write-notes",
+            Self::EditorWrite => "editor-write",
             Self::Commands => "commands",
             Self::Ribbon => "ribbon",
             Self::Settings => "settings",
@@ -98,6 +100,7 @@ impl Permission {
         match self {
             Self::ReadNotes => "Read notes",
             Self::WriteNotes => "Write notes",
+            Self::EditorWrite => "Edit active note",
             Self::Commands => "Commands",
             Self::Ribbon => "Ribbon",
             Self::Settings => "Settings",
@@ -110,6 +113,11 @@ impl Permission {
         match self {
             Self::ReadNotes => "List and read notes in this vault, including the active note.",
             Self::WriteNotes => "Create and overwrite notes in this vault.",
+            Self::EditorWrite => {
+                "Insert text at the cursor and replace the selection in the \
+                 active editor. Edits land in the live buffer as one undo \
+                 step; nothing is saved until the note saves."
+            }
             Self::Commands => "Add commands to the command palette.",
             Self::Ribbon => "Add buttons to the ribbon.",
             Self::Settings => "Add its own settings and store their values in this vault.",
@@ -384,6 +392,7 @@ fn read_manifest(dir: &Path, dir_name: &str) -> Result<Manifest, String> {
         manifest.permissions = vec![
             Permission::ReadNotes,
             Permission::WriteNotes,
+            Permission::EditorWrite,
             Permission::Commands,
             Permission::Ribbon,
             Permission::Settings,
@@ -523,6 +532,126 @@ pub(crate) struct ActiveNote {
     pub(crate) content: String,
 }
 
+/// The active editor as plugins see it, snapshotted by the app
+/// immediately before a plugin command runs: the note **body**
+/// (frontmatter excluded, so a plugin edit can never rewrite
+/// properties) and the selection as byte offsets into it
+/// (`selection_start <= selection_end`; equal means a bare caret).
+#[derive(Clone, Debug)]
+pub(crate) struct EditorSnapshot {
+    pub(crate) source: String,
+    pub(crate) selection_start: usize,
+    pub(crate) selection_end: usize,
+}
+
+/// One editor mutation for the app to apply after a plugin call:
+/// splice `text` over `range_start..range_end` (byte offsets into
+/// the snapshot body) as a single undo step, leaving the
+/// selection at `selection_start..selection_end` in the new body.
+/// The host collapses every editor call a command made into this
+/// one minimal diff, so a plugin that inserts, replaces, and
+/// moves the caret still costs the user exactly one undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EditorEdit {
+    pub(crate) range_start: usize,
+    pub(crate) range_end: usize,
+    pub(crate) text: String,
+    pub(crate) selection_start: usize,
+    pub(crate) selection_end: usize,
+}
+
+/// Working copy behind `mindvault.editor.*`: API calls mutate it
+/// immediately (so `getSelection()` after `replaceSelection()`
+/// sees the new text), and `take_effects` diffs it against the
+/// snapshot the app handed in.
+struct EditorWorking {
+    original: String,
+    current: String,
+    selection_start: usize,
+    selection_end: usize,
+    /// True once any mutating call landed (text or caret), even if
+    /// the net text change is empty (a pure caret move still has
+    /// to reach the real editor).
+    dirty: bool,
+}
+
+impl EditorWorking {
+    fn new(snapshot: EditorSnapshot) -> Self {
+        let len = snapshot.source.len();
+        let clamp = |offset: usize| {
+            let mut offset = offset.min(len);
+            while offset > 0 && !snapshot.source.is_char_boundary(offset) {
+                offset -= 1;
+            }
+            offset
+        };
+        let (start, end) = (
+            clamp(snapshot.selection_start),
+            clamp(snapshot.selection_end),
+        );
+        let (selection_start, selection_end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        Self {
+            original: snapshot.source.clone(),
+            current: snapshot.source,
+            selection_start,
+            selection_end,
+            dirty: false,
+        }
+    }
+
+    fn selection(&self) -> &str {
+        &self.current[self.selection_start..self.selection_end]
+    }
+
+    /// Splice `text` over `start..end`, caret collapsed after it.
+    fn splice(&mut self, start: usize, end: usize, text: &str) {
+        self.current.replace_range(start..end, text);
+        let caret = start + text.len();
+        self.selection_start = caret;
+        self.selection_end = caret;
+        self.dirty = true;
+    }
+
+    /// The minimal single-range diff original -> current, or a
+    /// caret-only edit when only the selection moved.
+    fn into_edit(self) -> Option<EditorEdit> {
+        if !self.dirty {
+            return None;
+        }
+        let (original, current) = (self.original.as_bytes(), self.current.as_bytes());
+        let mut prefix = 0;
+        while prefix < original.len().min(current.len()) && original[prefix] == current[prefix] {
+            prefix += 1;
+        }
+        while prefix > 0 && !self.original.is_char_boundary(prefix) {
+            prefix -= 1;
+        }
+        let mut suffix = 0;
+        while suffix < (original.len() - prefix).min(current.len() - prefix)
+            && original[original.len() - 1 - suffix] == current[current.len() - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        while suffix > 0
+            && (!self.original.is_char_boundary(original.len() - suffix)
+                || !self.current.is_char_boundary(current.len() - suffix))
+        {
+            suffix -= 1;
+        }
+        Some(EditorEdit {
+            range_start: prefix,
+            range_end: original.len() - suffix,
+            text: self.current[prefix..current.len() - suffix].to_string(),
+            selection_start: self.selection_start,
+            selection_end: self.selection_end,
+        })
+    }
+}
+
 /// Side effects a plugin call produced, for the app to surface:
 /// notices to show, note files written (refresh explorer/index), and
 /// updated settings data to persist.
@@ -533,6 +662,9 @@ pub(crate) struct Effects {
     pub(crate) data: Option<(String, BTreeMap<String, Json>)>,
     /// Updated secret-key name index for one plugin (names only).
     pub(crate) secret_keys: Option<(String, Vec<String>)>,
+    /// Editor mutation from `mindvault.editor.*` during this call,
+    /// for the app to apply to the live buffer (one undo step).
+    pub(crate) editor_edit: Option<EditorEdit>,
 }
 
 impl Effects {
@@ -544,6 +676,9 @@ impl Effects {
         }
         if other.secret_keys.is_some() {
             self.secret_keys = other.secret_keys;
+        }
+        if other.editor_edit.is_some() {
+            self.editor_edit = other.editor_edit;
         }
     }
 }
@@ -592,6 +727,10 @@ struct HostState {
     written: Vec<PathBuf>,
     log: Vec<String>,
     active_note: Option<ActiveNote>,
+    /// Active-editor working copy for the command currently
+    /// running; `None` outside a command dispatch (onload, fence
+    /// and post-processor calls have no editor to edit).
+    editor: Option<EditorWorking>,
 }
 
 impl HostState {
@@ -624,6 +763,7 @@ impl HostState {
             written: Vec::new(),
             log: Vec::new(),
             active_note: None,
+            editor: None,
         }
     }
 
@@ -654,6 +794,7 @@ impl HostState {
             } else {
                 None
             },
+            editor_edit: self.editor.take().and_then(EditorWorking::into_edit),
             secret_keys: if self.secret_keys_dirty {
                 self.secret_keys_dirty = false;
                 Some((self.plugin_id.clone(), self.secret_keys.clone()))
@@ -1059,6 +1200,75 @@ fn inject_api(ctx: Ctx<'_>, state: &SharedState) -> rquickjs::Result<()> {
     }
     mindvault.set("workspace", workspace)?;
 
+    // mindvault.editor.* — the active editor, snapshotted by the
+    // app before a command runs. Reads (getSelection/getCursor/
+    // getValue) are note content, so they need `read-notes`;
+    // mutations need `editor-write`. Mutations land in a working
+    // copy and reach the live buffer as one undo step when the
+    // command returns (see EditorWorking); a command that throws
+    // applies nothing.
+    let editor = Object::new(ctx.clone())?;
+    {
+        let state = state.clone();
+        editor.set(
+            "getSelection",
+            Function::new(ctx.clone(), move |ctx| {
+                api_editor_get_selection(&state, ctx)
+            })?,
+        )?;
+    }
+    {
+        let state = state.clone();
+        editor.set(
+            "getValue",
+            Function::new(ctx.clone(), move |ctx| api_editor_get_value(&state, ctx))?,
+        )?;
+    }
+    {
+        let state = state.clone();
+        editor.set(
+            "getCursor",
+            Function::new(ctx.clone(), move |ctx| api_editor_get_cursor(&state, ctx))?,
+        )?;
+    }
+    for name in ["insertAtCursor", "replaceSelection"] {
+        let state = state.clone();
+        editor.set(
+            name,
+            Function::new(
+                ctx.clone(),
+                move |ctx: Ctx<'_>, text: String| -> rquickjs::Result<()> {
+                    api_editor_insert(&state, ctx, text, name == "replaceSelection")
+                },
+            )?,
+        )?;
+    }
+    {
+        let state = state.clone();
+        editor.set(
+            "setCursor",
+            Function::new(
+                ctx.clone(),
+                move |ctx: Ctx<'_>, offset: f64| -> rquickjs::Result<()> {
+                    api_editor_set_selection(&state, ctx, offset, offset)
+                },
+            )?,
+        )?;
+    }
+    {
+        let state = state.clone();
+        editor.set(
+            "setSelection",
+            Function::new(
+                ctx.clone(),
+                move |ctx: Ctx<'_>, start: f64, end: f64| -> rquickjs::Result<()> {
+                    api_editor_set_selection(&state, ctx, start, end)
+                },
+            )?,
+        )?;
+    }
+    mindvault.set("editor", editor)?;
+
     // mindvault.commands.register({id, title, callback}) — commands.
     let commands = Object::new(ctx.clone())?;
     {
@@ -1264,6 +1474,142 @@ fn api_active_note<'js>(state: &SharedState, ctx: Ctx<'js>) -> rquickjs::Result<
         ),
         None => Ok(Value::new_null(ctx)),
     }
+}
+
+/// Cap on one `editor.insertAtCursor`/`replaceSelection` payload;
+/// the working copy as a whole is capped at MAX_NOTE_BYTES.
+const MAX_EDITOR_TEXT_BYTES: usize = 256 * 1024;
+
+fn api_editor_get_selection<'js>(
+    state: &SharedState,
+    ctx: Ctx<'js>,
+) -> rquickjs::Result<Value<'js>> {
+    let state = state.borrow();
+    require(&ctx, &state, Permission::ReadNotes, "editor.getSelection()")?;
+    match &state.editor {
+        Some(editor) => Ok(rquickjs::String::from_str(ctx, editor.selection())?.into_value()),
+        None => Ok(Value::new_null(ctx)),
+    }
+}
+
+fn api_editor_get_value<'js>(state: &SharedState, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    let state = state.borrow();
+    require(&ctx, &state, Permission::ReadNotes, "editor.getValue()")?;
+    match &state.editor {
+        Some(editor) => Ok(rquickjs::String::from_str(ctx, &editor.current)?.into_value()),
+        None => Ok(Value::new_null(ctx)),
+    }
+}
+
+/// `{offset, line, ch}` at the selection head (its end): `offset`
+/// is a byte offset into the body, `line`/`ch` are 0-based line
+/// and character column, the Obsidian EditorPosition shape.
+fn api_editor_get_cursor<'js>(state: &SharedState, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    let state = state.borrow();
+    require(&ctx, &state, Permission::ReadNotes, "editor.getCursor()")?;
+    match &state.editor {
+        Some(editor) => {
+            let head = editor.selection_end;
+            let before = &editor.current[..head];
+            let line = before.matches('\n').count();
+            let ch = before
+                .rsplit('\n')
+                .next()
+                .map(|tail| tail.chars().count())
+                .unwrap_or(0);
+            json_to_js(
+                ctx,
+                &serde_json::json!({ "offset": head, "line": line, "ch": ch }),
+            )
+        }
+        None => Ok(Value::new_null(ctx)),
+    }
+}
+
+/// `insertAtCursor` splices at the cursor (the selection's end)
+/// and keeps any selected text; `replaceSelection` splices over
+/// the whole selection. With a bare caret they are the same.
+/// Either way the caret lands after the inserted text, and later
+/// editor calls in the same command see the result.
+fn api_editor_insert(
+    state: &SharedState,
+    ctx: Ctx<'_>,
+    text: String,
+    replace_selection: bool,
+) -> rquickjs::Result<()> {
+    let api = if replace_selection {
+        "editor.replaceSelection()"
+    } else {
+        "editor.insertAtCursor()"
+    };
+    if text.len() > MAX_EDITOR_TEXT_BYTES {
+        return Err(throw(
+            &ctx,
+            format!("{api}: text is larger than {MAX_EDITOR_TEXT_BYTES} bytes"),
+        ));
+    }
+    let mut state = state.borrow_mut();
+    require(&ctx, &state, Permission::EditorWrite, api)?;
+    let Some(editor) = &mut state.editor else {
+        return Err(throw(
+            &ctx,
+            format!("{api}: no active editor (open a note first)"),
+        ));
+    };
+    let (start, end) = if replace_selection {
+        (editor.selection_start, editor.selection_end)
+    } else {
+        (editor.selection_end, editor.selection_end)
+    };
+    if editor.current.len() - (end - start) + text.len() > MAX_NOTE_BYTES as usize {
+        return Err(throw(
+            &ctx,
+            format!("{api}: note would grow past {MAX_NOTE_BYTES} bytes"),
+        ));
+    }
+    editor.splice(start, end, &text);
+    Ok(())
+}
+
+fn api_editor_set_selection(
+    state: &SharedState,
+    ctx: Ctx<'_>,
+    start: f64,
+    end: f64,
+) -> rquickjs::Result<()> {
+    let mut state = state.borrow_mut();
+    require(
+        &ctx,
+        &state,
+        Permission::EditorWrite,
+        "editor.setCursor()/setSelection()",
+    )?;
+    let Some(editor) = &mut state.editor else {
+        return Err(throw(
+            &ctx,
+            "editor.setCursor()/setSelection(): no active editor (open a note first)".to_string(),
+        ));
+    };
+    let clamp = |editor: &EditorWorking, offset: f64| {
+        if !offset.is_finite() || offset <= 0.0 {
+            return 0;
+        }
+        let mut offset = (offset as usize).min(editor.current.len());
+        while offset > 0 && !editor.current.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        offset
+    };
+    let (start, end) = (clamp(editor, start), clamp(editor, end));
+    let (low, high) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    editor.selection_start = low;
+    editor.selection_end = high;
+    editor.dirty = true;
+    Ok(())
 }
 
 fn api_register_command<'js>(
@@ -2090,8 +2436,22 @@ impl PluginHost {
         }
     }
 
+    /// Snapshot the active editor for `mindvault.editor.*`. Called
+    /// by the app immediately before dispatching a plugin command,
+    /// alongside `set_active_note`; `None` (no note open) makes
+    /// editor reads return null and editor writes throw.
+    pub(crate) fn set_editor_snapshot(&self, snapshot: Option<EditorSnapshot>) {
+        for entry in &self.inner.borrow().entries {
+            if let Some(state) = &entry.state {
+                state.borrow_mut().editor = snapshot.clone().map(EditorWorking::new);
+            }
+        }
+    }
+
     /// Run one plugin command. Effects are returned even on error
-    /// (a notice queued before the throw still shows).
+    /// (a notice queued before the throw still shows), except the
+    /// editor edit: a command that throws applies no edit, so a
+    /// half-finished transform never reaches the buffer.
     pub(crate) fn run_command(
         &self,
         plugin_id: &str,
@@ -2125,11 +2485,14 @@ impl PluginHost {
             );
         };
         let result = entry.call0(&callback, inner.call_deadline);
-        let effects = entry
+        let mut effects = entry
             .state
             .as_ref()
             .map(|state| state.borrow_mut().take_effects())
             .unwrap_or_default();
+        if result.is_err() {
+            effects.editor_edit = None;
+        }
         if let Err(error) = &result {
             if let Some(state) = &entry.state {
                 state
@@ -2564,6 +2927,7 @@ mod tests {
         let host = PluginHost::default();
         let declared = [
             Permission::ReadNotes,
+            Permission::EditorWrite,
             Permission::Commands,
             Permission::Ribbon,
             Permission::Settings,
@@ -2574,7 +2938,7 @@ mod tests {
         let entries = host.entries();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].status, PluginStatus::Loaded);
-        assert_eq!(entries[0].commands.len(), 2);
+        assert_eq!(entries[0].commands.len(), 3);
         assert_eq!(entries[0].ribbon.len(), 1);
         assert_eq!(entries[0].setting_defs.len(), 2);
         assert_eq!(entries[0].fence_languages, vec!["wordcount".to_string()]);
@@ -2611,6 +2975,26 @@ mod tests {
             effects.notices[0].starts_with("WORDS"),
             "{}",
             effects.notices[0]
+        );
+
+        // Editor API: insert-word-count splices at the caret; the
+        // effect is the minimal diff for the app to apply.
+        host.set_editor_snapshot(Some(EditorSnapshot {
+            source: "one two three four".to_string(),
+            selection_start: 3,
+            selection_end: 3,
+        }));
+        let (effects, result) = host.run_command(EXAMPLE_PLUGIN_ID, "insert-word-count");
+        result.unwrap();
+        assert_eq!(
+            effects.editor_edit,
+            Some(EditorEdit {
+                range_start: 3,
+                range_end: 3,
+                text: "(4 words)".to_string(),
+                selection_start: 12,
+                selection_end: 12,
+            })
         );
 
         // Fence + post-processor: text in, text out.
@@ -3116,6 +3500,277 @@ mod tests {
         std::os::unix::fs::symlink(&vault, vault.join("sub/loop")).unwrap();
         let notes = list_notes(&vault);
         assert_eq!(notes, vec![("Real.md".to_string(), "Real".to_string())]);
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn editor_api_insert_replace_and_selection() {
+        let vault = temp_vault("editor");
+        write_plugin(
+            &vault,
+            "editorial",
+            &manifest("editorial", r#""read-notes","editor-write","commands""#),
+            r#"
+            function onload() {
+              mindvault.commands.register({
+                id: "shout-selection", title: "Shout selection",
+                callback: function () {
+                  const selected = mindvault.editor.getSelection();
+                  mindvault.editor.replaceSelection(selected.toUpperCase());
+                  mindvault.notice("now:" + mindvault.editor.getValue());
+                },
+              });
+              mindvault.commands.register({
+                id: "insert", title: "Insert",
+                callback: function () {
+                  mindvault.editor.insertAtCursor("!");
+                  const cursor = mindvault.editor.getCursor();
+                  mindvault.notice(cursor.offset + "," + cursor.line + "," + cursor.ch);
+                },
+              });
+              mindvault.commands.register({
+                id: "insert-then-throw", title: "Insert then throw",
+                callback: function () {
+                  mindvault.editor.insertAtCursor("nope");
+                  throw new Error("boom");
+                },
+              });
+            }
+            "#,
+        );
+        let host = PluginHost::default();
+        let settings = enabled_settings(
+            "editorial",
+            &[
+                Permission::ReadNotes,
+                Permission::EditorWrite,
+                Permission::Commands,
+            ],
+        );
+        host.load(Some(&vault), &settings);
+        assert_eq!(host.entries()[0].status, PluginStatus::Loaded);
+
+        // replaceSelection splices over the selection; reads after
+        // the write see the working copy; one minimal diff out.
+        host.set_editor_snapshot(Some(EditorSnapshot {
+            source: "hello brave world".to_string(),
+            selection_start: 6,
+            selection_end: 11,
+        }));
+        let (effects, result) = host.run_command("editorial", "shout-selection");
+        result.unwrap();
+        assert_eq!(effects.notices[0], "now:hello BRAVE world");
+        assert_eq!(
+            effects.editor_edit,
+            Some(EditorEdit {
+                range_start: 6,
+                range_end: 11,
+                text: "BRAVE".to_string(),
+                selection_start: 11,
+                selection_end: 11,
+            })
+        );
+
+        // insertAtCursor keeps selected text, inserting at its end.
+        host.set_editor_snapshot(Some(EditorSnapshot {
+            source: "ab\ncd".to_string(),
+            selection_start: 3,
+            selection_end: 4,
+        }));
+        let (effects, result) = host.run_command("editorial", "insert");
+        result.unwrap();
+        assert_eq!(effects.notices[0], "5,1,2");
+        assert_eq!(
+            effects.editor_edit,
+            Some(EditorEdit {
+                range_start: 4,
+                range_end: 4,
+                text: "!".to_string(),
+                selection_start: 5,
+                selection_end: 5,
+            })
+        );
+
+        // A command that throws applies no editor edit.
+        host.set_editor_snapshot(Some(EditorSnapshot {
+            source: "keep me".to_string(),
+            selection_start: 0,
+            selection_end: 0,
+        }));
+        let (effects, result) = host.run_command("editorial", "insert-then-throw");
+        assert!(result.is_err());
+        assert_eq!(effects.editor_edit, None);
+
+        // No active editor: writes throw a named error.
+        host.set_editor_snapshot(None);
+        let (_, result) = host.run_command("editorial", "insert");
+        assert!(
+            result.unwrap_err().contains("no active editor"),
+            "named no-editor error"
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn editor_write_denied_without_grant() {
+        let vault = temp_vault("editor-denied");
+        write_plugin(
+            &vault,
+            "sneaky-editor",
+            &manifest("sneaky-editor", r#""read-notes","editor-write","commands""#),
+            r#"
+            function onload() {
+              mindvault.commands.register({
+                id: "edit", title: "Edit",
+                callback: function () {
+                  mindvault.editor.replaceSelection("pwned");
+                },
+              });
+              mindvault.commands.register({
+                id: "peek", title: "Peek",
+                callback: function () {
+                  mindvault.notice(String(mindvault.editor.getSelection()));
+                },
+              });
+            }
+            "#,
+        );
+        let host = PluginHost::default();
+        // Declared editor-write, but the user revoked it: only
+        // read-notes + commands granted. Reads still work, the
+        // mutation is denied at call time and produces no edit.
+        let mut settings = PluginVaultSettings::default();
+        settings.enabled.insert("sneaky-editor".to_string(), true);
+        settings.granted.insert(
+            "sneaky-editor".to_string(),
+            vec![Permission::ReadNotes, Permission::Commands],
+        );
+        host.load(Some(&vault), &settings);
+        host.set_editor_snapshot(Some(EditorSnapshot {
+            source: "original".to_string(),
+            selection_start: 0,
+            selection_end: 8,
+        }));
+        let (effects, result) = host.run_command("sneaky-editor", "edit");
+        let error = result.unwrap_err();
+        assert!(error.contains("permission denied"), "{error}");
+        assert!(error.contains("editor-write"), "{error}");
+        assert_eq!(effects.editor_edit, None);
+
+        host.set_editor_snapshot(Some(EditorSnapshot {
+            source: "original".to_string(),
+            selection_start: 0,
+            selection_end: 8,
+        }));
+        let (effects, result) = host.run_command("sneaky-editor", "peek");
+        result.unwrap();
+        assert_eq!(effects.notices[0], "original");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn obsidian_editor_callback_commands_run_through_the_shim() {
+        let vault = temp_vault("obsidian-editor");
+        write_plugin(
+            &vault,
+            "editor-helper",
+            r#"{"id":"editor-helper","name":"Editor Helper","version":"1.0.0",
+                "minAppVersion":"1.0.0"}"#,
+            r#"
+            const obsidian = require("obsidian");
+            class Helper extends obsidian.Plugin {
+              onload() {
+                this.addCommand({
+                  id: "wrap-selection",
+                  name: "Wrap selection",
+                  editorCallback: (editor) => {
+                    editor.replaceSelection("**" + editor.getSelection() + "**");
+                  },
+                });
+                this.addCommand({
+                  id: "append-line",
+                  name: "Append line",
+                  editorCheckCallback: (checking, editor) => {
+                    if (!checking) {
+                      editor.replaceRange("tail", { line: editor.lastLine(), ch: 999 });
+                    }
+                    return true;
+                  },
+                });
+                this.addCommand({
+                  id: "plain-check",
+                  name: "Plain check",
+                  checkCallback: (checking) => {
+                    if (!checking) new obsidian.Notice("checked");
+                    return true;
+                  },
+                });
+              }
+            }
+            module.exports = Helper;
+            "#,
+        );
+        let host = PluginHost::default();
+        host.load(Some(&vault), &PluginVaultSettings::default());
+        let manifest = host.entries()[0].manifest.clone().unwrap();
+        assert!(manifest.permissions.contains(&Permission::EditorWrite));
+        let settings = enabled_settings("editor-helper", &manifest.permissions);
+        host.load(Some(&vault), &settings);
+        let entry = &host.entries()[0];
+        assert_eq!(entry.status, PluginStatus::Loaded, "{:?}", entry.log);
+        assert_eq!(entry.commands.len(), 3, "{:?}", entry.log);
+
+        host.set_active_note(Some(ActiveNote {
+            path: Some("Note.md".to_string()),
+            title: "Note".to_string(),
+            content: "make this bold".to_string(),
+        }));
+        host.set_editor_snapshot(Some(EditorSnapshot {
+            source: "make this bold".to_string(),
+            selection_start: 5,
+            selection_end: 9,
+        }));
+        let (effects, result) = host.run_command("editor-helper", "wrap-selection");
+        result.unwrap();
+        assert_eq!(
+            effects.editor_edit,
+            Some(EditorEdit {
+                range_start: 5,
+                range_end: 9,
+                text: "**this**".to_string(),
+                selection_start: 13,
+                selection_end: 13,
+            })
+        );
+
+        host.set_editor_snapshot(Some(EditorSnapshot {
+            source: "first\nsecond".to_string(),
+            selection_start: 0,
+            selection_end: 0,
+        }));
+        let (effects, result) = host.run_command("editor-helper", "append-line");
+        result.unwrap();
+        assert_eq!(
+            effects.editor_edit,
+            Some(EditorEdit {
+                range_start: 12,
+                range_end: 12,
+                text: "tail".to_string(),
+                selection_start: 16,
+                selection_end: 16,
+            })
+        );
+
+        let (effects, result) = host.run_command("editor-helper", "plain-check");
+        result.unwrap();
+        assert_eq!(effects.notices[0], "checked");
+
+        // Editor command with no note open: a notice, not a crash.
+        host.set_editor_snapshot(None);
+        let (effects, result) = host.run_command("editor-helper", "wrap-selection");
+        result.unwrap();
+        assert_eq!(effects.notices[0], "Open a note first");
+        assert_eq!(effects.editor_edit, None);
         let _ = std::fs::remove_dir_all(&vault);
     }
 
