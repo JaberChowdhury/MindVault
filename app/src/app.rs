@@ -2567,6 +2567,24 @@ impl NotesApp {
             this.settings.tab = crate::settings::SettingsTab::Plugins;
             this.seed_plugin_registry_shot(cx);
         }
+        // SHOT_PALETTE_QUERY=<text>: command palette open with the
+        // query seeded (plugin-command palette shot).
+        // SHOT_PLUGIN_CMD=<plugin-id>:<command-id>: run that plugin
+        // command once after restore, so its effect (notice, editor
+        // edit) photographs. Run against a seeded/temp vault: the
+        // command is real, only the trigger is seeded.
+        if let Ok(query) = std::env::var("SHOT_PALETTE_QUERY") {
+            this.palette_open = true;
+            this.palette
+                .query
+                .update(cx, |field, cx| field.set_content(query, cx));
+        }
+        if let Ok(spec) = std::env::var("SHOT_PLUGIN_CMD")
+            && let Some((plugin_id, command_id)) = spec.split_once(':')
+        {
+            let (plugin_id, command_id) = (plugin_id.to_string(), command_id.to_string());
+            this.run_plugin_command(&plugin_id, &command_id, cx);
+        }
         // SHOT_THEMES=1: Settings → Appearance with a seeded custom
         // theme (violet accent, slate tint, rounder corners) so the
         // theme editor photographs without a compositor. In-memory

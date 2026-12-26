@@ -906,6 +906,30 @@ impl NotesApp {
         select: std::ops::Range<usize>,
         cx: &mut Context<Self>,
     ) {
+        let Some((_, _, low, high)) = self.selection_range(cx) else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let select = low + select.start.min(text.len())..low + select.end.min(text.len());
+        self.apply_source_splice(low, high, text, select, cx);
+    }
+
+    /// Splice `text` over byte range `low..high` of the active
+    /// note's body source (the `selection_range` coordinate
+    /// space), one undo step through the document, caret/selection
+    /// at `select` (absolute byte offsets in the new source).
+    /// Shared by
+    /// insert-at-caret and plugin editor edits
+    /// (`mindvault.editor.*`), whose host-side diff is expressed
+    /// in exactly this range+text form.
+    pub(super) fn apply_source_splice(
+        &mut self,
+        low: usize,
+        high: usize,
+        text: &str,
+        select: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(note) = self.active_note() else {
             self.show_notice("Open a note first", cx);
             return;
@@ -917,34 +941,19 @@ impl NotesApp {
         let document = open.document.clone();
         let editor = open.editor.clone();
         let mode = editor.read(cx).mode();
-        let selection = editor.read(cx).selection();
-        let (source, start, end) = match mode {
-            Mode::Source | Mode::LivePreview => (
-                document.read(cx).source(),
-                selection.anchor.offset,
-                selection.head.offset,
-            ),
+        let source = match mode {
+            Mode::Source | Mode::LivePreview => document.read(cx).source(),
             Mode::Blocks => {
                 let marks = <App as markdown::AppExt>::marks(cx);
-                let (source, offsets) = markdown::serialize_at_many(
-                    document.read(cx).doc(),
-                    &[selection.anchor, selection.head],
-                    &marks,
-                );
-                let end_of_source = source.len();
-                (
-                    source,
-                    offsets.first().copied().flatten().unwrap_or(end_of_source),
-                    offsets.get(1).copied().flatten().unwrap_or(end_of_source),
-                )
+                markdown::serialize_at_many(document.read(cx).doc(), &[], &marks).0
             }
         };
-        let (low, high) = if start <= end {
-            (start, end)
-        } else {
-            (end, start)
-        };
         let (low, high) = (low.min(source.len()), high.min(source.len()));
+        let (low, high) = if low <= high {
+            (low, high)
+        } else {
+            (high, low)
+        };
         let mut new_source = String::with_capacity(source.len() + text.len());
         new_source.push_str(&source[..low]);
         new_source.push_str(text);
@@ -962,8 +971,8 @@ impl NotesApp {
             return;
         }
         let (from, to) = (
-            low + select.start.min(text.len()),
-            low + select.end.min(text.len()),
+            select.start.min(new_source.len()),
+            select.end.min(new_source.len()),
         );
         let cursor_at = |offset: usize, cx: &App| match mode {
             Mode::Source | Mode::LivePreview => {
