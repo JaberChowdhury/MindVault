@@ -47,7 +47,7 @@ const faqs = [
   ['Does it phone home?', 'No account, no telemetry by default, works fully offline. The only network features are ones you turn on: LAN sync between your paired devices, and update checks against GitHub Releases.'],
   ['Can I open my Obsidian vault?', 'Yes — wikilinks, embeds, callouts, .canvas, .base and .excalidraw.md formats are supported, and frontmatter is preserved byte-for-byte. Keep backups anyway; MindVault is early.'],
   ['What about mobile?', 'There is no shipping mobile app. A port was tried, it was not good enough, and it is parked. If you need iOS/Android today, use Obsidian.'],
-  ['Which platforms get releases?', 'Linux (tar.gz / .deb / AppImage / .rpm) and Windows (zip + setup.exe) are the reliable downloads. macOS archives have lagged in recent releases and there is no Flatpak yet. Builds are unsigned; every release ships SHA256SUMS.'],
+  ['Which platforms get releases?', 'Windows and Linux only: Linux (tar.gz / .deb / AppImage / .rpm) and Windows (zip + setup.exe). macOS and Android are not currently released, and there is no Flatpak bundle. Builds are unsigned; every release ships SHA256SUMS.'],
 ];
 ---
 <!doctype html>
@@ -56,7 +56,7 @@ const faqs = [
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MindVault — local-first markdown vault for desktop</title>
-  <meta name="description" content="MindVault is a native, local-first markdown vault for Linux and Windows (macOS builds lag). Plain .md files, built-in LAN sync, no account, MIT licensed." />
+  <meta name="description" content="MindVault is a native, local-first markdown vault for Windows and Linux. Plain .md files, built-in LAN sync, no account, MIT licensed." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <meta property="og:title" content="MindVault" />
   <meta property="og:description" content="A native, local-first markdown vault. Your notes are plain .md files in a folder you own." />
@@ -190,8 +190,8 @@ const faqs = [
     <h2 class="rv">Status, plainly</h2>
     <ul class="status rv d1">
       <li><strong>Early.</strong> v0.0.8 is the current desktop release. The author daily-drives it, but expect rough edges and keep backups of important vaults.</li>
-      <li><strong>Linux and Windows are the reliable downloads.</strong> <strong>macOS builds have lagged</strong> — recent releases shipped without a macOS archive — and there is <strong>no Flatpak yet</strong>.</li>
-      <li><strong>Unsigned builds.</strong> Windows is not code-signed and macOS is not notarized; your OS may warn once. Downloads are checksummed (<code>SHA256SUMS</code> on every release).</li>
+      <li><strong>Windows and Linux only.</strong> <strong>macOS and Android are not currently released</strong>, and there is <strong>no Flatpak bundle</strong>.</li>
+      <li><strong>Unsigned builds.</strong> Windows is not code-signed yet; SmartScreen may warn once. Downloads are checksummed (<code>SHA256SUMS</code> on every release).</li>
       <li><strong>No mobile app.</strong> A mobile port was tried and wasn't good enough, so it's parked.</li>
       <li><strong>No benchmark claims on this page.</strong> Performance notes with their method live in <a href={`${gh}/blob/main/docs/benchmarks.md`}>docs/benchmarks.md</a>.</li>
       <li>Full progress: <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>roadmap, 236/242</a> · <a href={`${gh}/releases`}>release notes</a>.</li>
