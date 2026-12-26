@@ -100,6 +100,7 @@ pub mod themes;
 mod toast;
 mod todo_board;
 pub mod todo_format;
+pub mod todo_v2;
 mod trash;
 mod ui_tokens;
 mod update;
