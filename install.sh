@@ -1,5 +1,8 @@
 #!/bin/sh
-# MindVault installer (Linux + macOS).
+# MindVault installer (Linux; Windows uses install.ps1).
+# macOS is not currently released, so this script refuses there
+# instead of hunting for an archive that does not exist. The macOS
+# install code below is retained for when/if macOS releases resume.
 #
 #   curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh
 #
@@ -32,7 +35,7 @@ os="$(uname -s)"
 arch="$(uname -m)"
 case "$os" in
     Linux)  platform_os="linux" ;;
-    Darwin) platform_os="macos" ;;
+    Darwin) die "macOS is not currently released (Windows + Linux only). Build from source: https://github.com/$REPO" ;;
     MINGW*|MSYS*|CYGWIN*)
         die "on Windows use install.ps1: irm https://raw.githubusercontent.com/$REPO/main/install.ps1 | iex" ;;
     *) die "unsupported OS: $os" ;;
@@ -45,7 +48,7 @@ esac
 platform="${platform_os}-${platform_arch}"
 case "$platform" in
     linux-x86_64|macos-arm64) ;;
-    *) die "no prebuilt MindVault release for $platform yet (available: linux-x86_64, macos-arm64, windows-x86_64). Build from source: https://github.com/$REPO" ;;
+    *) die "no prebuilt MindVault release for $platform yet (available: linux-x86_64, windows-x86_64). Build from source: https://github.com/$REPO" ;;
 esac
 
 # --- resolve version -------------------------------------------------------

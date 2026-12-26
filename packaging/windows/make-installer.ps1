@@ -8,8 +8,10 @@
   staged payload, and compiles packaging/windows/mindvault.iss to
   <OutputDir>\mindvault-<Version>-windows-x86_64-setup.exe.
 
-  The installer is UNSIGNED (no Authenticode certificate yet): expect a
-  SmartScreen warning, verify against SHA256SUMS. See mindvault.iss.
+  Unsigned unless CI signing is configured (docs/signing.md): the
+  workflow signs the payload .exes before packaging and this
+  installer after it is built; expect a SmartScreen warning when
+  unsigned, verify against SHA256SUMS. See mindvault.iss.
 
 .EXAMPLE
   ./packaging/windows/make-installer.ps1 -Version v0.0.2 `
@@ -67,4 +69,4 @@ $setup = Join-Path $outputAbs "mindvault-$Version-windows-x86_64-setup.exe"
 if (-not (Test-Path $setup) -or (Get-Item $setup).Length -eq 0) {
     throw "Installer was not produced: $setup"
 }
-Write-Host "Installer: $setup ($((Get-Item $setup).Length) bytes, unsigned)"
+Write-Host "Installer: $setup ($((Get-Item $setup).Length) bytes; signed afterwards by CI when configured, see docs/signing.md)"
