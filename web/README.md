@@ -33,7 +33,7 @@ vaults only — never personal vaults, never AI-generated.
 ## Screenshots + CDN plan
 
 All screenshots are fresh captures from the current release (v0.0.8,
-2026-12-26), optimized WebP (1600px, q72) in `public/images/`.
+2026-12-26), optimized WebP (1600px, q72), hosted off git as GitHub Release assets (`website-assets-v1`); IMG in src/pages/index.astro points there.
 Old screenshots must never be reused — recapture on each redesign.
 
 To move images off git (keeps the repo small), host them as GitHub
