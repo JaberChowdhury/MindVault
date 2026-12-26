@@ -1675,6 +1675,32 @@ fn undo_after_an_ime_commit_skips_the_half_composed_text(cx: &mut TestAppContext
     );
 }
 
+/// A composition collapses secondary carets: the preedit rewrites
+/// the primary selection, so a secondary left standing would point
+/// at text that moved and the next multi-edit would land wrong.
+#[gpui::test]
+fn a_composition_collapses_secondary_carets(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let (editor, window, mut cx) = open_with("ab\n\ncd", cx);
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.add_caret(markdown::Cursor::new(1, markdown::Part::Body, 2), cx)
+        })
+    });
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).extra_selections().len()),
+        1
+    );
+    window
+        .update(&mut cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, "か", None, window, cx);
+            assert!(editor.extra_selections().is_empty());
+            editor.replace_text_in_range(None, "仮", window, cx);
+        })
+        .unwrap();
+    assert_eq!(source(&editor, &mut cx), "仮ab\n\ncd");
+}
+
 #[gpui::test]
 fn a_press_on_a_checkbox_toggles_it_and_leaves_the_caret(cx: &mut TestAppContext) {
     let (editor, _window, mut cx) = open_with("- [ ] open\n- [x] done", cx);
