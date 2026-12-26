@@ -60,8 +60,8 @@ h3{font-size:var(--text-title);line-height:1.25;margin:0}
 .brand{display:flex;gap:var(--space-xs);align-items:center;font-weight:600;font-size:var(--text-title);letter-spacing:var(--tracking-display);color:var(--color-ink);text-decoration:none}
 .brand img{width:26px;height:26px}
 .bar nav{display:flex;gap:var(--space-lg);margin-left:auto;align-items:center;flex-wrap:wrap}
-.bar nav a{color:var(--color-muted);text-decoration:none;font-size:15px;white-space:nowrap}
-.bar nav a:hover{color:var(--color-ink);text-decoration:underline;text-decoration-color:var(--color-accent-2);text-underline-offset:4px}
+.bar nav a:not(.btn){color:var(--color-muted);text-decoration:none;font-size:15px;white-space:nowrap}
+.bar nav a:not(.btn):hover{color:var(--color-ink);text-decoration:underline;text-decoration-color:var(--color-accent-2);text-underline-offset:4px}
 
 /* letterpress controls */
 .btn{display:inline-flex;align-items:center;min-height:48px;padding:0 var(--space-lg);border:0;border-radius:var(--radius-stock);
@@ -155,7 +155,8 @@ section.tight{padding-top:var(--space-4xl)}
 .bench-table td{font-family:var(--font-outlier);font-variant-numeric:tabular-nums}
 .bench-table th{font-weight:500;color:var(--color-board-muted)}
 .bench-caveat{color:var(--color-board-muted);max-width:72ch;margin:var(--space-lg) 0 0;font-size:15px}
-.board a{color:var(--color-board-type)}
+.board a:not(.btn){color:var(--color-board-type)}
+.board :focus-visible,.cmd :focus-visible{outline-color:var(--color-accent)}
 
 /* tables and lists */
 .tablewrap{overflow-x:auto;margin-top:var(--space-xl);padding:var(--space-xs) var(--space-lg)}
@@ -221,7 +222,7 @@ dialog#lightbox img{border-radius:4px;width:100%}
 }
 
 /* multi-page chrome and motion: sheets settle, nothing springs */
-.bar nav a[aria-current="page"]{color:var(--color-ink);text-decoration:underline;text-decoration-color:var(--color-accent-2);text-underline-offset:4px}
+.bar nav a:not(.btn)[aria-current="page"]{color:var(--color-ink);text-decoration:underline;text-decoration-color:var(--color-accent-2);text-underline-offset:4px}
 .menu-btn{display:none;margin-left:auto;border:0;cursor:pointer;min-height:44px;padding:0 var(--space-md);
   border-radius:var(--radius-stock);background-color:var(--color-cotton);background-image:var(--tex-cotton);
   color:var(--color-print);font-weight:500;font-size:15px;box-shadow:var(--edge-stock),var(--cast-stock)}
