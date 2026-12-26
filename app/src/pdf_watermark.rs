@@ -537,7 +537,14 @@ fn media_box(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<(f32, f3
         match o {
             lopdf::Object::Integer(v) => Some(*v as f32),
             lopdf::Object::Real(v) => Some(*v as f32),
-            _ => None,
+            lopdf::Object::Null
+            | lopdf::Object::Boolean(_)
+            | lopdf::Object::Name(_)
+            | lopdf::Object::String(..)
+            | lopdf::Object::Array(_)
+            | lopdf::Object::Dictionary(_)
+            | lopdf::Object::Stream(_)
+            | lopdf::Object::Reference(_) => None,
         }
     };
     Some((
@@ -953,7 +960,7 @@ fn watermark_ops(
                     wm.font.text_width(&wm.text, wm.size_pt) + 90.0,
                     wm.size_pt * 2.6 + 50.0,
                 ),
-                _ => {
+                WatermarkKind::Image | WatermarkKind::Svg => {
                     let w = page_w * wm.file_scale_pct / 100.0;
                     (w + 50.0, w * 0.75 + 50.0)
                 }
@@ -1038,7 +1045,9 @@ fn page_number_ops(
         PageNumPosition::BottomLeft
         | PageNumPosition::BottomCenter
         | PageNumPosition::BottomRight => margin,
-        _ => page_h - margin,
+        PageNumPosition::TopLeft | PageNumPosition::TopCenter | PageNumPosition::TopRight => {
+            page_h - margin
+        }
     };
     format!(
         "q {r:.3} {g:.3} {b:.3} rg BT /PnFont {:.1} Tf {x:.1} {y:.1} Td ({}) Tj ET Q\n",
@@ -1460,13 +1469,23 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
                 );
             }
         }
-        preset => {
+        preset @ (BackgroundPreset::PaperTexture
+        | BackgroundPreset::Lined
+        | BackgroundPreset::Grid
+        | BackgroundPreset::DotGrid
+        | BackgroundPreset::AgedParchment
+        | BackgroundPreset::DarkSlate
+        | BackgroundPreset::MinimalTint) => {
             let (r, g, b) = match preset {
                 BackgroundPreset::DarkSlate => (0.13, 0.15, 0.18),
                 BackgroundPreset::AgedParchment => (0.94, 0.87, 0.70),
                 BackgroundPreset::PaperTexture => (0.985, 0.975, 0.95),
                 BackgroundPreset::MinimalTint => parse_hex(&bg.color_hex),
-                _ => (0.995, 0.99, 0.97),
+                BackgroundPreset::None
+                | BackgroundPreset::Lined
+                | BackgroundPreset::Grid
+                | BackgroundPreset::DotGrid
+                | BackgroundPreset::Custom => (0.995, 0.99, 0.97),
             };
             let mix = |c: f32| 1.0 - (1.0 - c) * bg.opacity.clamp(0.05, 1.0);
             paper = paper.child(gpui::div().absolute().inset_0().bg(gpui::rgb(
