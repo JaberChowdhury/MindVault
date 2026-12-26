@@ -171,6 +171,18 @@ pub struct PdfExportState {
 }
 
 impl PdfExportState {
+    /// Plain-page reset for every decorative PDF layer. Page
+    /// numbers are content, not decoration, so they stay as set.
+    pub fn turn_off_decorations(&mut self) {
+        self.florilegium.enabled = false;
+        self.watermark.enabled = false;
+        self.background.preset = crate::pdf_watermark::BackgroundPreset::None;
+    }
+
+    pub fn decorations_on(&self) -> bool {
+        self.florilegium.enabled || self.watermark.enabled || self.background.enabled()
+    }
+
     pub fn new(cx: &mut Context<NotesApp>) -> Self {
         let make = |cx: &mut Context<NotesApp>, placeholder: &str, value: &str| {
             cx.new(|cx| {
@@ -3861,7 +3873,7 @@ pub fn render(
             PdfTab::Style => style_tab.into_any_element(),
             PdfTab::Document => doc_tab.into_any_element(),
             PdfTab::Layout => layout_tab.into_any_element(),
-            PdfTab::Florilegium => crate::pdf_florilegium::render_tab(&st.florilegium, theme, cx),
+            PdfTab::Florilegium => crate::pdf_florilegium::render_tab(st, theme, cx),
             PdfTab::Watermark => crate::pdf_watermark::render_tab(st, theme, cx),
             PdfTab::Batch => crate::pdf_batch::render_batch_tab(app, theme, cx),
         })
@@ -3930,6 +3942,42 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pdf_decorations_default_off_and_persisted_choice_respected() {
+        use crate::pdf_watermark::*;
+        // Fresh config: every decorative layer off, options carry none.
+        assert!(!crate::pdf_florilegium::FlorilegiumSettings::default().enabled);
+        assert!(!WatermarkSettings::default().enabled);
+        assert_eq!(BackgroundSettings::default().preset, BackgroundPreset::None);
+        assert!(!BackgroundSettings::default().enabled());
+        assert!(!PageNumberSettings::default().enabled);
+        let opts = PdfExportOptions::default();
+        assert!(opts.florilegium.is_none());
+        assert!(opts.watermark.is_none());
+        assert!(opts.background.is_none());
+        // Existing persisted user choice stays on after decode;
+        // turning off only flips the switch, keeping their setup.
+        let mut fl = crate::pdf_florilegium::FlorilegiumSettings::default();
+        fl.enabled = true;
+        fl.seed = 42;
+        let decoded =
+            crate::pdf_florilegium::FlorilegiumSettings::decode(&fl.encode()).expect("fl");
+        assert!(decoded.enabled && decoded.seed == 42);
+        let wm = WatermarkSettings {
+            enabled: true,
+            text: "KEEP".to_string(),
+            ..Default::default()
+        };
+        let decoded = WatermarkSettings::decode(&wm.encode()).expect("wm");
+        assert!(decoded.enabled && decoded.text == "KEEP");
+        let bg = BackgroundSettings {
+            preset: BackgroundPreset::Grid,
+            ..Default::default()
+        };
+        let decoded = BackgroundSettings::decode(&bg.encode()).expect("bg");
+        assert!(decoded.enabled() && decoded.preset == BackgroundPreset::Grid);
+    }
 
     #[test]
     fn mermaid_exports_as_vector_and_code_losslessly() {

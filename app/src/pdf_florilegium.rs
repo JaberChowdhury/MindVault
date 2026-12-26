@@ -9,6 +9,7 @@ use ui::stack;
 use ui::widgets::{Controls as _, SliderDrag};
 
 use crate::app::NotesApp;
+use crate::pdf_export::PdfExportState;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlorilegiumSettings {
@@ -795,6 +796,10 @@ fn preview(settings: &FlorilegiumSettings, theme: &Theme) -> AnyElement {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         match &*cache {
             Some((k, shapes)) if *k == key => shapes.clone(),
+            _ if !settings.enabled => {
+                *cache = Some((key, Vec::new()));
+                Vec::new()
+            }
             _ => {
                 let opts = settings.options();
                 let margin_mm = settings.margin_mm;
@@ -905,12 +910,45 @@ thread_local! {
     static PREVIEW_MARGIN_PT: std::cell::Cell<f32> = const { std::cell::Cell::new(136.0) };
 }
 
-pub fn render_tab(
-    settings: &FlorilegiumSettings,
-    theme: &Theme,
-    cx: &mut Context<NotesApp>,
-) -> AnyElement {
-    PREVIEW_MARGIN_PT.with(|m| m.set(settings.margin_mm * 2.835));
+fn master_off_button(theme: &Theme, any_on: bool, cx: &mut Context<NotesApp>) -> AnyElement {
+    let (bg, border, text) = if any_on {
+        (gpui::transparent_black(), theme.border, theme.text)
+    } else {
+        (theme.accent, theme.accent, gpui::white())
+    };
+    gpui::div()
+        .id(SharedString::from("pdf-decorations-turn-all-off"))
+        .px(px(9.0))
+        .py(px(4.0))
+        .rounded(px(theme::corner::radius(7.0)))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_size(crate::ui_tokens::TEXT_LABEL)
+        .text_color(text)
+        .cursor_pointer()
+        .child(if any_on {
+            "Turn all decorations off"
+        } else {
+            "All decorations off"
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.pdf_export_state_mut().turn_off_decorations();
+            this.persist_settings(cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let settings = &st.florilegium;
+    PREVIEW_MARGIN_PT.with(|m| {
+        m.set(if settings.enabled {
+            settings.margin_mm * 2.835
+        } else {
+            64.0
+        })
+    });
     let card = |title: &str| {
         gpui::div()
             .flex()
@@ -1054,8 +1092,25 @@ pub fn render_tab(
                     |s| s.enabled = !s.enabled,
                     cx,
                 ))
+                .child(
+                    stack::row()
+                        .gap(px(6.0))
+                        .child(chip_row(
+                            theme,
+                            if settings.enabled {
+                                "Turn off florilegium"
+                            } else {
+                                "Florilegium off"
+                            },
+                            !settings.enabled,
+                            "fl-turn-off".to_string(),
+                            |s| s.enabled = false,
+                            cx,
+                        ))
+                        .child(master_off_button(theme, st.decorations_on(), cx)),
+                )
                 .child(note(
-                    "Procedural Delft-blue margins — genome-sampled plants, visitors, shells and tracery, drawn as vector into every page. The garden strip becomes the left margin.",
+                    "Off by default. Procedural Delft-blue margins — genome-sampled plants, visitors, shells and tracery, drawn as vector into every page. The garden strip becomes the left margin.",
                 ))
                 .child(presets),
         )

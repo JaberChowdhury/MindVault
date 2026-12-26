@@ -4355,35 +4355,50 @@ impl NotesApp {
         // Florilegium tab with the garden enabled, for screenshots.
         if let Some(raw) = std::env::var_os("SHOT_PDF_FLORILEGIUM") {
             // Value may be a pipe-encoded settings string (proof shots
-            // of each preset/state); "1" just enables the defaults.
-            if let Some(fl) = raw
-                .to_str()
-                .and_then(crate::pdf_florilegium::FlorilegiumSettings::decode)
-            {
-                this.pdf_export.florilegium = fl;
+            // of each preset/state); "1" just enables the defaults;
+            // "off" photographs the fresh-config default state.
+            if raw.to_str() == Some("off") {
+                this.pdf_export.turn_off_decorations();
+                this.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
+                this.open_pdf_export(cx);
+            } else {
+                if let Some(fl) = raw
+                    .to_str()
+                    .and_then(crate::pdf_florilegium::FlorilegiumSettings::decode)
+                {
+                    this.pdf_export.florilegium = fl;
+                }
+                this.pdf_export.florilegium.enabled = true;
+                this.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
+                this.open_pdf_export(cx);
             }
-            this.pdf_export.florilegium.enabled = true;
-            this.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
-            this.open_pdf_export(cx);
         }
         // SHOT_PDF_WATERMARK=<preset-id|1> opens Export PDF on the
         // Watermark & Pages tab seeded for screenshots.
         if let Some(raw) = std::env::var_os("SHOT_PDF_WATERMARK") {
-            this.pdf_export.watermark.enabled = true;
-            this.pdf_export.page_numbers.enabled = true;
-            this.pdf_export.page_numbers.format =
-                crate::pdf_watermark::PageNumFormat::NumberOfTotal;
-            if let Some(preset) = raw.to_str().and_then(|s| {
-                crate::pdf_watermark::BackgroundPreset::ALL
-                    .into_iter()
-                    .find(|p| p.id() == s)
-            }) {
-                this.pdf_export.background.preset = preset;
+            if raw.to_str() == Some("off") {
+                this.pdf_export.turn_off_decorations();
+                this.pdf_export.page_numbers.enabled = false;
+                this.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
+                this.open_pdf_export(cx);
             } else {
-                this.pdf_export.background.preset = crate::pdf_watermark::BackgroundPreset::Lined;
+                this.pdf_export.watermark.enabled = true;
+                this.pdf_export.page_numbers.enabled = true;
+                this.pdf_export.page_numbers.format =
+                    crate::pdf_watermark::PageNumFormat::NumberOfTotal;
+                if let Some(preset) = raw.to_str().and_then(|s| {
+                    crate::pdf_watermark::BackgroundPreset::ALL
+                        .into_iter()
+                        .find(|p| p.id() == s)
+                }) {
+                    this.pdf_export.background.preset = preset;
+                } else {
+                    this.pdf_export.background.preset =
+                        crate::pdf_watermark::BackgroundPreset::Lined;
+                }
+                this.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
+                this.open_pdf_export(cx);
             }
-            this.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
-            this.open_pdf_export(cx);
         }
         if std::env::var_os("SHOT_PDF_BATCH").is_some() {
             crate::pdf_batch::apply_preset(

@@ -1734,9 +1734,37 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
     let mut bg_card = card(theme, "Page background")
         .child(note(
             theme,
-            "Procedural vector paper under everything — background, then watermark, then your text, then florilegium, page numbers on top.",
+            "Off by default (None). Procedural vector paper under everything — background, then watermark, then your text, then florilegium, page numbers on top.",
         ))
         .child(preset_row)
+        .child(
+            stack::row()
+                .gap(px(6.0))
+                .child(chip(
+                    theme,
+                    if bg.enabled() {
+                        "Turn off background"
+                    } else {
+                        "Background off (None)"
+                    },
+                    !bg.enabled(),
+                    "bg-turn-off".to_string(),
+                    |s| s.background.preset = BackgroundPreset::None,
+                    cx,
+                ))
+                .child(chip(
+                    theme,
+                    if st.decorations_on() {
+                        "Turn all decorations off"
+                    } else {
+                        "All decorations off"
+                    },
+                    !st.decorations_on(),
+                    "pdf-decorations-turn-all-off".to_string(),
+                    |s| s.turn_off_decorations(),
+                    cx,
+                )),
+        )
         .child(slider(
             theme,
             "Strength / opacity",
@@ -1813,6 +1841,18 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             |s| s.watermark.enabled = !s.watermark.enabled,
             cx,
         ))
+        .child(stack::row().child(chip(
+            theme,
+            if wm.enabled {
+                "Turn off watermark"
+            } else {
+                "Watermark off"
+            },
+            !wm.enabled,
+            "wm-turn-off".to_string(),
+            |s| s.watermark.enabled = false,
+            cx,
+        )))
         .child(kind_row);
     match wm.kind {
         WatermarkKind::Text => {
@@ -1963,6 +2003,18 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             |s| s.page_numbers.enabled = !s.page_numbers.enabled,
             cx,
         ))
+        .child(stack::row().child(chip(
+            theme,
+            if pn.enabled {
+                "Turn off page numbers"
+            } else {
+                "Page numbers off"
+            },
+            !pn.enabled,
+            "pn-turn-off".to_string(),
+            |s| s.page_numbers.enabled = false,
+            cx,
+        )))
         .child(pos_row)
         .child(fmt_row)
         .child(

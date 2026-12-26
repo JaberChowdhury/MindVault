@@ -1786,9 +1786,25 @@ impl NotesApp {
             self.plugin_settings = crate::plugins::PluginVaultSettings::default();
             self.reload_plugins(cx);
             self.refresh_git_status(cx);
+            if std::env::var("SHOT_PDF_FLORILEGIUM").as_deref() == Ok("off") {
+                self.pdf_export.turn_off_decorations();
+                self.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
+                self.open_pdf_export(cx);
+            }
             // SHOT_PDF_WATERMARK=<preset-id|1> opens Export PDF on the
             // Watermark & Pages tab seeded for screenshots.
             if let Some(raw) = std::env::var_os("SHOT_PDF_WATERMARK") {
+                if raw.to_str() == Some("off") {
+                    self.pdf_export.turn_off_decorations();
+                    self.pdf_export.page_numbers.enabled = false;
+                    self.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
+                    self.open_pdf_export(cx);
+                    self.arm_git_auto_commit_timer(cx);
+                    self.reset_sync_status();
+                    self.sync_fields_from_settings(cx);
+                    self.arm_sync_timers(cx);
+                    return;
+                }
                 self.pdf_export.watermark.enabled = true;
                 self.pdf_export.page_numbers.enabled = true;
                 self.pdf_export.page_numbers.format =
@@ -2052,6 +2068,19 @@ impl NotesApp {
         // Shot hook re-apply: vault restore lands after the startup
         // hook and would otherwise close/replace the seeded modal.
         if let Some(raw) = std::env::var_os("SHOT_PDF_FLORILEGIUM") {
+            if raw.to_str() == Some("off") {
+                self.pdf_export.turn_off_decorations();
+                self.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
+                self.open_pdf_export(cx);
+                self.arm_git_auto_commit_timer(cx);
+                self.reset_sync_status();
+                self.sync_fields_from_settings(cx);
+                self.arm_sync_timers(cx);
+                if self.left_view == LeftView::Git {
+                    self.refresh_git_panel(cx);
+                }
+                return;
+            }
             if let Some(fl) = raw
                 .to_str()
                 .and_then(crate::pdf_florilegium::FlorilegiumSettings::decode)
@@ -2060,6 +2089,12 @@ impl NotesApp {
             }
             self.pdf_export.florilegium.enabled = true;
             self.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
+            self.open_pdf_export(cx);
+        }
+        if std::env::var("SHOT_PDF_WATERMARK").as_deref() == Ok("off") {
+            self.pdf_export.turn_off_decorations();
+            self.pdf_export.page_numbers.enabled = false;
+            self.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
             self.open_pdf_export(cx);
         }
         self.arm_git_auto_commit_timer(cx);
