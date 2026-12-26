@@ -1,1 +1,1 @@
-{"author":"MindVault","description":"Example plugin: count words in the active note, from the palette or the ribbon.","id":"word-count","main":"main.js","name":"Word Count","permissions":["read-notes","commands","ribbon","settings"],"version":"1.0.0"}
+{"author":"MindVault","description":"Example plugin: count words in the active note, from the palette or the ribbon, and insert the count at the cursor.","id":"word-count","main":"main.js","name":"Word Count","permissions":["read-notes","editor-write","commands","ribbon","settings"],"version":"1.0.0"}

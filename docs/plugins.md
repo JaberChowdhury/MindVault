@@ -41,6 +41,7 @@ granted:
 |---|---|
 | `read-notes` | List/read notes, read the active note |
 | `write-notes` | Create/overwrite/append notes (inside the vault only) |
+| `editor-write` | Insert at the cursor / replace the selection in the active editor (one undo step) |
 | `commands` | Palette commands, markdown post-processors, fence handlers |
 | `ribbon` | Ribbon buttons |
 | `settings` | Its own settings, stored in the vault |
@@ -91,8 +92,11 @@ function onload() {
 }
 ```
 
-Full API (`vault`, `workspace`, `commands`, `ribbon`, `settings`,
-`markdown` post-processors and fence handlers, `notice`,
-`console.log`) and the design rationale: `context/plugin-api.md`
-in the MindVault repo. The example plugin in
-`app/examples/plugins/word-count/` exercises the whole surface.
+Full API reference (`vault`, `workspace`, `editor`, `commands`,
+`ribbon`, `settings`, `markdown` post-processors and fence
+handlers, `secrets`, `notice`, `console.log`, and the Obsidian
+compatibility shim): `docs/plugin-api.md`. Design rationale:
+`context/plugin-api.md` and `context/plugin-system-spike.md` in
+the MindVault repo. The example plugin in
+`app/examples/plugins/word-count/` exercises the whole surface,
+including inserting its count at the cursor.
