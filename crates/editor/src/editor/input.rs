@@ -55,6 +55,11 @@ impl Editor {
     /// Remember the state a composition is about to edit over, the
     /// first time it does.
     fn begin_composition(&mut self) {
+        // A composition rewrites the primary selection under the
+        // preedit; secondary carets would be left pointing at text
+        // that moved, and a later multi-edit would apply at stale
+        // offsets. Collapse them, as every non-multi edit does.
+        self.clear_extra();
         if self.marked.is_none() && self.composing.is_none() {
             self.composing = Some((self.doc.shared(), self.selection, self.anchors.clone()));
         }
