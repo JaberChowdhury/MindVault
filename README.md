@@ -49,6 +49,28 @@ ranked search, Git, Linter, QuickAdd-style capture, Iconize, Commander — nativ
 format-compatible with your existing vault. Plus a capability-gated plugin runtime,
 an MCP server, and a headless CLI for automation.
 
+## Benchmarks, honestly
+
+MindVault v0.0.8 vs Obsidian 1.16.2 on the author's laptop (Intel i5-1240P,
+15 GiB RAM, CachyOS), 2026-12-26. Same seeded synthetic vaults for both apps,
+fresh profile and fresh vault copy every rep, default settings, no community
+plugins in either app; medians of 5 launches. Memory is PSS summed over the
+process tree. In this test MindVault used **about 4× less memory** after
+launch — one machine, synthetic vaults, your mileage will vary.
+
+| Seeded vault | Launch → CPU-quiet* | Memory after launch | Idle 60 s |
+|---|---|---|---|
+| 238 notes | **1.1 s** vs 1.8 s | **86 MiB** vs 331 MiB | **81 MiB** vs 305 MiB |
+| 1,000 notes | **1.3 s** vs 2.6 s | **90 MiB** vs 366 MiB | **84 MiB** vs 321 MiB |
+| 10,000 notes | **1.6 s** vs 7.2 s | **141 MiB** vs 610 MiB | **143 MiB** vs 440 MiB |
+
+\* Time until process CPU stayed below 0.15 of one core for 2 s (start of the
+quiet window) — a proxy for interactive + indexed, not first frame. Obsidian
+ran headless with GPU disabled so no window disturbed the desktop, which if
+anything favours Obsidian's memory. Typing latency/FPS and Obsidian in-app
+search/graph were not measured. Full method, raw reps, CLI numbers and
+caveats: [docs/benchmarks.md](docs/benchmarks.md).
+
 ## No account. No subscription. Open formats.
 
 **MindVault will never ask you to sign up, sign in, or pay a subscription
@@ -108,7 +130,7 @@ markdown tool. That's the deal, loudly.
 **In progress (honest status):** Wave 14 release packaging (AppImage/deb/rpm/Flatpak,
 signed macOS dmg, Windows installer — unsigned for now), internationalisation,
 native mobile apps (a LAN read/capture companion ships today), visual regression
-tests, and published battery/memory numbers.
+tests.
 
 ## Examples
 
