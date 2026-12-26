@@ -19,9 +19,13 @@ npm run build   # dist/
 ## Content rules
 
 Every claim on the page must be checkable in this repo (README, roadmap,
-docs). No benchmark numbers on the page — link `docs/benchmarks.md` instead.
-Design is our own; DBDelve's site was inspiration for tone (plain, specific),
-not a template — no code, assets or text copied.
+docs). Benchmark numbers may appear only with their method and caveats beside
+them, linking `docs/benchmarks.md` (MD directed 2026-12-26).
+Design: Hallmark Coral material (warm grey paper, felt desk, cotton
+stationery, General Sans, letterpress cards; coral only as the pressed
+settled word), chosen by MD 2026-12-26 from usehallmark.com/themes/coral.
+Hallmark gates apply: no gradient text, no eyebrow or tracked-caps labels,
+no middle-dot meta strings, no em dashes in copy.
 
 Honesty rules (2026-12-25): desktop first; LAN sync is the v0.0.7 headline;
 v0.0.8 is the current desktop release. Mobile is parked (tried,
@@ -33,20 +37,19 @@ vaults only — never personal vaults, never AI-generated.
 ## Screenshots + CDN plan
 
 All screenshots are fresh captures from the current release (v0.0.8,
-2026-12-26), optimized WebP (1600px, q72), hosted off git as GitHub Release assets (`website-assets-v1`); IMG in src/pages/index.astro points there.
+2026-12-26), optimized WebP (1600px, q72), hosted off git as GitHub Release assets (`website-assets-v2`, 23 WebP: 15 from v1 plus core-plugins, mcp-log, pdf-export, version-history, terminal, dataview, source-mode, reading-mode); IMG in src/data.ts points there. All 23 URLs verified 200 on 2026-12-26.
 Old screenshots must never be reused — recapture on each redesign.
 
 To move images off git (keeps the repo small), host them as GitHub
 Release assets — free, versioned, same repo, no third-party ToS risk:
 
 ```sh
-gh release create website-assets-v1 --prerelease \
-  --title "Website assets v1" --notes "Screenshots for web/ (not an app release)"
-gh release upload website-assets-v1 web/public/images/*.webp
+gh release create website-assets-vN --prerelease \
+  --title "Website assets vN" --notes "Screenshots for web/ (not an app release)" *.webp
 ```
 
-Then set `IMG` in `src/pages/index.astro` to
-`https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v1`,
-delete `web/public/images/`, rebuild, and verify every image URL returns 200.
+Then set `IMG` in `src/data.ts` to
+`https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-vN`,
+rebuild, and verify every image URL returns 200. Pages: home, /features/, /benchmark/, /download/ (Astro view transitions, Coral motion only).
 Bump the tag (`website-assets-v2`, …) whenever screenshots are recaptured —
 never overwrite assets in place, so old deploys keep working.

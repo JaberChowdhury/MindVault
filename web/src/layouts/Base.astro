@@ -1,0 +1,93 @@
+---
+import '../styles/global.css';
+import { ClientRouter } from 'astro:transitions';
+import { gh, IMG } from '../data';
+const { title, description, current } = Astro.props;
+const links = [
+  ['features', 'Features', '/features/'],
+  ['benchmark', 'Benchmark', '/benchmark/'],
+  ['download', 'Download', '/download/'],
+];
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  <meta name="description" content={description} />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:title" content="MindVault" />
+  <meta property="og:description" content="A native, local-first markdown vault. Your notes are plain .md files in a folder you own." />
+  <meta property="og:image" content={`${IMG}/theme-dbdelve-dark.webp`} />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400&display=swap" rel="stylesheet" />
+  <ClientRouter />
+  <script is:inline>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+<header class="bar"><div class="wrap row">
+  <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26" />MindVault</a>
+  <button class="menu-btn" id="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+  <nav id="site-nav">
+    {links.map(([id, label, href]) => (
+      <a href={href} aria-current={current === id ? 'page' : undefined}>{label}</a>
+    ))}
+    <a href={gh}>GitHub</a>
+    <a class="btn btn--card btn--small" href="/download/">Install</a>
+  </nav>
+</div></header>
+
+<slot />
+
+<footer><div class="wrap row">
+  <span>MindVault is MIT licensed. It is not affiliated with Obsidian.</span>
+  <nav>
+    <a href="/features/">Features</a><a href="/benchmark/">Benchmark</a><a href="/download/">Download</a>
+    <a href={`${gh}/releases`}>Changelog</a><a href={`${gh}/tree/main/docs`}>Docs</a>
+    <a href={gh}>GitHub</a><a href={`${gh}/issues`}>Issues</a>
+  </nav>
+</div></footer>
+
+<script>
+  /* mobile menu, re-bound after every page transition */
+  const bindMenu = () => {
+    const btn = document.getElementById('menu-btn');
+    const nav = document.getElementById('site-nav');
+    if (!btn || !nav || btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const open = nav.classList.toggle('open');
+      btn.setAttribute('aria-expanded', String(open));
+    });
+  };
+  /* sheets settle in once, transform and opacity only */
+  const bindReveal = () => {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const els = document.querySelectorAll('[data-reveal]:not(.settled)');
+    if (reduced || !('IntersectionObserver' in window)) {
+      els.forEach((el) => el.classList.add('settled'));
+      return;
+    }
+    const io = new IntersectionObserver((es) => {
+      es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('settled'); io.unobserve(e.target); } });
+    }, { threshold: 0, rootMargin: '0px 0px -8% 0px' });
+    els.forEach((el) => io.observe(el));
+  };
+  const bindCopy = () => {
+    document.querySelectorAll('[data-copy]:not([data-bound])').forEach((b) => {
+      b.dataset.bound = '1';
+      b.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(b.parentElement.querySelector('code').textContent.trim());
+          b.textContent = 'Copied'; } catch { b.textContent = 'Select and copy'; }
+        setTimeout(() => (b.textContent = 'Copy'), 1600);
+      });
+    });
+  };
+  const bindAll = () => { bindMenu(); bindReveal(); bindCopy(); };
+  document.addEventListener('astro:page-load', bindAll);
+  bindAll();
+</script>
+</body>
+</html>

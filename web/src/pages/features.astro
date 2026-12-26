@@ -1,0 +1,188 @@
+---
+import Base from '../layouts/Base.astro';
+import { gh, IMG } from '../data';
+const views = [
+  ['editor', 'Editor', 'Live preview, with a table, callout and checklist in the note.'],
+  ['source-mode', 'Source', 'Source mode, left aligned like a code editor.'],
+  ['reading-mode', 'Reading', 'Reading view, the finished page.'],
+  ['graph', 'Graph', 'The vault graph. Every wikilink, drawn live.'],
+  ['todo', '.todo board', 'A kanban board stored as a plain .todo file.'],
+  ['dataview', 'Dataview', 'A Dataview query table rendered in the note.'],
+  ['canvas', 'Canvas', 'An infinite canvas, compatible with Obsidian .canvas files.'],
+  ['mermaid', 'Mermaid', 'Diagrams render in the note and zoom to 500%.'],
+  ['calendar', 'Calendar', 'Calendar and periodic notes, built in.'],
+  ['search', 'Search', 'Ranked vault search with highlighted matches.'],
+  ['settings', 'Settings', 'Grouped settings. Search jumps to the exact row.'],
+];
+const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawings, Daily notes, Quick capture, Command palette, Calendar, Templates, Outline, Backlinks, Links, Related notes, Tags view, Git, Random note, Vault reports, AI panel, Vault statistics, Workspaces, Properties view, Page preview, Quick switcher, Bases, Kanban, Slides, Mind map, Terminal, Linter, Audio recorder, Tasks, Dataview, File recovery, Web viewer, and the essential vault switcher, Settings and Help.';
+---
+<Base title="Features, MindVault" description="Four editor modes, 39 core plugins, an MCP server with a live log, vector PDF export, version history, terminal and LAN sync. Built in, with the limits stated." current="features">
+<main class="wrap">
+  <div class="page-head">
+    <h1>Everything below is in the app.</h1>
+    <p class="lede">No plugin hunting for the tools people use daily. Each feature names what it cannot do yet, beside the claim. Screenshots are the real app, v0.0.8.</p>
+    <div class="figure-row">
+      <div data-reveal><div class="n">39</div><p>Core plugins in one registry. Turn one off and its icon, commands and panels go with it.</p></div>
+      <div data-reveal><div class="n">55</div><p>MCP tools for agents, off by default, in four permission tiers you grant per vault.</p></div>
+      <div data-reveal><div class="n">4</div><p>Editor modes over the same plain .md file. Block, live preview, source, reading.</p></div>
+    </div>
+  </div>
+
+  <section id="editors">
+    <div class="feature-row">
+      <div class="copy" data-reveal>
+        <h2>Four editors, one file</h2>
+        <p><strong>Block</strong> edits the note as blocks. <strong>Live preview</strong> renders markdown as you type, Obsidian style. <strong>Source</strong> is left aligned like a code editor, with line numbers if you want them. <strong>Reading</strong> is the finished page. Pick a default, switch per note, and the file on disk stays plain markdown either way.</p>
+        <ul>
+          <li>Wikilinks, embeds, callouts, math, Mermaid and SVG, footnotes, tables.</li>
+          <li>Multi-cursor, vim mode, offline spellcheck, zoom to 500%.</li>
+          <li>Inline title editing renames the file and rewrites links.</li>
+          <li>Line height and note spacing are settings, applied live.</li>
+        </ul>
+        <div class="limit"><p>Honest limit: editor depth is where years of papercuts live. IME, accessibility labels and clipboard edge cases are improved and still being hardened.</p></div>
+      </div>
+      <figure data-reveal>
+        <div class="stock sheet-img"><img src={`${IMG}/editor.webp`} alt="MindVault live preview editor with a table, callout and checklist" width="1600" height="1000" fetchpriority="high" /></div>
+        <figcaption>Live preview in v0.0.8. The same note opens in block, source or reading view.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="core-plugins">
+    <div class="feature-row">
+      <div class="copy" data-reveal>
+        <h2>Core plugins, not a plugin hunt</h2>
+        <p>Every ribbon tool is a core plugin with its own settings page. Off means gone: icon removed, commands leave the palette, open panels close, nothing deleted. On restores it in its saved place. Drag to reorder the ribbon.</p>
+        <p>{corePlugins}</p>
+        <div class="limit"><p>Honest limit: community plugins exist too, sandboxed JavaScript with permission gates, commands, ribbon icons and an editor API. They cannot draw custom panels yet, and the ecosystem is small beside Obsidian.</p></div>
+      </div>
+      <figure data-reveal>
+        <div class="stock sheet-img"><img src={`${IMG}/core-plugins.webp`} alt="MindVault settings, core plugins list with toggles" width="1600" height="1000" loading="lazy" /></div>
+        <figcaption>Settings, core plugins. Each row opens that plugin’s own page.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="mcp">
+    <div class="feature-row">
+      <div class="copy" data-reveal>
+        <h2>Agents get a door, with a lock and a log</h2>
+        <p>The <code>mindvault-mcp</code> server gives MCP clients such as Claude Code 55 tools over your vault: search, read, write, tasks, boards, canvas, settings, git. It is off by default, per vault, and tools above the tier you granted are not even listed. Turning a tier off revokes it on the next request. No client can widen its own access.</p>
+        <table class="tiers">
+          <tbody>
+            <tr><th scope="row">Read</th><td>Search, read, graph, stats, git status, diagnostics.</td></tr>
+            <tr><th scope="row">Write</th><td>Create and update notes, tasks, boards, exports.</td></tr>
+            <tr><th scope="row">Destructive</th><td>Delete to the OS trash, rename with link rewriting, git commit.</td></tr>
+            <tr><th scope="row">Admin</th><td>Write settings, run app commands in the GUI.</td></tr>
+          </tbody>
+        </table>
+        <p>Every call lands in a live log inside the app: tool, client, tier, duration, status, redacted arguments. Filter it, pause it, export it. An optional token gates the server, stored only as a hash.</p>
+      </div>
+      <figure data-reveal>
+        <div class="stock sheet-img"><img src={`${IMG}/mcp-log.webp`} alt="MindVault MCP log modal listing tool calls with tiers and durations" width="1600" height="1000" loading="lazy" /></div>
+        <figcaption>The MCP log, live. A refused call is shown as refused.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="pdf">
+    <div class="feature-row">
+      <div class="copy" data-reveal>
+        <h2>PDF in, PDF out, vectors kept</h2>
+        <p>Export renders text, Mermaid and SVG as vectors, so diagrams stay crisp at any zoom. Presets for academic, compact, book and presentation layouts, page size, margins, fonts, table of contents, page numbers and metadata. Batch export a folder or the whole vault, one PDF per note or one bound book.</p>
+        <p>PDFs also open inside the app: page thumbnails, zoom, search over the text layer, copy page text, and <code>![[file.pdf#page=3]]</code> embeds. Region highlights and comments are in the next release, held for testing.</p>
+        <div class="limit"><p>Honest limit: search hits are listed, not highlighted on the rendered page, and there is no drag-select over the page image yet. A decorative margin generator is in development and not in v0.0.8.</p></div>
+      </div>
+      <figure data-reveal>
+        <div class="stock sheet-img"><img src={`${IMG}/pdf-export.webp`} alt="MindVault PDF export dialog with style presets" width="1600" height="1000" loading="lazy" /></div>
+        <figcaption>The PDF export dialog. What you set is what the file gets.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="history">
+    <div class="feature-row">
+      <div class="copy" data-reveal>
+        <h2>Version history and a safety net</h2>
+        <p>Version history reads the vault’s git history: pick a commit, read the split or unified diff, preview that state, blame a line, or restore it. Recovery snapshots guard every note between commits. Saves are atomic, deletes go to the trash, external edits are watched and conflicts surfaced instead of silently overwritten, and frontmatter is preserved byte for byte.</p>
+        <p>The Git panel sits beside it: status, history, commit, without leaving the app. No repository yet? The history view says so and points at the Git panel to start one.</p>
+        <div class="limit"><p>Honest limit: snapshots are local recovery, not a backup service. Keep your own backup of anything that matters.</p></div>
+      </div>
+      <figure data-reveal>
+        <div class="stock sheet-img"><img src={`${IMG}/version-history.webp`} alt="MindVault version history with a diff of an earlier note state" width="1600" height="1000" loading="lazy" /></div>
+        <figcaption>Version history. Read the diff first, then decide.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="terminal">
+    <div class="feature-row">
+      <div class="copy" data-reveal>
+        <h2>A terminal and a CLI, in the vault</h2>
+        <p>A real PTY terminal panel with tabs, opened in the vault folder. The headless <code>mindvault</code> CLI works on the same files for scripts: quick capture into a heading, search, export, stats. Updates arrive as one small pill in the status bar. Available, progress, restart when you say so. Never an auto-restart.</p>
+      </div>
+      <figure data-reveal>
+        <div class="stock sheet-img"><img src={`${IMG}/terminal.webp`} alt="MindVault with the integrated terminal panel open under a note" width="1600" height="1000" loading="lazy" /></div>
+        <figcaption>The terminal panel under the note it belongs to.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="sync">
+    <h2>Sync over your own Wi-Fi</h2>
+    <p class="sub">Pair two devices on the same network with a one-time code and the vault syncs directly between them, encrypted, with no account and no server in the middle. Edits push live while both sides are open. Large files transfer in chunks behind your typing, so a big attachment never blocks a sentence. It is off by default, per vault.</p>
+    <p class="sub">Prefer your own sync? That still works. Git, Syncthing, iCloud, Dropbox, a USB stick. MindVault watches the folder and handles external edits.</p>
+    <div class="limit" data-reveal><p>Honest limit: LAN only. There is no cloud sync, no publish-to-web, and no shipping mobile app to sync to. The mobile port is parked.</p></div>
+  </section>
+
+  <section id="screens">
+    <h2>The rest of the app</h2>
+    <p class="sub">Graph, boards, queries, canvas, calendar, search. Captured from v0.0.8. Click a sheet to enlarge it.</p>
+    <div class="groove" role="tablist" aria-label="Screenshot">
+      {views.map(([id, label], i) => <button role="tab" data-view={id} aria-selected={i === 0 ? 'true' : 'false'}>{label}</button>)}
+    </div>
+    <figure class="screen" data-reveal>
+      <div class="stock sheet-img">
+        <img id="view-img" src={`${IMG}/editor.webp`} alt="MindVault screenshot, live preview editor" width="1600" height="1000" loading="lazy" />
+      </div>
+      <figcaption id="view-cap">{views[0][2]}</figcaption>
+    </figure>
+  </section>
+
+  <section id="more">
+    <h2>And the rest of the ledger</h2>
+    <div class="ledger">
+      <article data-reveal><h3>Query and plan</h3><p>Dataview DQL, Bases, Kanban, Tasks, Calendar and periodic notes, Canvas, Excalidraw-compatible drawings, and .todo board files. Built in, stored in open formats.</p></article>
+      <article data-reveal><h3>Find</h3><p>Ranked vault search with operators and PDF text, quick switcher over headings and aliases, vault-wide replace with preview, broken-link and orphan reports, vault statistics with charts.</p></article>
+      <article data-reveal><h3>Organise</h3><p>Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned, stacked and grouped tabs, named workspaces, breadcrumb navigation.</p></article>
+      <article data-reveal><h3>Export and import</h3><p>Vector PDF, HTML, static site, DOCX and ODT via pandoc, print. Imports from Obsidian, Notion, Evernote, Bear, Roam, Keep and Zotero.</p></article>
+      <article data-reveal><h3>Make it yours</h3><p>90 and more themes, dark, light and glass, custom accent, radius and glass opacity, CSS snippets, user themes, Obsidian keybindings, settings search that jumps to the exact row.</p></article>
+    </div>
+    <p class="ledger-note">The full list, with what is not done, is the <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>roadmap, 236 of 242</a>. The <a href={`${gh}/tree/main/docs`}>docs</a> describe each system as built.</p>
+  </section>
+</main>
+
+<dialog id="lightbox"><img alt="MindVault screenshot, enlarged" /></dialog>
+
+<script define:vars={{ IMG, views }}>
+  const bindGallery = () => {
+    const img = document.getElementById('view-img'), cap = document.getElementById('view-cap');
+    if (!img || img.dataset.bound) return;
+    img.dataset.bound = '1';
+    const caps = Object.fromEntries(views.map(([id, , c]) => [id, c]));
+    document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-selected', 'false'));
+      b.setAttribute('aria-selected', 'true');
+      const pre = new Image();
+      pre.onload = () => { img.src = pre.src; img.alt = `MindVault screenshot, ${b.textContent.trim()}`;
+        cap.textContent = caps[b.dataset.view]; };
+      pre.src = `${IMG}/${b.dataset.view}.webp`;
+    }));
+    const dlg = document.getElementById('lightbox');
+    img.addEventListener('click', () => { dlg.querySelector('img').src = img.src; dlg.showModal(); });
+    dlg.addEventListener('click', () => dlg.close());
+  };
+  document.addEventListener('astro:page-load', bindGallery);
+  bindGallery();
+</script>
+</Base>
