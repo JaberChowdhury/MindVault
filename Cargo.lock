@@ -2929,6 +2929,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-flashcards"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-reminders"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-study"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "filedescriptor"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4658,6 +4682,9 @@ dependencies = [
  "chrono",
  "diff-view",
  "excalidraw-render",
+ "feat-flashcards",
+ "feat-reminders",
+ "feat-study",
  "flate2",
  "font-kit",
  "hayro",
@@ -4666,6 +4693,7 @@ dependencies = [
  "lopdf 0.48.0",
  "markdown2pdf",
  "notify",
+ "notify-rust",
  "portable-pty",
  "pulldown-cmark",
  "regex",
