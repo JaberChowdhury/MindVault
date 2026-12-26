@@ -86,6 +86,9 @@ impl NotesApp {
         if stats {
             return (segments(None, "Vault statistics"), None);
         }
+        if let Some(kind) = self.active_note_id().and_then(|id| self.feat_tab_kind(id)) {
+            return (segments(None, kind.title()), None);
+        }
         match note.and_then(|n| self.notes.get(n).map(|entry| (n, entry))) {
             Some((n, entry)) => {
                 let rel = entry

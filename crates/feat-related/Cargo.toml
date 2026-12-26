@@ -1,0 +1,18 @@
+[package]
+name = "feat-related"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "MindVault related notes (TF-IDF cosine) and suggested wikilinks; never auto-edits"
+
+[lib]
+name = "feat_related"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"

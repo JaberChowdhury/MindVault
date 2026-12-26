@@ -427,6 +427,10 @@ impl NotesApp {
             "close-tab" => {
                 if self.stats_tab_active() {
                     self.close_stats_tab(cx);
+                } else if let Some(kind) =
+                    self.active_note_id().and_then(|id| self.feat_tab_kind(id))
+                {
+                    self.close_feat_tab(kind, cx);
                 } else if let Some(id) = self.active_note_id().filter(|id| self.is_todo_tab(*id)) {
                     self.close_todo_tab(id, cx);
                 } else if let Some(note) = self.active_note() {
@@ -546,6 +550,9 @@ impl NotesApp {
             "show-links" => self.show_in_right(RightTab::Links, cx),
             "toggle-backlinks-in-document" => self.toggle_backlinks_in_document(cx),
             "show-related-notes" => self.show_in_right(RightTab::Related, cx),
+            "show-link-suggestions" => self.show_in_right(RightTab::Related, cx),
+            "scan-attachments-ocr" => self.scan_ocr_command(cx),
+            "show-duplicates" => self.open_duplicates(cx),
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
             "show-tasks" => self.show_in_right(RightTab::Tasks, cx),
             "show-reports" => self.show_in_left(LeftView::Reports, cx),
@@ -563,6 +570,11 @@ impl NotesApp {
                 self.show_in_left(LeftView::Ai, cx);
             }
             "show-vault-statistics" => self.open_stats_tab(cx),
+            "open-flashcards" => self.open_feat_tab(super::study_features::FeatTab::Flashcards, cx),
+            "export-flashcards-anki" => self.export_flashcards_anki(cx),
+            "open-study-mode" => self.open_feat_tab(super::study_features::FeatTab::Study, cx),
+            "check-task-reminders" => self.check_reminders_now(true, cx),
+            "toggle-pomodoro" => self.toggle_pomodoro(cx),
             "random-note" => self.open_random_note(cx),
             "random-note-from-search" => self.open_random_from_search(cx),
             "rename-tag" => match self.selected_tag.clone() {
@@ -576,6 +588,11 @@ impl NotesApp {
             "split-note-by-headings" => self.split_note_by_headings(cx),
             "open-web-viewer" => self.open_web_viewer(None, window, cx),
             "save-web-clip" => self.web_save_clip(cx),
+            "clip-url" => self.open_clip_url("", window, cx),
+            "copy-clip-bookmarklet" => self.copy_clip_bookmarklet(cx),
+            "insert-citation" => self.open_citation(window, cx),
+            "insert-reference-list" => self.insert_reference_list(cx),
+            "share-note" => self.open_share_note(window, cx),
             "image-zoom-in" => self.media_zoom(1.25, cx),
             "image-zoom-out" => self.media_zoom(1.0 / 1.25, cx),
             "image-zoom-fit" => self.media_zoom_fit(cx),
@@ -585,6 +602,12 @@ impl NotesApp {
             "media-copy-path" => self.media_copy_path(cx),
             "media-play-pause" => self.media_play_pause(cx),
             "record-audio" => self.toggle_recording(cx),
+            "global-capture" | "inbox-triage" => {
+                self.open_system_modal(crate::system_features::SysModal::Capture, cx)
+            }
+            "voice-to-text" => self.open_system_modal(crate::system_features::SysModal::Voice, cx),
+            "backup-health" => self.open_system_modal(crate::system_features::SysModal::Backup, cx),
+            "backup-now" => self.run_backup_now(cx),
             "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
             "graph-controls" => self.graph_toggle_controls(cx),
@@ -900,7 +923,7 @@ impl NotesApp {
     /// `insert_math` path): one undo step through the document, note
     /// dirty like a typed edit, caret/selection at `select` (byte
     /// offsets inside `text`).
-    pub(super) fn insert_text_at_caret(
+    pub(crate) fn insert_text_at_caret(
         &mut self,
         text: &str,
         select: std::ops::Range<usize>,

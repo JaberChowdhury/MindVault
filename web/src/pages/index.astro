@@ -76,6 +76,20 @@ const compare = [
     <p class="ledger-note">The long version, with screenshots and limits, is on the <a href="/features/">features page</a>.</p>
     <p class="ledger-note">Data safety is not a feature row. Atomic saves, recovery snapshots, delete to trash, file-watcher conflict handling, and frontmatter preserved byte for byte.</p>
   </section>
+  <section id="todo">
+    <div class="feature-row">
+      <div class="copy" data-reveal>
+        <h2>A board that is just a file: <code>Board.todo</code></h2>
+        <p>Make a <code>.todo</code> file and it opens as a full-width kanban board in a tab. Drag cards between columns, set labels, priority and due dates, write the description in markdown. Underneath it is plain pretty-printed JSON in your vault, so it diffs, merges, greps and syncs like a note.</p>
+        <p>An empty <code>.todo</code> file is set up for you on open. No plugin, no database, no account. The board is yours the way the notes are.</p>
+        <p class="cta"><a class="btn btn--card" href="/features/#todo">See the .todo board</a></p>
+      </div>
+      <figure data-reveal>
+        <div class="stock sheet-img"><img src={`${IMG}/todo-board.webp`} alt="MindVault .todo board, four columns of cards with labels, priorities and due dates" width="1600" height="1000" loading="lazy" /></div>
+        <figcaption>A real <code>Board.todo</code> in v0.0.8. Click any screenshot to view it larger.</figcaption>
+      </figure>
+    </div>
+  </section>
 </main>
 
 <section class="board" id="benchmark">
@@ -172,7 +186,8 @@ const compare = [
       document.querySelectorAll('[data-theme]').forEach((x) => x.setAttribute('aria-selected', 'false'));
       b.setAttribute('aria-selected', 'true');
       const pre = new Image();
-      pre.onload = () => { img.src = pre.src; img.alt = `MindVault in the ${b.textContent.trim()} theme`; };
+      pre.onload = () => { img.closest('.sheet-img').classList.remove('is-loading'); img.src = pre.src; img.alt = `MindVault in the ${b.textContent.trim()} theme`; };
+      img.closest('.sheet-img').classList.add('is-loading');
       pre.src = `${IMG}/${b.dataset.theme}.webp`;
       cap.textContent = `${b.textContent.trim()}. Captured from v0.0.8.`;
     }));

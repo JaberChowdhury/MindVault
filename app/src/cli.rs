@@ -394,7 +394,10 @@ fn dispatch(
         "search" => (&["limit"], &[]),
         "create" => (&["content", "folder"], &[]),
         "daily" => (&["date"], &[]),
-        "capture" => (&["heading", "note"], &["prepend"]),
+        "capture" => (
+            &["heading", "note", "source"],
+            &["prepend", "inbox", "list"],
+        ),
         "export" => (&["format", "output"], &["force"]),
         "list" => (&["tag"], &[]),
         "todo" => (&["output"], &["md", "force"]),
@@ -1481,6 +1484,61 @@ fn cmd_capture(
         parsed.joined()
     };
     let text = text.trim_end_matches(['\n', '\r']);
+    // Global capture: timestamped entry into Inbox.md for triage
+    // (bind this in OS/WM shortcuts for a global hotkey — works on
+    // Wayland, where apps cannot grab keys). --list prints the
+    // untriaged entries instead of capturing.
+    if parsed.has("inbox") || parsed.has("list") {
+        let inbox = vault.join(feat_capture::INBOX_FILE);
+        if parsed.has("list") {
+            let content = std::fs::read_to_string(&inbox).unwrap_or_default();
+            let entries = feat_capture::parse_untriaged(&content);
+            if parsed.json {
+                print_json(
+                    out,
+                    &serde_json::json!({
+                        "path": feat_capture::INBOX_FILE,
+                        "entries": entries.iter().map(|entry| serde_json::json!({
+                            "timestamp": entry.timestamp,
+                            "source": entry.source,
+                            "text": entry.text,
+                        })).collect::<Vec<_>>(),
+                    }),
+                );
+            } else {
+                for entry in &entries {
+                    let _ = writeln!(
+                        out,
+                        "{} [{}] {}",
+                        entry.timestamp,
+                        entry.source,
+                        entry.text.replace('\n', " ")
+                    );
+                }
+            }
+            return Ok(EXIT_OK);
+        }
+        if text.trim().is_empty() {
+            return Err(usage("capture needs text (or '-' for stdin)".to_string()));
+        }
+        let timestamp = context.now.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let source = parsed.value("source").unwrap_or("cli");
+        feat_capture::append_to_inbox(vault, &timestamp, source, text)
+            .map_err(|error| fail(format!("could not capture to inbox: {error}")))?;
+        if parsed.json {
+            print_json(
+                out,
+                &serde_json::json!({
+                    "path": feat_capture::INBOX_FILE,
+                    "timestamp": timestamp,
+                    "source": source,
+                }),
+            );
+        } else {
+            let _ = writeln!(out, "{}", feat_capture::INBOX_FILE);
+        }
+        return Ok(EXIT_OK);
+    }
     if text.trim().is_empty() {
         return Err(usage("capture needs text (or '-' for stdin)".to_string()));
     }
@@ -2781,6 +2839,9 @@ fn cmd_uri(context: &Context, parsed: &Parsed, out: &mut dyn Write) -> CliResult
             crate::uri::UriAction::New { name, folder, .. } => {
                 serde_json::json!({ "name": name, "folder": folder })
             }
+            crate::uri::UriAction::Clip { url, .. } => {
+                serde_json::json!({ "url": url })
+            }
         };
         print_json(
             out,
@@ -2818,7 +2879,8 @@ COMMANDS:
     search <query>       Full-text search (title, tags, headings, body)
     create <title>       Create a note (title may contain folders: a/b)
     daily                Create (if needed) and print today's daily note
-    capture <text>       Append text to today's daily note (or --note)
+    capture <text>       Append text to today's daily note (or --note;
+                         --inbox = timestamped Inbox.md entry)
     export <note>        Export a note as md, html or pdf
     list                 List notes (optionally --tag <tag>)
     tags                 List tags with note counts
@@ -2949,6 +3011,8 @@ mindvault capture — append text to a note
 USAGE:
     mindvault capture <text...> [--heading <heading>] [--note <note>]
                       [--prepend] [--json]
+    mindvault capture --inbox <text...> [--source <name>] [--json]
+    mindvault capture --list [--json]
 
 Without --note the text goes to today's daily note (created when
 missing). With --note it goes to that note (title or path; created
@@ -2961,6 +3025,10 @@ OPTIONS:
     --heading <heading>  Heading to file under (e.g. Inbox or \"## Log\")
     --note <note>        Target note instead of today's daily note
     --prepend            Insert at the start (of the heading section)
+    --inbox              Global capture: timestamped entry in Inbox.md
+                         for triage (bind in OS shortcuts for a hotkey)
+    --source <name>      Capture source tag with --inbox (default cli)
+    --list               List untriaged Inbox.md entries
     --json               {path, heading, created}
     --vault <path>       Vault directory
 "
@@ -3530,6 +3598,23 @@ mod tests {
         assert_eq!(out.trim(), "Inbox.md");
         assert_eq!(vault.read("Inbox.md"), "# Inbox\n\nfirst entry\n");
         assert_eq!(run_cli(&ctx, &["capture"]).0, EXIT_USAGE);
+        // Global capture: --inbox appends a timestamped triage
+        // entry; --list shows untriaged entries.
+        let (code, out, _) = run_cli(
+            &ctx,
+            &[
+                "capture", "--inbox", "--source", "hotkey", "global", "thought",
+            ],
+        );
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Inbox.md");
+        let inbox = vault.read("Inbox.md");
+        assert!(inbox.contains("mv-capture"), "{inbox}");
+        assert!(inbox.contains("source=hotkey"), "{inbox}");
+        assert!(inbox.contains("global thought"), "{inbox}");
+        let (code, out, _) = run_cli(&ctx, &["capture", "--list"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("[hotkey] global thought"), "{out}");
     }
 
     #[test]

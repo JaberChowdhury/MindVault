@@ -1,0 +1,26 @@
+[package]
+name = "feat-citation"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "MindVault citations: DOI/arXiv/ISBN/URL lookup, BibTeX, reference lists"
+rust-version = "1.85"
+
+[lib]
+name = "feat_citation"
+path = "src/lib.rs"
+
+# serde_json is already in the root Cargo.lock; nothing new is pulled in.
+# Fetching shells out to the system curl like the rest of the app.
+[dependencies]
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

@@ -40,6 +40,7 @@ mod blocks;
 mod caret;
 mod clipboard;
 mod folding;
+mod ghost;
 pub(crate) mod image;
 mod indent;
 mod input;
@@ -56,6 +57,7 @@ mod typing;
 mod vim;
 
 pub use folding::FoldSettings;
+pub use ghost::{GhostBlockKind, GhostContext, GhostProvider, GhostText};
 pub use indent::IndentSettings;
 pub use keys::init;
 use keys::{
@@ -468,6 +470,12 @@ pub struct Editor {
     /// `markdown::SourceStyle`'s default; the host's setting drives it.
     line_numbers: bool,
     indent_settings: IndentSettings,
+    /// Host ghost-text provider and its current answer, cached
+    /// on (document revision, selection, mode). See `ghost.rs`;
+    /// `None` provider means no ghost and no cost.
+    ghost_provider: Option<ghost::GhostProvider>,
+    ghost: Option<ghost::GhostText>,
+    ghost_key: Option<(u64, Selection, Mode)>,
     placeholder: Option<SharedString>,
     /// In a text-buffer mode `doc` is one fenced block holding the markdown,
     /// so every operation below that is about *blocks* asks
@@ -712,6 +720,9 @@ impl Editor {
             focus_mode: false,
             line_numbers: false,
             indent_settings: IndentSettings::default(),
+            ghost_provider: None,
+            ghost: None,
+            ghost_key: None,
             placeholder: None,
             focus_handle: cx.focus_handle(),
             marked: None,

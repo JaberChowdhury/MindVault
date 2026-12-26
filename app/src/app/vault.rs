@@ -154,6 +154,7 @@ impl NotesApp {
         });
         self.register_editor_target(note, editor.entity_id(), cx);
         self.wire_editor_vim(&editor, cx);
+        self.install_ghost_provider(&editor, cx);
         // Fold settings from Settings, and this note's folds from the
         // last session, restored against the note as it stands.
         let fold_settings = self.fold_settings();
@@ -198,6 +199,7 @@ impl NotesApp {
                 this.on_note_edited(note, cx);
                 this.find_note_edited(note, cx);
                 this.refresh_spellcheck(note, cx);
+                this.suggest_note_edited(note);
                 // A checkbox flip stamps (or un-stamps) the Tasks done
                 // date. Deferred: applying inside the document's own
                 // event would re-enter it, and the recompute against the
@@ -2833,6 +2835,7 @@ impl NotesApp {
         crate::vault_config::record_recent(&mut recents, &path);
         self.recent_vaults = recents.iter().map(PathBuf::from).collect();
         self.load_quick_capture_config(&path, cx);
+        self.maybe_scheduled_backup(cx);
         // Join the vault's shared model before watcher/index so
         // ownership and snapshot adoption see this window.
         self.attach_shared_vault(&path, cx);

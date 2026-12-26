@@ -48,6 +48,62 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
     </div>
   </section>
 
+  <section id="todo">
+    <h2>The board is a file: <code>.todo</code></h2>
+    <p class="sub">Most kanban tools keep your board in their database, or hide it inside a markdown table that only one plugin can read. MindVault gives the board its own file type. A <code>.todo</code> file in the vault opens as a kanban tab, and the file itself is plain JSON you can read, diff and repair by hand.</p>
+    <figure data-reveal style="margin-top:var(--space-xl)">
+      <div class="stock sheet-img"><img src={`${IMG}/todo-board.webp`} alt="MindVault .todo board at full width, Backlog, In progress, Review and Done columns" width="1600" height="1000" loading="lazy" /></div>
+      <figcaption>The board takes the whole tab. Columns, counts, filter, sort and export sit above the cards.</figcaption>
+    </figure>
+    <div class="feature-row" style="margin-top:var(--space-2xl)">
+      <div class="copy" data-reveal>
+        <h3>Cards that carry the work</h3>
+        <ul>
+          <li>Drag and drop between columns. The whole card travels, not a tooltip.</li>
+          <li>Labels, priority, due date with a real date picker, and a colour picker for the card edge.</li>
+          <li>The description is markdown. Checklists inside it count toward the progress bar on the card.</li>
+          <li>Columns have colours, work-in-progress limits, collapse, and a done column that stamps completion.</li>
+          <li>Filter cards, sort, archive, export. Search finds card titles, descriptions and labels like note text.</li>
+          <li>Cards wear your theme, glass included. Accent colour stays a small edge, never full paint.</li>
+        </ul>
+        <p>Start one by making a file. An empty <code>.todo</code> gets its basic structure written and validated on open, then renders as a board. The CLI works on the same file: <code>mindvault todo list</code>, <code>add</code>, <code>move</code>, <code>done</code>, <code>export</code>. MCP clients can read and move cards too, inside the tiers you granted.</p>
+      </div>
+      <figure data-reveal>
+        <div class="stock sheet-img"><img src={`${IMG}/todo-card.webp`} alt="MindVault .todo card editor with markdown description, date and colour pickers" width="1600" height="1000" loading="lazy" /></div>
+        <figcaption>One card, opened. Description, checklist, due date, labels and colour in one modal.</figcaption>
+      </figure>
+    </div>
+    <div class="feature-row" style="margin-top:var(--space-2xl)">
+      <div class="copy" data-reveal>
+        <h3>Plain JSON, on purpose</h3>
+        <p>Pretty-printed, two-space indent, defaults omitted. A move rewrites one card, so git diffs stay small and two people moving different cards rarely conflict. Unknown fields from a newer version round-trip untouched. Compression was measured and rejected: git already compresses, and a blob cannot be merged line by line.</p>
+        <p>Against the Obsidian Kanban plugin, whose board is a markdown file full of tables and plugin settings, a <code>.todo</code> file is a format of its own: any editor opens it, any script reads it, and deleting MindVault leaves a board you can still parse.</p>
+        <div class="limit"><p>Honest limit: there is no card search inside a board yet, no backlinks from cards to notes, and columns cannot be drag-reordered. The format is version 1 and documented in the repo.</p></div>
+      </div>
+      <figure data-reveal>
+        <div class="stock todo-json"><pre>{`{
+  "version": 1,
+  "title": "MindVault launch",
+  "columns": [
+    { "id": "c2", "title": "In progress" }
+  ],
+  "cards": [
+    {
+      "id": "card-3",
+      "column_id": "c2",
+      "title": "Benchmark page",
+      "description": "- [x] five reps\\n- [ ] publish",
+      "priority": "high",
+      "due": "2026-12-27",
+      "labels": ["website"]
+    }
+  ]
+}`}</pre></div>
+        <figcaption>The same board, as it sits on disk. This is the whole format.</figcaption>
+      </figure>
+    </div>
+  </section>
+
   <section id="core-plugins">
     <div class="feature-row">
       <div class="copy" data-reveal>
@@ -162,7 +218,6 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   </section>
 </main>
 
-<dialog id="lightbox"><img alt="MindVault screenshot, enlarged" /></dialog>
 
 <script define:vars={{ IMG, views }}>
   const bindGallery = () => {
@@ -174,13 +229,11 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
       document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-selected', 'false'));
       b.setAttribute('aria-selected', 'true');
       const pre = new Image();
-      pre.onload = () => { img.src = pre.src; img.alt = `MindVault screenshot, ${b.textContent.trim()}`;
+      pre.onload = () => { img.closest('.sheet-img').classList.remove('is-loading'); img.src = pre.src; img.alt = `MindVault screenshot, ${b.textContent.trim()}`;
         cap.textContent = caps[b.dataset.view]; };
+      img.closest('.sheet-img').classList.add('is-loading');
       pre.src = `${IMG}/${b.dataset.view}.webp`;
     }));
-    const dlg = document.getElementById('lightbox');
-    img.addEventListener('click', () => { dlg.querySelector('img').src = img.src; dlg.showModal(); });
-    dlg.addEventListener('click', () => dlg.close());
   };
   document.addEventListener('astro:page-load', bindGallery);
   bindGallery();

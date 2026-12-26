@@ -1,0 +1,55 @@
+[package]
+name = "feat-backup"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "MindVault backup health: vault zip, retention, restore-test, optional password encryption"
+rust-version = "1.85"
+
+[lib]
+name = "feat_backup"
+path = "src/lib.rs"
+
+# Every dependency is already in the workspace lockfile (flate2 via
+# app/vault-sync, sha2/hmac/hkdf/chacha20 via vault-sync): no new
+# crates. age / zip-AES were rejected — both add a fresh dep tree
+# for what these vetted primitives already cover (see lib docs).
+[dependencies]
+flate2 = "1"
+sha2 = "0.11" # hmac 0.13 is built on digest 0.11 (see vault-sync)
+hmac = "0.13"
+hkdf = "0.13"
+chacha20 = "0.10"
+rand = "0.9" # already in lockfile via vault-sync
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "warn"
+dead_code = "warn"
+unused_imports = "warn"
+unused_variables = "warn"
+unreachable_code = "warn"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "allow", priority = -1 }
+dbg_macro = "deny"
+disallowed_methods = "deny"
+redundant_clone = "warn"
+inefficient_to_string = "warn"
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+wildcard_enum_match_arm = "warn"

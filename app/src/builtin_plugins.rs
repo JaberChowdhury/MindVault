@@ -258,9 +258,9 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         plugin(
             "quick-capture",
             "Quick capture",
-            "Capture a thought into the inbox without leaving the note.",
+            "Capture a thought into the inbox without leaving the note; global capture appends timestamped entries to Inbox.md for triage.",
             glyph::Zap,
-            &["quick-capture"],
+            &["quick-capture", "global-capture", "inbox-triage"],
         ),
         "ribbon-quick-capture",
         "quick-capture",
@@ -357,7 +357,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
                 "Related notes",
                 "Notes related to the active one, found on-device.",
                 glyph::Sparkles,
-                &["show-related-notes"],
+                &["show-related-notes", "show-link-suggestions"],
             ),
             &[setting(
                 "local_ai_enabled",
@@ -459,6 +459,42 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         ),
         "ribbon-vault-stats",
         "show-vault-statistics",
+    ),
+    ribbon(
+        settings(
+            plugin(
+                "flashcards",
+                "Flashcards",
+                "Spaced-repetition review of Q::/A::, #flashcard and cloze cards in your notes (SM-2).",
+                glyph::Layers,
+                &["open-flashcards", "export-flashcards-anki"],
+            ),
+            &[setting(
+                "flashcards_include_cloze",
+                "Include cloze cards",
+                "Review {{c1::…}} cloze deletions alongside Q/A cards.",
+            )],
+        ),
+        "ribbon-flashcards",
+        "open-flashcards",
+    ),
+    ribbon(
+        settings(
+            plugin(
+                "study-mode",
+                "Study mode",
+                "Exam countdowns, syllabus checklist progress, revision due and a pomodoro timer.",
+                glyph::BookOpen,
+                &["open-study-mode", "toggle-pomodoro"],
+            ),
+            &[setting(
+                "study_auto_break",
+                "Auto-start break",
+                "Start the pomodoro break automatically when focus ends.",
+            )],
+        ),
+        "ribbon-study",
+        "open-study-mode",
     ),
     // Bottom cluster.
     ribbon(
@@ -590,6 +626,20 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         "linter",
     ),
     plugin(
+        "voice-to-text",
+        "Voice to text",
+        "Transcribe recordings with a system whisper engine; model downloads on demand, never bundled.",
+        glyph::AudioLines,
+        &["voice-to-text"],
+    ),
+    plugin(
+        "backup-health",
+        "Backup health",
+        "Scheduled zip backups of the vault with retention, optional password encryption and restore-test verification.",
+        glyph::ShieldCheck,
+        &["backup-now", "backup-health"],
+    ),
+    plugin(
         "audio-recorder",
         "Audio recorder",
         "Record audio into the vault.",
@@ -608,6 +658,27 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
             "show-tasks",
         ],
     ),
+    settings(
+        plugin(
+            "task-reminders",
+            "Task reminders",
+            "Remind about 📅 / due:: task dates and .todo card dues, with lead time, quiet hours and snooze. Fires only while MindVault runs.",
+            glyph::Clock,
+            &["check-task-reminders"],
+        ),
+        &[
+            setting(
+                "reminders_system_notifications",
+                "System notifications",
+                "Also send an OS notification when a reminder fires (the in-app toast always shows).",
+            ),
+            setting(
+                "reminders_quiet_hours",
+                "Quiet hours",
+                "Hold reminders between 22:00 and 07:00; they fire after, never dropped.",
+            ),
+        ],
+    ),
     plugin(
         "dataview",
         "Dataview",
@@ -621,6 +692,20 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         "Snapshots and version history for notes.",
         glyph::Clock,
         &["file-recovery", "version-history"],
+    ),
+    plugin(
+        "ocr-search",
+        "OCR search",
+        "Text inside image attachments, OCR'd in the background with tesseract when installed (not bundled), plus PDF text layers — all searchable.",
+        glyph::FileImage,
+        &["scan-attachments-ocr"],
+    ),
+    plugin(
+        "duplicate-merge",
+        "Duplicate merge",
+        "Near-duplicate notes by shared phrasing, merged only after you confirm, with an undo manifest.",
+        glyph::Copy,
+        &["show-duplicates"],
     ),
     tab(
         settings(
@@ -641,6 +726,61 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
                     "link_previews_enabled",
                     "Link preview cards",
                     "Fetch Open Graph metadata for link preview cards.",
+                ),
+            ],
+        ),
+        "editor",
+    ),
+    plugin(
+        "web-clipper",
+        "Web clipper",
+        "Clip a URL into a note with its source (SSRF-guarded fetch, images to attachments).",
+        glyph::Scissors,
+        &["clip-url", "copy-clip-bookmarklet"],
+    ),
+    plugin(
+        "citations",
+        "Citations",
+        "DOI/arXiv/ISBN/URL lookup into references.bib with [@citekey] insertion.",
+        glyph::Quote,
+        &["insert-citation", "insert-reference-list"],
+    ),
+    plugin(
+        "share-note",
+        "Share note",
+        "Share one note as standalone HTML or a secret GitHub gist.",
+        glyph::Share,
+        &["share-note"],
+    ),
+    tab(
+        settings(
+            plugin(
+                "suggestions",
+                "Ghost suggestions",
+                "Faint completion after the caret while writing prose. Tab accepts, any other key ignores; never in code, links or math.",
+                glyph::Sparkles,
+                &[],
+            ),
+            &[
+                setting(
+                    "suggest_source_vault",
+                    "Vault vocabulary",
+                    "Words, titles, headings and tags from this vault, ranked first.",
+                ),
+                setting(
+                    "suggest_source_dictionary",
+                    "English dictionary",
+                    "The built-in frequency dictionary of common English words.",
+                ),
+                setting(
+                    "suggest_source_next_word",
+                    "Next-word prediction",
+                    "Predict the next word after a space, learned from this vault.",
+                ),
+                setting(
+                    "suggest_source_spell",
+                    "Spell correction",
+                    "Offer a correction ghost for a word one edit from a common word.",
                 ),
             ],
         ),
@@ -953,6 +1093,8 @@ mod tests {
             "ribbon-reports",
             "ribbon-ai",
             "ribbon-vault-stats",
+            "ribbon-flashcards",
+            "ribbon-study",
             "ribbon-workspaces",
             "ribbon-vaults",
             "ribbon-settings",
@@ -960,7 +1102,7 @@ mod tests {
         ] {
             assert!(registered.contains(element_id), "{element_id} unregistered");
         }
-        assert_eq!(registered.len(), 25);
+        assert_eq!(registered.len(), 27);
     }
 
     #[test]

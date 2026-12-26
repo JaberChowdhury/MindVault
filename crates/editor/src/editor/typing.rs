@@ -18,6 +18,9 @@ impl Editor {
     /// Typing, backspace, delete and IME all land here, so none of them has to
     /// ask whether a selection was empty.
     pub(super) fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+        // Typing past a ghost refuses it (typing its own next
+        // character does not; see ghost.rs).
+        self.refuse_ghost(Some(text));
         if self.insert_multi(text, cx) {
             return;
         }
@@ -877,6 +880,7 @@ impl Editor {
     }
 
     pub(super) fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+        self.refuse_ghost(None);
         self.delete_back(cx);
     }
 
@@ -1017,6 +1021,8 @@ impl Editor {
         if self.menu_took_enter(window, cx) {
             return;
         }
+        // Enter never accepts a ghost; it refuses it and splits.
+        self.refuse_ghost(None);
         let at = self.cursor();
         // In the source, Enter is a smart list's Enter: continue
         // the item, renumber what follows, step out of an empty
@@ -1207,6 +1213,11 @@ impl Editor {
         if self.tag.as_ref().is_some_and(|menu| menu.has_rows()) && self.confirm_tag(None, cx) {
             return;
         }
+        // Tab accepts a ghost suggestion before it indents; with
+        // no ghost up, Tab is exactly what it always was.
+        if self.accept_ghost(cx) {
+            return;
+        }
         if !self.blocks() {
             if self.step_live_cell(true, cx) {
                 return;
@@ -1381,6 +1392,7 @@ impl Editor {
     /// Escape closes an open menu, and otherwise collapses a selection — the
     /// things there are to back out of, innermost first.
     pub(super) fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        self.refuse_ghost(None);
         if self.table_drag.take().is_some() {
             self.table_dragged = true;
             cx.notify();

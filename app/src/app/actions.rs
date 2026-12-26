@@ -275,6 +275,9 @@ impl NotesApp {
         if self.stats_tab_active() {
             return format!("Vault statistics — {}", self.vault_name);
         }
+        if let Some(kind) = self.active_note_id().and_then(|id| self.feat_tab_kind(id)) {
+            return format!("{} — {}", kind.title(), self.vault_name);
+        }
         match self.active_note() {
             Some(note) => format!("{} — {}", self.notes[note].title, self.vault_name),
             None => "MindVault".into(),

@@ -269,3 +269,42 @@ table.tiers{border-collapse:collapse;width:100%;margin-top:var(--space-lg);font-
   .js [data-reveal]{opacity:1;transform:none}
   ::view-transition-old(root),::view-transition-new(root){animation:none}
 }
+
+/* image loading: cotton sheet with a daylight sweep and pressed grooves, no spinner */
+.sheet-img,.hero-sheet{position:relative}
+.sheet-img img,.hero-sheet img{transition:opacity 320ms var(--ease-out)}
+.is-loading img{opacity:0}
+.is-loading::after{content:"";position:absolute;inset:var(--space-sm);border-radius:4px;pointer-events:none;
+  background:
+    linear-gradient(100deg,transparent 30%,oklch(var(--lit) / 0.55) 50%,transparent 70%),
+    repeating-linear-gradient(0deg,transparent 0 34px,oklch(var(--shade) / 0.07) 34px 35px),
+    linear-gradient(100deg,var(--color-paper-2),var(--color-paper-3));
+  background-size:220% 100%,100% 100%,100% 100%;
+  box-shadow:var(--press-groove);
+  animation:sheet-sweep 1.6s var(--ease-out) infinite}
+@keyframes sheet-sweep{from{background-position:120% 0,0 0,0 0}to{background-position:-120% 0,0 0,0 0}}
+.zoomable{cursor:zoom-in}
+
+/* lightbox: the screenshot on a cotton sheet, letterpress controls */
+dialog#lightbox{border:0;padding:var(--space-md);background-color:var(--color-cotton);background-image:var(--tex-cotton);
+  color:var(--color-print);border-radius:var(--radius-stock);max-width:min(1560px,96vw);max-height:94vh;
+  box-shadow:var(--edge-stock),var(--cast-stock-lift)}
+dialog#lightbox::backdrop{background:oklch(var(--deep) / 0.74)}
+dialog#lightbox figure{display:grid;gap:var(--space-md)}
+dialog#lightbox .lb-img{position:relative;min-height:200px}
+dialog#lightbox img{border-radius:4px;width:100%;max-height:calc(94vh - 215px);object-fit:contain;background:var(--color-paper-2)}
+dialog#lightbox figcaption{margin:0;display:flex;gap:var(--space-lg);align-items:baseline;flex-wrap:wrap}
+dialog#lightbox .lb-count{font-family:var(--font-outlier);font-size:13px;color:var(--color-muted)}
+.lb-bar{display:flex;gap:var(--space-sm);align-items:center}
+.lb-bar .spacer{flex:1}
+dialog#lightbox[open]{animation:lb-in 220ms var(--ease-out)}
+@keyframes lb-in{from{opacity:0;transform:translateY(8px)}}
+
+/* .todo showcase */
+.todo-json{padding:var(--space-lg);overflow-x:auto}
+.todo-json pre{margin:0;font-family:var(--font-outlier);font-size:13.5px;line-height:1.7;color:var(--color-ink-2)}
+.todo-json .k{color:var(--color-accent-2)}
+@media(prefers-reduced-motion:reduce){
+  .is-loading::after{animation:none}
+  dialog#lightbox[open]{animation:none}
+}

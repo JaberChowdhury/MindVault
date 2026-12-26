@@ -10,6 +10,8 @@
 //! * `mindvault://search?vault=…&query=<text>`
 //! * `mindvault://daily?vault=…[&date=YYYY-MM-DD]`
 //! * `mindvault://new?vault=…&name=<title>[&folder=<rel>][&content=<md>]`
+//! * `mindvault://clip?url=<https://…>` — open the web clipper on a
+//!   URL (the bookmarklet route; the user still confirms the clip).
 //!   (`file=` is accepted as an alias for `name=`; `append=true`
 //!   appends `content` to an existing note instead of failing).
 //! * `mindvault://x-callback-url/<action>?…` — the x-callback-url
@@ -68,6 +70,10 @@ pub enum UriAction {
         content: Option<String>,
         append: bool,
     },
+    Clip {
+        vault: Option<String>,
+        url: String,
+    },
 }
 
 /// A parsed URI: the action plus x-callback-url parameters.
@@ -86,7 +92,8 @@ impl UriRequest {
             | UriAction::Vault { vault }
             | UriAction::Search { vault, .. }
             | UriAction::Daily { vault, .. }
-            | UriAction::New { vault, .. } => vault.as_deref(),
+            | UriAction::New { vault, .. }
+            | UriAction::Clip { vault, .. } => vault.as_deref(),
         }
     }
 
@@ -98,6 +105,7 @@ impl UriRequest {
             UriAction::Search { .. } => "search",
             UriAction::Daily { .. } => "daily",
             UriAction::New { .. } => "new",
+            UriAction::Clip { .. } => "clip",
         }
     }
 }
@@ -306,12 +314,22 @@ pub fn parse_uri(uri: &str) -> Result<UriRequest, String> {
                 append: truthy(params.get("append")),
             }
         }
+        "clip" => {
+            let url = get("url").ok_or_else(|| "clip needs a url= parameter".to_string())?;
+            // Shape only here; the clipper's SSRF guard runs on fetch.
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err("clip url= must be an http(s) URL".to_string());
+            }
+            UriAction::Clip { vault, url }
+        }
         "" => {
-            return Err("mindvault:// URI has no action (open/vault/search/daily/new)".to_string());
+            return Err(
+                "mindvault:// URI has no action (open/vault/search/daily/new/clip)".to_string(),
+            );
         }
         other => {
             return Err(format!(
-                "unknown mindvault:// action '{other}' (open/vault/search/daily/new)"
+                "unknown mindvault:// action '{other}' (open/vault/search/daily/new/clip)"
             ));
         }
     };
@@ -524,6 +542,16 @@ mod tests {
         assert!(parse_uri("mindvault://open?file=..%2Fsecret.md").is_err());
         assert!(parse_uri("mindvault://new?name=..%2Fevil").is_err());
         assert!(parse_uri("mindvault://search").is_err());
+        let clip = parse_uri("mindvault://clip?url=https%3A%2F%2Fexample.com%2Fpost").unwrap();
+        assert_eq!(
+            clip.action,
+            UriAction::Clip {
+                vault: None,
+                url: "https://example.com/post".to_string()
+            }
+        );
+        assert!(parse_uri("mindvault://clip?url=file%3A%2F%2F%2Fetc%2Fpasswd").is_err());
+        assert!(parse_uri("mindvault://clip").is_err());
         assert!(parse_uri("mindvault://open?file=%zz").is_err());
     }
 

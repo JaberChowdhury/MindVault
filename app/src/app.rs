@@ -806,6 +806,9 @@ pub struct NotesApp {
     pub(crate) spellcheck: Option<crate::spellcheck::Checker>,
     /// Words ignored in this vault (per-vault state), sorted.
     pub(crate) spellcheck_ignored: Vec<String>,
+    /// Ghost-text suggestion state shared with every editor's
+    /// provider (see `suggest.rs`). Off = dropped index, no cost.
+    pub(crate) suggest: std::rc::Rc<std::cell::RefCell<crate::suggest::SuggestState>>,
     /// Notes whose next document edit is the linter formatting on
     /// save (or a vault lint about to save): the edit syncs the
     /// buffer but must not re-mark the note dirty.
@@ -904,6 +907,9 @@ pub struct NotesApp {
     /// `layout::STATS_TAB_PATH`. At most one such tab exists
     /// across both panes: opening focuses the existing one.
     stats_tab_id: NoteId,
+    /// Optional study features (flashcards / study mode / task
+    /// reminders; see app/study_features.rs).
+    feat: study_features::FeatState,
     /// The delete awaiting confirmation, if the dialog is up.
     pending_delete: Option<PendingDelete>,
     /// Vault-wide index over every `.md` file (see `vault_index.rs`), so
@@ -1000,6 +1006,8 @@ pub struct NotesApp {
     /// The reader-mode web viewer pane, when open (see `web.rs` /
     /// `app/web_pane.rs`). Replaces the editor area, like the graph.
     web_pane: Option<web_pane::WebPane>,
+    /// Optional web features modal (clipper/citations/share).
+    feat_web: Option<feat_web_pane::FeatWebModal>,
     /// Link preview metadata + fetch queue behind bookmark/hover
     /// cards; interior-mutable because previews are asked at paint.
     web_previews: std::cell::RefCell<web_pane::PreviewStore>,
@@ -1137,6 +1145,8 @@ pub struct NotesApp {
     last_period: Option<(crate::periodic::Period, chrono::NaiveDate)>,
     /// Quick capture dialog + per-vault choices (see `quick_capture.rs`).
     capture: crate::quick_capture::CaptureState,
+    /// Global capture / voice / backup modal + fields (system_features.rs).
+    pub(crate) system: crate::system_features::SystemFeatures,
     /// False until the persisted state has been restored once. Guards
     /// `persist_state`: startup installs a default theme (which would
     /// otherwise write default settings over the global state file
@@ -1156,6 +1166,8 @@ pub struct NotesApp {
     /// because painting takes `&self` yet a paint may sync the
     /// index (incrementally) and persist it.
     local_ai: std::cell::RefCell<crate::local_ai::LocalAiCache>,
+    /// OCR search / link suggestions / duplicates state (feat_index.rs).
+    feat_index: feat_index::FeatIndexState,
     /// Developer performance overlay (see `perf.rs`); mounted only
     /// while `settings.show_stats` is on.
     perf: crate::perf::PerfOverlay,
@@ -1471,6 +1483,7 @@ impl NotesApp {
             .detach();
         }
         let capture = crate::quick_capture::CaptureState::new(cx);
+        let system = crate::system_features::SystemFeatures::new(cx);
         // Unique-note settings fields write through on every change.
         for field in [&capture.unique_format, &capture.unique_folder] {
             cx.subscribe(field, |this, _, event, cx| {
@@ -2024,6 +2037,7 @@ impl NotesApp {
             version_history: None,
             history_tab_active: false,
             stats_tab_id: NoteId::next(),
+            feat: study_features::FeatState::new(cx),
             pending_delete: None,
             index: crate::vault_index::VaultIndex::default(),
             index_generation: 0,
@@ -2056,12 +2070,16 @@ impl NotesApp {
             linter: crate::linter::LinterConfig::default(),
             spellcheck: None,
             spellcheck_ignored: Vec::new(),
+            suggest: std::rc::Rc::new(std::cell::RefCell::new(
+                crate::suggest::SuggestState::default(),
+            )),
             lint_suppressed: HashSet::new(),
             base_pane: None,
             todo_pane: None,
             todo_tabs: Vec::new(),
             canvas_pane: None,
             web_pane: None,
+            feat_web: None,
             web_previews: std::cell::RefCell::new(web_pane::PreviewStore::default()),
             canvas_autosave_task: None,
             focus_canvas_next: false,
@@ -2110,11 +2128,13 @@ impl NotesApp {
             template_prompt: None,
             last_period: None,
             capture,
+            system,
             persist_ready: false,
             restoring_state: false,
             task_dialog: None,
             links_cache: std::cell::RefCell::new(None),
             local_ai: std::cell::RefCell::new(crate::local_ai::LocalAiCache::default()),
+            feat_index: feat_index::FeatIndexState::default(),
             perf: crate::perf::PerfOverlay::new(cx),
             tree_cache: std::cell::RefCell::new(None),
             tags_cache: std::cell::RefCell::new(None),
@@ -2359,6 +2379,16 @@ impl NotesApp {
         if std::env::var_os("SHOT_PALETTE").is_some() {
             this.palette_open = true;
         }
+        // SHOT_FEAT_WEB=clip|citation|share: the optional web
+        // features modal, seeded (no network, nothing persists).
+        if let Ok(kind) = std::env::var("SHOT_FEAT_WEB") {
+            let seed = match kind.as_str() {
+                "citation" => "10.1038/s41586-020-2649-2",
+                "share" => "",
+                _ => "https://example.com/article",
+            };
+            this.shot_open_feat_web(&kind, seed, cx);
+        }
         // SHOT_EXPORT=1: the print & export dialog (Wave 10), with
         // live pandoc/lp detection rows.
         if std::env::var_os("SHOT_EXPORT").is_some() {
@@ -2501,6 +2531,15 @@ impl NotesApp {
                 ),
             }
         }
+        // SHOT_SYSTEM=<capture|voice|backup>: system-features modal open.
+        if let Ok(kind) = std::env::var("SHOT_SYSTEM") {
+            let modal = match kind.as_str() {
+                "voice" => crate::system_features::SysModal::Voice,
+                "backup" => crate::system_features::SysModal::Backup,
+                _ => crate::system_features::SysModal::Capture,
+            };
+            this.open_system_modal(modal, cx);
+        }
         // SHOT_STATS=<overview|writing|links|tags|health>:
         // statistics tab open on that analytics tab.
         if let Ok(tab) = std::env::var("SHOT_STATS")
@@ -2509,6 +2548,21 @@ impl NotesApp {
             this.stats_tab = tab;
             this.open_stats_tab(cx);
         }
+        // SHOT_FEAT=flashcards|study: study-feature tabs seeded
+        // in memory (never persisted) for their screenshots.
+        if let Ok(mode) = std::env::var("SHOT_FEAT") {
+            let kind = match mode.as_str() {
+                "study" => Some(study_features::FeatTab::Study),
+                "flashcards" => Some(study_features::FeatTab::Flashcards),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                this.seed_feat_shot(kind, cx);
+            }
+        }
+        // Task-reminder background check (only while its plugin
+        // is on; the loop stops itself when turned off).
+        this.arm_feat_timers(cx);
         if let Ok(raw) = std::env::var("SHOT_SETTINGS_JUMP")
             && let Some((tab, title)) = raw.split_once(':')
             && let Some(tab) = crate::settings::SettingsTab::from_id(tab)
@@ -3440,7 +3494,7 @@ impl NotesApp {
             let seeds: [(&str, &str); 6] = [
                 (
                     "Growing tomatoes",
-                    "# Growing tomatoes\n\nTomatoes need full sun, deep watering and rich soil. Prune the suckers, stake the vines, and feed with compost. Blight spreads in wet weather, so water at the base and mulch the soil.\n",
+                    "# Growing tomatoes\n\nTomatoes need full sun, deep watering and rich soil. Prune the suckers, stake the vines, and feed with compost. Blight spreads in wet weather, so water at the base and mulch the soil. See Compost basics for feeding the beds.\n",
                 ),
                 (
                     "Pepper care",
@@ -3484,6 +3538,25 @@ impl NotesApp {
             this.right_width = 340.0;
             this.ensure_open(first, cx);
             this.pending_focus = this.note_id(first);
+        }
+        // SHOT_DUPLICATES=1 seeds a near-duplicate pair in memory
+        // and opens the duplicates overlay. In-memory only.
+        if std::env::var_os("SHOT_DUPLICATES").is_some() {
+            for (title, source) in [
+                ("Release plan", "# Release plan\n\nShip the release on Friday after testing the build carefully.\nWrite the changelog and tag the version.\nAnnounce in the community channel.\n"),
+                ("Release plan copy", "# Release plan\n\nShip the release on Friday after testing the build thoroughly.\nWrite the changelog and tag the version.\nBook the venue for the launch party.\n"),
+                ("Garden notes", "# Garden notes\n\nTomatoes need sunlight, water and rich soil in summer.\n"),
+            ] {
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: source.to_string(),
+                    title: title.to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+            }
+            this.open_duplicates(cx);
         }
         // SHOT_FOCUS=1 seeds an in-memory note of many paragraphs
         // with typewriter/focus mode on (caret mid-document, centred,
@@ -4545,6 +4618,59 @@ impl NotesApp {
             this.ensure_open(note, cx);
             this.pending_focus = this.note_id(note);
         }
+        // SHOT_GHOST=complete|spell|next seeds ghost-text
+        // suggestions: a vault note teaching the index, then an
+        // active note whose caret sits after a partial word
+        // (complete), a misspelling (spell) or a space the
+        // n-gram model can continue (next). In-memory only.
+        if let Ok(mode) = std::env::var("SHOT_GHOST") {
+            this.settings.core_disabled.remove("suggestions");
+            this.notes.push(Note {
+                id: NoteId::next(),
+                title: "Project Alpha".to_string(),
+                source: "# Project Alpha\n\nThe mindvault editor renders markdown \
+                         beautifully. The mindvault editor is fast and quiet.\n"
+                    .to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            let body = match mode.as_str() {
+                "spell" => "# Ghost suggestions\n\nTab accepts the faint completion. \
+                            Keep the two folders seperate",
+                "next" => "# Ghost suggestions\n\nTab accepts the faint completion. \
+                           The mindvault ",
+                _ => "# Ghost suggestions\n\nTab accepts the faint completion after \
+                      the caret. I write every day in mindv",
+            };
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                title: "Ghost suggestions".to_string(),
+                source: body.to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            if let Some(id) = this.note_id(note) {
+                this.tabs.open(id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.suggest_vault_loaded();
+            this.ensure_open(note, cx);
+            this.pending_focus = this.note_id(note);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    let end = editor.doc().blocks.len().saturating_sub(1);
+                    editor.select(
+                        Selection::at(Cursor::new(end, Part::Body, usize::MAX)),
+                        cx,
+                    );
+                });
+            }
+        }
         // SHOT_WRITING=stats|emoji|slash seeds the writing aids
         // (Wave 8): stats = a note with a word-goal frontmatter, a
         // live selection, reading time and goal progress in the
@@ -4963,6 +5089,16 @@ impl NotesApp {
                 web_pane::WebAddressDismiss,
                 Some(web_pane::WEB_ADDRESS_CONTEXT),
             ),
+            KeyBinding::new(
+                "enter",
+                feat_web_pane::FeatWebConfirm,
+                Some(feat_web_pane::FEAT_WEB_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                feat_web_pane::FeatWebDismiss,
+                Some(feat_web_pane::FEAT_WEB_CONTEXT),
+            ),
         ]);
     }
 }
@@ -4981,6 +5117,9 @@ mod breadcrumb_pane;
 mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
+mod study_features;
+mod feat_index;
+mod feat_web_pane;
 pub(crate) mod file_ops;
 mod formatting_pane;
 mod graph_kanban;
@@ -5161,6 +5300,9 @@ impl Render for NotesApp {
         } // Link preview cards queue fetches at paint; starting them
         // here (and on each landing) keeps paint side-effect-free.
         self.drain_web_preview_queue(cx);
+        // OCR search background scan (no-op when the plugin is off
+        // or the attachment set is unchanged since the last pass).
+        self.maybe_start_ocr_scan(cx, false);
         self.open_pending_canvas_menu(window, cx);
         if std::mem::take(&mut self.bookmark_focus_next)
             && let Some(rename) = &self.bookmark_rename
@@ -5323,6 +5465,12 @@ impl Render for NotesApp {
                 }))
                 .on_action(cx.listener(|this, _: &web_pane::WebAddressDismiss, _, cx| {
                     this.close_web_viewer(cx)
+                }))
+                .on_action(cx.listener(|this, _: &feat_web_pane::FeatWebConfirm, _, cx| {
+                    this.feat_web_confirm(cx)
+                }))
+                .on_action(cx.listener(|this, _: &feat_web_pane::FeatWebDismiss, _, cx| {
+                    this.close_feat_web(cx)
                 }))
                 .on_action(
                     cx.listener(|this, _: &crate::switcher::SwitcherNext, _, cx| {
@@ -5495,6 +5643,9 @@ impl Render for NotesApp {
         if self.pending_delete.is_some() {
             frame = frame.child(self.render_delete_confirm(&theme, cx));
         }
+        if self.duplicates_open() {
+            frame = frame.child(self.render_duplicates(&theme, cx));
+        }
         if self.tag_rename.is_some() {
             frame = frame.child(self.render_tag_rename(&theme, cx));
         }
@@ -5520,11 +5671,17 @@ impl Render for NotesApp {
         if self.template_picker_open {
             frame = frame.child(crate::templates::render_picker(self, &theme, cx));
         }
+        if self.feat_web.is_some() {
+            frame = frame.child(self.render_feat_web(&theme, cx));
+        }
         if self.template_prompt.is_some() {
             frame = frame.child(crate::templater::render_prompt(self, &theme, cx));
         }
         if self.capture.open {
             frame = frame.child(crate::quick_capture::render(self, &theme, cx));
+        }
+        if self.system.modal.is_some() {
+            frame = frame.child(crate::system_features::render_modal(self, &theme, cx));
         }
         if self.vault_replace.open {
             frame = frame.child(crate::vault_replace::render(self, &theme, cx));

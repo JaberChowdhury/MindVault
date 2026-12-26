@@ -228,6 +228,11 @@ actions!(
         CmdAiChat,
         CmdSuggestTags,
         CmdShowVaultStats,
+        CmdOpenFlashcards,
+        CmdExportFlashcardsAnki,
+        CmdOpenStudyMode,
+        CmdCheckTaskReminders,
+        CmdTogglePomodoro,
         CmdRandomNote,
         CmdRandomNoteFromSearch,
         CmdRenameTag,
@@ -240,6 +245,11 @@ actions!(
         CmdInsertChart,
         CmdOpenWebViewer,
         CmdSaveWebClip,
+        CmdClipUrl,
+        CmdCopyClipBookmarklet,
+        CmdInsertCitation,
+        CmdInsertReferenceList,
+        CmdShareNote,
         CmdMediaZoomIn,
         CmdMediaZoomOut,
         CmdMediaZoomFit,
@@ -249,6 +259,11 @@ actions!(
         CmdMediaCopyPath,
         CmdMediaPlayPause,
         CmdRecordAudio,
+        CmdGlobalCapture,
+        CmdInboxTriage,
+        CmdVoiceToText,
+        CmdBackupNow,
+        CmdBackupHealth,
         CmdToggleBold,
         CmdToggleItalic,
         CmdToggleStrikethrough,
@@ -285,6 +300,9 @@ actions!(
         CmdToggleCheckbox,
         CmdDeleteLine,
         CmdToggleCode,
+        CmdScanOcr,
+        CmdShowLinkSuggestions,
+        CmdShowDuplicates,
     ]
 );
 
@@ -1301,6 +1319,36 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdShowRelatedNotes
     ),
     command!(
+        "show-link-suggestions",
+        "Show suggested links",
+        "View",
+        "Unlinked mentions of other notes, offered as wikilinks (never auto-applied)",
+        "suggested links autolink mentions wikilink",
+        None,
+        glyph::Link2,
+        CmdShowLinkSuggestions
+    ),
+    command!(
+        "scan-attachments-ocr",
+        "Scan attachments for OCR search",
+        "Search",
+        "OCR image attachments with tesseract (if installed) so search finds their text",
+        "ocr tesseract scan attachments images text",
+        None,
+        glyph::FileImage,
+        CmdScanOcr
+    ),
+    command!(
+        "show-duplicates",
+        "Find duplicate notes",
+        "View",
+        "Near-duplicate notes by shared phrasing, with a confirm-first merge",
+        "duplicates merge near duplicate copies",
+        None,
+        glyph::Copy,
+        CmdShowDuplicates
+    ),
+    command!(
         "show-properties",
         "Show properties",
         "View",
@@ -1381,6 +1429,56 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdShowVaultStats
     ),
     command!(
+        "open-flashcards",
+        "Open flashcards review",
+        "Study",
+        "Review due flashcards with SM-2 scheduling",
+        "flashcards srs spaced repetition review cards anki",
+        None,
+        glyph::Layers,
+        CmdOpenFlashcards
+    ),
+    command!(
+        "export-flashcards-anki",
+        "Export flashcards as Anki CSV",
+        "Study",
+        "Write all flashcards to a CSV file Anki can import",
+        "flashcards anki export csv deck",
+        None,
+        glyph::Layers,
+        CmdExportFlashcardsAnki
+    ),
+    command!(
+        "open-study-mode",
+        "Open study mode",
+        "Study",
+        "Exam countdowns, syllabus progress, revision due, pomodoro",
+        "study exam syllabus revision pomodoro countdown",
+        None,
+        glyph::BookOpen,
+        CmdOpenStudyMode
+    ),
+    command!(
+        "check-task-reminders",
+        "Check task reminders now",
+        "Study",
+        "Fire any due task reminders (quiet hours still apply)",
+        "reminders due tasks notify snooze",
+        None,
+        glyph::Clock,
+        CmdCheckTaskReminders
+    ),
+    command!(
+        "toggle-pomodoro",
+        "Start or pause pomodoro",
+        "Study",
+        "25 minute focus timer tied to the active note",
+        "pomodoro focus timer break study",
+        None,
+        glyph::Clock,
+        CmdTogglePomodoro
+    ),
+    command!(
         "random-note",
         "Open random note",
         "Navigate",
@@ -1449,6 +1547,56 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::BookmarkPlus,
         CmdSaveWebClip
+    ),
+    command!(
+        "clip-url",
+        "Clip URL…",
+        "View",
+        "Fetch a web page and save it as a note with its source",
+        "web clipper save article url fetch bookmarklet",
+        None,
+        glyph::Scissors,
+        CmdClipUrl
+    ),
+    command!(
+        "copy-clip-bookmarklet",
+        "Copy clip bookmarklet",
+        "View",
+        "Copy the browser bookmarklet that clips the current page into MindVault",
+        "web clipper bookmarklet browser",
+        None,
+        glyph::BookmarkPlus,
+        CmdCopyClipBookmarklet
+    ),
+    command!(
+        "insert-citation",
+        "Insert citation…",
+        "Editor",
+        "Look up a DOI, arXiv id, ISBN or URL and insert [@citekey]",
+        "citation bibtex doi arxiv isbn reference",
+        None,
+        glyph::Quote,
+        CmdInsertCitation
+    ),
+    command!(
+        "insert-reference-list",
+        "Insert reference list",
+        "Editor",
+        "Render the references cited in this note from references.bib",
+        "citation bibliography references bibtex",
+        None,
+        glyph::BookOpen,
+        CmdInsertReferenceList
+    ),
+    command!(
+        "share-note",
+        "Share note…",
+        "File",
+        "Share the active note as standalone HTML or a secret gist",
+        "share gist html link publish",
+        None,
+        glyph::Share,
+        CmdShareNote
     ),
     command!(
         "image-zoom-in",
@@ -1539,6 +1687,56 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Mic,
         CmdRecordAudio
+    ),
+    command!(
+        "global-capture",
+        "Global capture to inbox",
+        "Capture",
+        "Capture a timestamped entry into Inbox.md (bind mindvault capture --inbox in your OS for a global hotkey)",
+        "inbox global jot triage",
+        Some("primary-shift-i"),
+        glyph::Inbox,
+        CmdGlobalCapture
+    ),
+    command!(
+        "inbox-triage",
+        "Triage inbox",
+        "Capture",
+        "Move untriaged Inbox.md entries into a note or today's daily note",
+        "inbox triage process",
+        None,
+        glyph::ListChecks,
+        CmdInboxTriage
+    ),
+    command!(
+        "voice-to-text",
+        "Voice to text",
+        "Capture",
+        "Transcribe audio with a system whisper engine into the active note",
+        "whisper speech transcribe dictation",
+        None,
+        glyph::AudioLines,
+        CmdVoiceToText
+    ),
+    command!(
+        "backup-now",
+        "Back up vault now",
+        "Vault",
+        "Create a zip backup of the vault in the configured backup folder",
+        "backup zip archive snapshot",
+        None,
+        glyph::Archive,
+        CmdBackupNow
+    ),
+    command!(
+        "backup-health",
+        "Backup health",
+        "Vault",
+        "Backup destination, schedule, retention, encryption and restore-test",
+        "backup restore verify retention schedule",
+        None,
+        glyph::ShieldCheck,
+        CmdBackupHealth
     ),
     command!(
         "graph-global",
@@ -3867,6 +4065,9 @@ where
         "toggle-backlinks-in-document"
     );
     let root = on!(root, CmdShowRelatedNotes, "show-related-notes");
+    let root = on!(root, CmdShowLinkSuggestions, "show-link-suggestions");
+    let root = on!(root, CmdScanOcr, "scan-attachments-ocr");
+    let root = on!(root, CmdShowDuplicates, "show-duplicates");
     let root = on!(root, CmdShowProperties, "show-properties");
     let root = on!(root, CmdShowTasks, "show-tasks");
     let root = on!(root, CmdShowReports, "show-reports");
@@ -3875,6 +4076,11 @@ where
     let root = on!(root, CmdAiChat, "ai-chat");
     let root = on!(root, CmdSuggestTags, "suggest-tags");
     let root = on!(root, CmdShowVaultStats, "show-vault-statistics");
+    let root = on!(root, CmdOpenFlashcards, "open-flashcards");
+    let root = on!(root, CmdExportFlashcardsAnki, "export-flashcards-anki");
+    let root = on!(root, CmdOpenStudyMode, "open-study-mode");
+    let root = on!(root, CmdCheckTaskReminders, "check-task-reminders");
+    let root = on!(root, CmdTogglePomodoro, "toggle-pomodoro");
     let root = on!(root, CmdRandomNote, "random-note");
     let root = on!(root, CmdRandomNoteFromSearch, "random-note-from-search");
     let root = on!(root, CmdRenameTag, "rename-tag");
@@ -3894,6 +4100,11 @@ where
     let root = on!(root, CmdMediaCopyPath, "media-copy-path");
     let root = on!(root, CmdMediaPlayPause, "media-play-pause");
     let root = on!(root, CmdRecordAudio, "record-audio");
+    let root = on!(root, CmdGlobalCapture, "global-capture");
+    let root = on!(root, CmdInboxTriage, "inbox-triage");
+    let root = on!(root, CmdVoiceToText, "voice-to-text");
+    let root = on!(root, CmdBackupNow, "backup-now");
+    let root = on!(root, CmdBackupHealth, "backup-health");
     let root = on!(root, CmdGraphGlobal, "graph-global");
     let root = on!(root, CmdGraphLocal, "graph-local");
     let root = on!(root, CmdGraphControls, "graph-controls");

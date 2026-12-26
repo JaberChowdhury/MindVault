@@ -1,0 +1,47 @@
+[package]
+name = "feat-capture"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "MindVault global quick capture: timestamped inbox entries and triage"
+rust-version = "1.85"
+
+[lib]
+name = "feat_capture"
+path = "src/lib.rs"
+
+# Zero dependencies on purpose: entry format/parse/triage is plain
+# text + std::fs, so the CLI can use it without pulling anything in.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "warn"
+dead_code = "warn"
+unused_imports = "warn"
+unused_variables = "warn"
+unreachable_code = "warn"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "allow", priority = -1 }
+dbg_macro = "deny"
+disallowed_methods = "deny"
+redundant_clone = "warn"
+inefficient_to_string = "warn"
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+wildcard_enum_match_arm = "warn"
