@@ -818,6 +818,14 @@ pub(crate) struct PersistedPdfState {
     /// Florilegium margin settings, pipe-encoded (pdf_florilegium).
     #[serde(default)]
     pub(crate) florilegium: Option<String>,
+    /// Watermark / page numbers / page background, pipe-encoded
+    /// (pdf_watermark).
+    #[serde(default)]
+    pub(crate) watermark: Option<String>,
+    #[serde(default)]
+    pub(crate) page_numbers: Option<String>,
+    #[serde(default)]
+    pub(crate) background: Option<String>,
 }
 
 /// MCP server capability toggles for one vault (see `mcp.rs` and

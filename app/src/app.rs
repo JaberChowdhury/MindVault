@@ -4357,6 +4357,29 @@ impl NotesApp {
             this.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
             this.open_pdf_export(cx);
         }
+// SHOT_PDF_WATERMARK=<preset-id|1> opens Export PDF on the
+        // Watermark & Pages tab seeded for screenshots.
+        if let Some(raw) = std::env::var_os("SHOT_PDF_WATERMARK") {
+            this.pdf_export.watermark.enabled = true;
+            this.pdf_export.page_numbers.enabled = true;
+            this.pdf_export.page_numbers.format =
+                crate::pdf_watermark::PageNumFormat::NumberOfTotal;
+            if let Some(preset) = raw
+                .to_str()
+                .and_then(|s| {
+                    crate::pdf_watermark::BackgroundPreset::ALL
+                        .into_iter()
+                        .find(|p| p.label().to_lowercase().replace(' ', "-") == s || format!("{p:?}").to_lowercase() == s)
+                })
+            {
+                this.pdf_export.background.preset = preset;
+            } else {
+                this.pdf_export.background.preset =
+                    crate::pdf_watermark::BackgroundPreset::Lined;
+            }
+            this.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
+            this.open_pdf_export(cx);
+        }
         if std::env::var_os("SHOT_PDF_BATCH").is_some() {
             crate::pdf_batch::apply_preset(
                 &mut this.pdf_export,

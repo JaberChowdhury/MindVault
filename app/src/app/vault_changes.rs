@@ -690,6 +690,9 @@ impl NotesApp {
             batch_scope: Some(self.pdf_export.batch.scope.label().to_string()),
             batch_mode: Some(self.pdf_export.batch.mode.label().to_string()),
             florilegium: Some(self.pdf_export.florilegium.encode()),
+            watermark: Some(self.pdf_export.watermark.encode()),
+            page_numbers: Some(self.pdf_export.page_numbers.encode()),
+            background: Some(self.pdf_export.background.encode()),
         };
         // Global: app-level prefs + last vault + recent vaults.
         crate::vault_config::save_global(&crate::vault_config::GlobalState {
@@ -1673,6 +1676,34 @@ impl NotesApp {
         {
             self.pdf_export.florilegium = fl;
         }
+        if let Some(wm) = global
+            .pdf
+            .watermark
+            .as_deref()
+            .and_then(crate::pdf_watermark::WatermarkSettings::decode)
+        {
+            self.pdf_export.watermark = wm;
+        }
+        if let Some(pn) = global
+            .pdf
+            .page_numbers
+            .as_deref()
+            .and_then(crate::pdf_watermark::PageNumberSettings::decode)
+        {
+            self.pdf_export.page_numbers = pn;
+        }
+        if let Some(bg) = global
+            .pdf
+            .background
+            .as_deref()
+            .and_then(crate::pdf_watermark::BackgroundSettings::decode)
+        {
+            self.pdf_export.background = bg;
+        }
+        let wm_text = self.pdf_export.watermark.text.clone();
+        self.pdf_export
+            .watermark_text
+            .update(cx, |f, cx| f.set_content(wm_text, cx));
         let pdf = &mut self.pdf_export;
         if let Some(v) = &global.pdf.font_size {
             pdf.font_size
@@ -1755,7 +1786,30 @@ impl NotesApp {
             self.plugin_settings = crate::plugins::PluginVaultSettings::default();
             self.reload_plugins(cx);
             self.refresh_git_status(cx);
-            self.arm_git_auto_commit_timer(cx);
+    // SHOT_PDF_WATERMARK=<preset-id|1> opens Export PDF on the
+        // Watermark & Pages tab seeded for screenshots.
+        if let Some(raw) = std::env::var_os("SHOT_PDF_WATERMARK") {
+            self.pdf_export.watermark.enabled = true;
+            self.pdf_export.page_numbers.enabled = true;
+            self.pdf_export.page_numbers.format =
+                crate::pdf_watermark::PageNumFormat::NumberOfTotal;
+            if let Some(preset) = raw
+                .to_str()
+                .and_then(|s| {
+                    crate::pdf_watermark::BackgroundPreset::ALL
+                        .into_iter()
+                        .find(|p| p.label().to_lowercase().replace(' ', "-") == s || format!("{p:?}").to_lowercase() == s)
+                })
+            {
+                self.pdf_export.background.preset = preset;
+            } else {
+                self.pdf_export.background.preset =
+                    crate::pdf_watermark::BackgroundPreset::Lined;
+            }
+            self.pdf_export.tab = crate::pdf_export::PdfTab::Watermark;
+            self.open_pdf_export(cx);
+        }
+        self.arm_git_auto_commit_timer(cx);
             self.reset_sync_status();
             self.arm_sync_timers(cx);
             // No vault: LAN sync stops, never carries over.

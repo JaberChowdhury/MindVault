@@ -69,6 +69,17 @@ fn main() {
     if let Some(v) = env("FLORILEGIUM") {
         opts.florilegium = markdown_editor::pdf_florilegium::FlorilegiumSettings::decode(&v);
     }
+    // WATERMARK / PAGE_NUMBERS / BACKGROUND = pipe-encoded settings
+    // (pdf_watermark::encode), for headless proofs.
+    if let Some(v) = env("WATERMARK") {
+        opts.watermark = markdown_editor::pdf_watermark::WatermarkSettings::decode(&v);
+    }
+    if let Some(v) = env("PAGE_NUMBERS") {
+        opts.page_numbers = markdown_editor::pdf_watermark::PageNumberSettings::decode(&v);
+    }
+    if let Some(v) = env("BACKGROUND") {
+        opts.background = markdown_editor::pdf_watermark::BackgroundSettings::decode(&v);
+    }
     opts.base_dir = std::path::Path::new(input)
         .parent()
         .map(|p| p.to_path_buf());

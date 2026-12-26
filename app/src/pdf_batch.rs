@@ -269,6 +269,9 @@ fn options_for(base: &PdfExportOptions, note: &BatchNote) -> PdfExportOptions {
         margins_mm: base.margins_mm,
         base_dir: note.base_dir.clone(),
         florilegium: base.florilegium.clone(),
+        watermark: base.watermark.clone(),
+        page_numbers: base.page_numbers.clone(),
+        background: base.background.clone(),
     }
 }
 
@@ -548,6 +551,9 @@ pub(crate) fn dialog_options(state: &PdfExportState, cx: &Context<NotesApp>) -> 
         ),
         base_dir: None,
         florilegium: Some(state.florilegium.clone()),
+        watermark: Some(state.watermark.clone()),
+        page_numbers: Some(state.page_numbers.clone()),
+        background: Some(state.background.clone()),
     }
 }
 

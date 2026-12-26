@@ -62,6 +62,7 @@ pub mod pdf_export;
 pub mod pdf_florilegium;
 mod pdf_text;
 pub mod pdf_viewer;
+pub mod pdf_watermark;
 pub mod perf;
 mod periodic;
 mod platform;

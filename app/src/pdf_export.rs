@@ -100,6 +100,7 @@ pub enum PdfTab {
     Document,
     Layout,
     Florilegium,
+    Watermark,
     Batch,
 }
 
@@ -110,6 +111,7 @@ impl PdfTab {
             PdfTab::Document => "Document",
             PdfTab::Layout => "Layout",
             PdfTab::Florilegium => "Florilegium",
+            PdfTab::Watermark => "Watermark & Pages",
             PdfTab::Batch => "Batch / Book",
         }
     }
@@ -119,7 +121,8 @@ impl PdfTab {
             PdfTab::Document => 1,
             PdfTab::Layout => 2,
             PdfTab::Florilegium => 3,
-            PdfTab::Batch => 4,
+            PdfTab::Watermark => 4,
+            PdfTab::Batch => 5,
         }
     }
 }
@@ -142,6 +145,10 @@ pub struct PdfExportState {
     pub font_filter: String,
     pub batch: crate::pdf_batch::BatchState,
     pub florilegium: crate::pdf_florilegium::FlorilegiumSettings,
+    pub watermark: crate::pdf_watermark::WatermarkSettings,
+    pub page_numbers: crate::pdf_watermark::PageNumberSettings,
+    pub background: crate::pdf_watermark::BackgroundSettings,
+    pub watermark_text: Entity<TextField>,
     pub picking_body_font: bool,
     pub picking_code_font: bool,
     /// Set by the dialog's explicit "Save as…" button: only then
@@ -197,6 +204,22 @@ impl PdfExportState {
             }
         })
         .detach();
+        let watermark_text =
+            cx.new(|cx| TextField::new(cx).with_placeholder("Watermark text, e.g. DRAFT"));
+        watermark_text.update(cx, |f, cx| f.set_content("DRAFT".to_string(), cx));
+        cx.subscribe(&watermark_text, |this, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                this.pdf_export_state_mut().watermark.text = this
+                    .pdf_export_state()
+                    .watermark_text
+                    .read(cx)
+                    .content()
+                    .to_string();
+                this.persist_settings(cx);
+                cx.notify();
+            }
+        })
+        .detach();
 
         let system_fonts = load_system_fonts();
 
@@ -218,6 +241,10 @@ impl PdfExportState {
             font_filter: String::new(),
             batch: crate::pdf_batch::BatchState::default(),
             florilegium: crate::pdf_florilegium::FlorilegiumSettings::default(),
+            watermark: crate::pdf_watermark::WatermarkSettings::default(),
+            page_numbers: crate::pdf_watermark::PageNumberSettings::default(),
+            background: crate::pdf_watermark::BackgroundSettings::default(),
+            watermark_text,
             picking_body_font: false,
             picking_code_font: false,
             save_as_next: false,
@@ -1042,7 +1069,7 @@ fn copy_pdf_object(
 
 /// Convert one mermaid SVG to PDF form content + resources transplanted
 /// into `dst`, returning (content, resources, width_pt, height_pt).
-fn convert_svg(svg: &str, font: &str, mono_font: &str) -> Option<(Vec<u8>, f32, f32)> {
+pub(crate) fn convert_svg(svg: &str, font: &str, mono_font: &str) -> Option<(Vec<u8>, f32, f32)> {
     let mut options = svg2pdf::usvg::Options::default();
     // Loading system fonts per diagram dominated export time; cache once.
     static FONTDB: std::sync::OnceLock<svg2pdf::usvg::fontdb::Database> =
@@ -1085,7 +1112,7 @@ fn convert_svg(svg: &str, font: &str, mono_font: &str) -> Option<(Vec<u8>, f32, 
 }
 
 /// Transplant a converted diagram PDF's page into `dst` as form parts.
-fn svg_form_parts(
+pub(crate) fn svg_form_parts(
     pdf: &[u8],
     w: f32,
     h: f32,
@@ -1156,15 +1183,37 @@ pub struct FlOverlay {
     pub initial: Option<char>,
 }
 
+/// Watermark / page-number / background overlay inputs for
+/// [`post_process_pdf`] (see `pdf_watermark`).
+#[derive(Default)]
+pub struct MarkOverlays {
+    pub background: Option<crate::pdf_watermark::BackgroundSettings>,
+    pub watermark: Option<crate::pdf_watermark::WatermarkSettings>,
+    pub page_numbers: Option<crate::pdf_watermark::PageNumberSettings>,
+    pub body_font: String,
+}
+
 fn post_process_pdf(
     bytes: Vec<u8>,
     replacements: &[Replacement],
     florilegium: Option<&FlOverlay>,
+    marks: &MarkOverlays,
 ) -> Vec<u8> {
     let Ok(mut doc) = lopdf::Document::load_mem(&bytes) else {
         return bytes;
     };
     fix_metadata(&mut doc);
+    // Layering: background + watermark under the content first,
+    // florilegium garden over it, page numbers last (in
+    // pdf_watermark::overlay_pdf, split so the garden lands
+    // between watermark and page numbers).
+    crate::pdf_watermark::overlay_pdf(
+        &mut doc,
+        marks.background.as_ref(),
+        marks.watermark.as_ref(),
+        None,
+        &marks.body_font,
+    );
     if let Some(fl) = florilegium {
         crate::pdf_florilegium::overlay_pdf(
             &mut doc,
@@ -1175,6 +1224,13 @@ fn post_process_pdf(
             fl.initial,
         );
     }
+    crate::pdf_watermark::overlay_pdf(
+        &mut doc,
+        None,
+        None,
+        marks.page_numbers.as_ref(),
+        &marks.body_font,
+    );
     // Find tagged placeholders first (immutable pass), then replace.
     let mut tagged: Vec<(lopdf::ObjectId, usize)> = Vec::new();
     for (id, obj) in doc.objects.iter() {
@@ -2271,6 +2327,9 @@ pub struct PdfExportOptions {
     pub base_dir: Option<PathBuf>,
     /// Florilegium margin garden (None = plain margins).
     pub florilegium: Option<crate::pdf_florilegium::FlorilegiumSettings>,
+    pub watermark: Option<crate::pdf_watermark::WatermarkSettings>,
+    pub page_numbers: Option<crate::pdf_watermark::PageNumberSettings>,
+    pub background: Option<crate::pdf_watermark::BackgroundSettings>,
 }
 
 impl Default for PdfExportOptions {
@@ -2291,6 +2350,9 @@ impl Default for PdfExportOptions {
             margins_mm: (22.6, 22.6, 22.6, 22.6),
             base_dir: None,
             florilegium: None,
+            watermark: None,
+            page_numbers: None,
+            background: None,
         }
     }
 }
@@ -2452,7 +2514,13 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
             initial,
         }
     });
-    result.map(|bytes| post_process_pdf(bytes, &replacements, overlay.as_ref()))
+    let marks = MarkOverlays {
+        background: opts.background.clone(),
+        watermark: opts.watermark.clone(),
+        page_numbers: opts.page_numbers.clone(),
+        body_font: opts.body_font.clone(),
+    };
+    result.map(|bytes| post_process_pdf(bytes, &replacements, overlay.as_ref(), &marks))
 }
 
 pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Context<NotesApp>) {
@@ -2499,6 +2567,12 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
     let mb = parse_f32(&field_value(&state.margin_bottom, cx), 22.6);
     let ml = parse_f32(&field_value(&state.margin_left, cx), 22.6);
     let florilegium = state.florilegium.clone();
+    let marks = MarkOverlays {
+        background: Some(state.background.clone()),
+        watermark: Some(state.watermark.clone()),
+        page_numbers: Some(state.page_numbers.clone()),
+        body_font: body_font.clone(),
+    };
     // Florilegium: the garden strip becomes the left margin.
     let ml = if florilegium.enabled {
         ml.max(florilegium.margin_mm)
@@ -2736,7 +2810,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                             } else {
                                 None
                             };
-                            post_process_pdf(bytes, &replacements, overlay.as_ref())
+                            post_process_pdf(bytes, &replacements, overlay.as_ref(), &marks)
                         })
                 })();
                 // Temp diagram files are no longer needed after parsing.
@@ -3542,6 +3616,10 @@ pub fn render(
             "Florilegium",
             "Procedural Delft-blue margins, grown from a seed into every page.",
         ),
+        PdfTab::Watermark => (
+            "Watermark & Pages",
+            "Page background, watermark behind the text, and printed page numbers.",
+        ),
         PdfTab::Batch => (
             "Batch / Book",
             "Export a folder or the whole vault — separate PDFs, or one book with a contents page.",
@@ -3751,6 +3829,13 @@ pub fn render(
         ))
         .child(nav_item(
             theme,
+            PdfTab::Watermark,
+            active_tab == PdfTab::Watermark,
+            ui::icons::glyph::Stamp,
+            cx,
+        ))
+        .child(nav_item(
+            theme,
             PdfTab::Batch,
             active_tab == PdfTab::Batch,
             ui::icons::glyph::BookOpen,
@@ -3779,6 +3864,7 @@ pub fn render(
             PdfTab::Florilegium => {
                 crate::pdf_florilegium::render_tab(&st.florilegium, theme, cx)
             }
+            PdfTab::Watermark => crate::pdf_watermark::render_tab(st, theme, cx),
             PdfTab::Batch => crate::pdf_batch::render_batch_tab(app, theme, cx),
         })
         .with_animation(
@@ -3882,7 +3968,7 @@ mod tests {
         fl.tracery = true;
         fl.decorated_initial = true;
         opts.florilegium = Some(fl);
-        let bytes = export_markdown_to_pdf(md, &opts).expect("florilegium export");
+        let bytes = export_markdown_to_pdf(&md, &opts).expect("florilegium export");
         assert!(bytes.starts_with(b"%PDF"));
         assert!(
             bytes.len() > plain.len() + 10_000,
@@ -3895,6 +3981,47 @@ mod tests {
         // ExtGState alpha resources present (watercolor washes).
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("FlGS"), "alpha states missing");
+    }
+
+    #[test]
+    fn watermark_background_and_page_numbers_layer() {
+        use crate::pdf_watermark::*;
+        let md = format!("# Title\n\n{}", "Body text that keeps flowing. ".repeat(900));
+        let mut opts = PdfExportOptions::default();
+        opts.background = Some(BackgroundSettings {
+            preset: BackgroundPreset::DotGrid,
+            ..Default::default()
+        });
+        opts.watermark = Some(WatermarkSettings {
+            enabled: true,
+            ..Default::default()
+        });
+        opts.page_numbers = Some(PageNumberSettings {
+            enabled: true,
+            format: PageNumFormat::NumberOfTotal,
+            skip_first: true,
+            ..Default::default()
+        });
+        let bytes = export_markdown_to_pdf(&md, &opts).expect("marked export");
+        assert!(bytes.starts_with(b"%PDF"));
+        let doc = lopdf::Document::load_mem(&bytes).expect("parse pdf");
+        let pages: Vec<_> = doc.get_pages().into_values().collect();
+        assert!(!pages.is_empty());
+        // Background + watermark stream is first, page number last.
+        let first = doc.get_page_content(pages[0]);
+        let first_text = String::from_utf8_lossy(&first);
+        assert!(first_text.contains("DRAFT"), "watermark text missing");
+        assert!(
+            first_text.find("DRAFT").unwrap() < first_text.len() / 2,
+            "watermark should be in the prepended stream"
+        );
+        if pages.len() > 1 {
+            let second = doc.get_page_content(pages[1]);
+            let second_text = String::from_utf8_lossy(&second);
+            assert!(second_text.contains("2 of"), "page number missing: {second_text:.200}");
+        }
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(raw.contains("WmGS") && raw.contains("BgGS"), "alpha states missing");
     }
 
     #[test]
