@@ -392,12 +392,13 @@ fn shapes_to_pdf(shapes: &[Shape], page_h: f32, clip: Rect) -> String {
             out.push_str(&format!("/{} gs\n", alpha_name(alpha)));
             current_alpha = alpha;
         }
-        if shape.fill.is_some() {
-            out.push_str(&format!("{:.3} {:.3} {:.3} rg\n", paint.r, paint.g, paint.b));
-        } else {
+        if let Some(f) = shape.fill {
+            out.push_str(&format!("{:.3} {:.3} {:.3} rg\n", f.r, f.g, f.b));
+        }
+        if let Some(st) = shape.stroke {
             out.push_str(&format!(
                 "{:.3} {:.3} {:.3} RG {:.2} w\n",
-                paint.r, paint.g, paint.b, shape.width
+                st.r, st.g, st.b, shape.width
             ));
         }
         for seg in &shape.path {
@@ -416,7 +417,7 @@ fn shapes_to_pdf(shapes: &[Shape], page_h: f32, clip: Rect) -> String {
                 Seg::Close => out.push_str("h\n"),
             }
         }
-        out.push_str(if shape.fill.is_some() { "f\n" } else { "S\n" });
+        out.push_str(match (shape.fill.is_some(), shape.stroke.is_some()) { (true, true) => "B\n", (true, false) => "f\n", _ => "S\n" });
     }
     out.push_str("Q\n");
     out

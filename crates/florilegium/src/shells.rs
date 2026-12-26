@@ -7,7 +7,6 @@
 //! topshell: coiled-tube whorls, canal, mouth, cords/ribs/nodes)
 //! and the cowrie. Genome sampled per kind from upstream tables;
 //! navy/pale tones, white highlights, delicate grouped linework.
-
 use crate::visitors::*;
 use crate::*;
 use std::f32::consts::{PI, TAU};
