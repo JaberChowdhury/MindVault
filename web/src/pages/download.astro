@@ -38,7 +38,7 @@ const faqs = [
   </section>
 
   <section id="files">
-    <h2 id="files-heading">Files in {latest?.tag_name}</h2>
+    <h2 id="files-heading" data-latest-date={latest?.published_at}>Files in {latest?.tag_name}</h2>
     <p class="sub" id="files-sub">Released {latest ? formatDate(latest.published_at) : ''}. Pick your system; the recommended file for it comes first. Verify against SHA256SUMS after downloading.</p>
     <div class="os-picker" style="margin-top:var(--space-lg)">
       <div class="groove" role="tablist" aria-label="Operating system" id="os-groove">
@@ -124,8 +124,8 @@ const faqs = [
       const high = await nav.userAgentData?.getHighEntropyValues?.(['platform']);
       if (high?.platform) platform = high.platform;
     } catch { /* fall through to UA */ }
-    const hay = `${platform} ${navigator.platform ?? ''} ${navigator.userAgent}`.toLowerCase();
-    if (/android|iphone|ipad|ipod/.test(hay)) return 'mobile';
+    if (/android|iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase())) return 'mobile';
+    const hay = (platform || `${navigator.platform ?? ''} ${navigator.userAgent}`).toLowerCase(); /* trust userAgentData when present; concatenating signals can contradict it */
     if (hay.includes('win')) return 'windows';
     if (hay.includes('mac')) return 'macos';
     if (hay.includes('linux') || hay.includes('x11')) return 'linux';
@@ -147,11 +147,16 @@ const faqs = [
 
   /* Auto-update: newer release renders here with no redeploy/manual edit. */
   const bindRefresh = async () => {
+    const groupsEl = document.getElementById('asset-groups');
+    if (!groupsEl || groupsEl.dataset.refreshBound) return; /* page-load + immediate call must not double-fetch */
+    groupsEl.dataset.refreshBound = '1';
     const { refreshReleases } = await import('../lib/releases-client');
     const { assetGroupsHtml, formatDate } = await import('../lib/releases');
     await refreshReleases((releases) => {
       const latest = releases[0];
       if (!latest) return;
+      const built = document.getElementById('files-heading')?.dataset.latestDate;
+      if (built && latest.published_at < built) return; /* stale cache must not downgrade the built page */
       const heading = document.getElementById('files-heading');
       const sub = document.getElementById('files-sub');
       const groups = document.getElementById('asset-groups');

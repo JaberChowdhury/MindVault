@@ -22,7 +22,7 @@ const latest = releases[0];
   </p>
   <div class="skeleton" id="rel-skeleton" hidden aria-hidden="true"><span></span><span></span><span></span></div>
 
-  <div id="release-list">
+  <div id="release-list" data-latest-date={latest?.published_at}>
     {releases.map((release, i) => <Fragment set:html={releaseHtml(release, i === 0)} />)}
   </div>
 
@@ -41,6 +41,7 @@ const latest = releases[0];
     list.dataset.refreshBound = '1';
     skeleton?.removeAttribute('hidden');
     await refreshReleases((releases, fresh) => {
+      if (list.dataset.latestDate && releases[0].published_at < list.dataset.latestDate) return; /* stale cache must not downgrade the built page */
       list.innerHTML = releases.map((r, i) => releaseHtml(r, i === 0)).join('');
       status.textContent = `${releases.length} releases, latest ${releases[0].tag_name} on ${formatDate(releases[0].published_at)}. ${fresh ? 'Refreshed from GitHub just now; next check in six hours.' : 'Updated automatically; checked at most once every six hours.'}`;
     });

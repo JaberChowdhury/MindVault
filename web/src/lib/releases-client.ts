@@ -20,7 +20,8 @@ function writeCache(c: Cache) {
 
 export async function refreshReleases(render: (releases: Release[], fresh: boolean) => void): Promise<void> {
   const cached = readCache();
-  if (cached.releases?.length) render(cached.releases, false);
+  const cachedReleases = normalizeReleases(cached.releases ?? []);
+  if (cachedReleases.length) render(cachedReleases, false);
   if (cached.at && Date.now() - cached.at < TTL) return;
   try {
     const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
@@ -28,10 +29,10 @@ export async function refreshReleases(render: (releases: Release[], fresh: boole
     const res = await fetch(API, { headers });
     const etag = res.headers.get('etag') ?? cached.etag;
     if (res.status === 304) { writeCache({ ...cached, etag, at: Date.now() }); return; }
-    if (!res.ok) return;
+    if (!res.ok) { writeCache({ ...cached, at: Date.now() - TTL + 15 * 60 * 1000 }); return; } /* retry in 15m, not every load */
     const releases = normalizeReleases(await res.json());
     if (!releases.length) return;
     writeCache({ etag, at: Date.now(), releases });
     render(releases, true);
-  } catch { /* offline/blocked: built page stands */ }
+  } catch { writeCache({ ...cached, at: Date.now() - TTL + 15 * 60 * 1000 }); /* offline/blocked: built page stands, retry in 15m */ }
 }
