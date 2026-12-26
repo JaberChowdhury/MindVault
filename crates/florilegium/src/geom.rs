@@ -128,9 +128,12 @@ pub(crate) fn wash(out: &mut Vec<Shape>, path: &[Seg], base: Paint, _ink: Paint,
             let scale = rng.range(0.35, 0.8);
             let jx = rng.range(-0.18, 0.18) * size;
             let jy = rng.range(-0.18, 0.18) * size;
-            let blob: Vec<Seg> = path.iter().map(|sg| map_seg(*sg, |pt| {
-                centre.add(pt.sub(centre).scale(scale)).add(Pt::new(jx, jy))
-            })).collect();
+            let blob = ellipse_path(
+                centre.add(Pt::new(jx, jy)),
+                size * scale * 0.8,
+                size * scale * 0.55,
+                rng.range(0.0, PI),
+            );
             if i < 3 { dark.extend(blob); } else { light.extend(blob); }
         }
         out.push(Shape::filled(dark, base.shade(-0.38).alpha(0.16)));
@@ -196,7 +199,7 @@ pub(crate) fn blade_path(base: Pt, tip: Pt, width: f32, pointed: bool) -> Vec<Se
             width * (1.0 - q * q).max(0.0).sqrt()
         }
     };
-    let n = 9;
+    let n = 6;
     let mut pts = Vec::new();
     for i in 0..=n {
         let v = i as f32 / n as f32;
