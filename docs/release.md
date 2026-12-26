@@ -34,12 +34,13 @@ Releases are built by `.github/workflows/release.yml` from `main` only
    | `SHA256SUMS` | SHA-256 of every archive above |
    | `SHA256SUMS.asc` | GPG signature over `SHA256SUMS` (only when configured, [signing.md](signing.md)) |
 
-   **macOS and Android are not currently released**, and there is no
-   Flatpak bundle. Their build code is retained behind manual-dispatch
-   opt-ins (`include_macos` / `include_android` / `include_flatpak`,
-   all default off) that produce artifacts only: a tag release never
-   schedules, waits on, or is marked partial by them. Publish
-   completeness is Linux + Windows.
+   **macOS is not currently released**, and there is no Flatpak
+   bundle. Their build code is retained behind manual-dispatch
+   opt-ins (`include_macos` / `include_flatpak`, both default off)
+   that produce artifacts only: a tag release never schedules, waits
+   on, or is marked partial by them. Publish completeness is
+   Linux + Windows. There is no Android/mobile build in CI at all
+   (removed 2026-12-26; `mobile/` code stays parked in the repo).
 
    Each archive contains `markdown-editor` (GUI), `mindvault` (CLI) and
    `mindvault-mcp` (MCP server), plus icons, the desktop entry and the

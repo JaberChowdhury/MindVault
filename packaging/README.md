@@ -55,10 +55,11 @@ against `SHA256SUMS`.
   Icon, per-release version/date); a manual `include_flatpak`
   dispatch run is the path to prove a real bundle before it is ever
   advertised.
-- **macOS / Android: not currently released.** No archive/APK is
-  published; build code remains behind manual dispatch opt-ins
-  (`include_macos` / `include_android`). A future macOS release
-  needs Developer ID signing + notarization first — not faked.
+- **macOS: not currently released.** No archive is published; build
+  code remains behind a manual dispatch opt-in (`include_macos`).
+  A future macOS release needs Developer ID signing + notarization
+  first — not faked. **Android: no CI/release build at all**
+  (removed 2026-12-26; `mobile/` code stays parked in the repo).
 
 ## Local dry-runs (dummy binaries, no network)
 

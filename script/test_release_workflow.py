@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Contract tests for .github/workflows/release.yml (Windows+Linux only).
 
-Tag releases must schedule Linux + Windows and nothing else: macOS,
-Android and Flatpak are manual-dispatch opt-ins, publish completeness
+Tag releases must schedule Linux + Windows and nothing else: macOS
+and Flatpak are manual-dispatch opt-ins, there is no Android/mobile
+job or input at all, publish completeness
 is Linux+Windows, and signing activates only via secrets/vars.
 Text-based on purpose (no PyYAML dependency in CI); when PyYAML is
 available the file is also parsed as YAML.
@@ -23,10 +24,10 @@ class ReleaseWorkflowTest(unittest.TestCase):
             self.skipTest("PyYAML not installed")
         doc = yaml.safe_load(WF)
         self.assertEqual(
-            sorted(doc["jobs"]), ["android", "build", "publish", "setup"])
+            sorted(doc["jobs"]), ["build", "publish", "setup"])
 
     def test_opt_in_inputs_default_off(self):
-        for name in ("include_macos", "include_android", "include_flatpak"):
+        for name in ("include_macos", "include_flatpak"):
             block = re.search(rf"{name}:\n(?:.*\n)*?\s+default: (\w+)", WF)
             self.assertIsNotNone(block, name)
             self.assertEqual(block.group(1), "false", name)
@@ -40,10 +41,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
         # No static matrix entry can sneak macOS into a tag release.
         self.assertNotIn("- os: macos-latest", WF)
 
-    def test_android_and_flatpak_are_dispatch_only(self):
-        self.assertIn(
-            "if: github.event_name == 'workflow_dispatch'"
-            " && inputs.include_android", WF)
+    def test_no_android_anywhere_and_flatpak_dispatch_only(self):
+        self.assertNotIn("android", WF.lower())
+        self.assertNotIn(".apk", WF.lower())
         self.assertIn("inputs.include_flatpak", WF)
         flatpak = re.search(r"Package Flatpak bundle.*\n\s+if: (.+)", WF)
         self.assertIn("workflow_dispatch", flatpak.group(1))
