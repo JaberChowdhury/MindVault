@@ -73,6 +73,14 @@ pub struct ImageStore {
     /// which guesses from the extension — an app with its own decoder, or one
     /// that wants a file the guess rejects, says so here.
     pub accepts: fn(path: &Path) -> bool,
+    /// The markdown to insert for a dropped/pasted file that is not a
+    /// picture — a PDF, a recording, a zip. The app copies it where it
+    /// belongs and answers with the link/embed spelling it wants
+    /// (`![[report.pdf]]`, `[report.pdf](attachments/report.pdf)`);
+    /// `None` leaves the editor to link the file where it stands.
+    /// Without this, non-picture files used to vanish on drop.
+    pub keep_file:
+        fn(path: &Path, editor: &Entity<Editor>, base: Option<&Path>, cx: &App) -> Option<String>,
 }
 
 impl Default for ImageStore {
@@ -80,6 +88,7 @@ impl Default for ImageStore {
         Self {
             keep: |_, _, _, _| None,
             accepts: |path| markdown::is_image(&path.to_string_lossy()),
+            keep_file: |_, _, _, _| None,
         }
     }
 }
@@ -124,6 +133,29 @@ fn image_urls(
                 .unwrap_or_else(|| path.to_string_lossy().into_owned())
         })
         .collect()
+}
+
+/// Dropped/pasted paths split into pictures the store accepts and
+/// everything else.
+fn split_paths(cx: &App, paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let store = store(cx);
+    paths
+        .iter()
+        .cloned()
+        .partition(|path| (store.accepts)(path))
+}
+
+/// A markdown link target: angle-bracketed when it carries spaces or
+/// parentheses a bare target cannot spell.
+fn link_target(url: &str) -> String {
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>'))
+    {
+        format!("<{}>", url.replace('>', "%3E"))
+    } else {
+        url.to_string()
+    }
 }
 
 /// An open prompt: the image it will fill, the field being typed into, and
@@ -212,17 +244,77 @@ impl Editor {
         }
     }
 
-    /// Files dragged in from outside. The store says where each one belongs,
-    /// and a picture it does not want paints from where it already is.
+    /// Files dragged in from outside. Pictures become image blocks
+    /// (or image markdown in a text buffer); anything else is kept by
+    /// the store and inserted as the markdown it answers with, so a
+    /// dropped PDF lands as an embed instead of vanishing.
     pub(super) fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        // A picture is a block, and the source has none to give it to.
+        let (images, files) = split_paths(cx, paths.paths());
         if !self.blocks() {
+            // A text buffer has no blocks to give a picture to; the
+            // markdown spelling goes in at the caret instead.
+            let mut lines: Vec<String> =
+                image_urls(cx, &images, &cx.entity(), self.base.as_deref())
+                    .into_iter()
+                    .map(|url| format!("![]({})", link_target(&url)))
+                    .collect();
+            lines.extend(
+                files
+                    .iter()
+                    .map(|path| self.file_markdown_or_link(path, &cx.entity(), cx)),
+            );
+            if !lines.is_empty() {
+                self.paste_literal(&lines.join("\n"), cx);
+            }
             return;
         }
-        let urls = image_urls(cx, paths.paths(), &cx.entity(), self.base.as_deref());
         let ix = self.dropping.take().unwrap_or(self.cursor().block);
-        self.place_images(ix, urls, cx);
+        if !files.is_empty() {
+            // Links first, at the end of the drop block, parsed as
+            // markdown so embeds paint; pictures then land after the
+            // same block. (The reverse order would paste into an
+            // image caption.)
+            let end = self
+                .doc
+                .blocks
+                .get(ix)
+                .and_then(|block| block.text_at(Part::Body))
+                .map_or(0, |text| text.text.len());
+            self.selection = Selection::at(Cursor::new(ix, Part::Body, end).clamp(&self.doc));
+            let markdown = files
+                .iter()
+                .map(|path| self.file_markdown_or_link(path, &cx.entity(), cx))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            self.paste_markdown(&format!("\n\n{markdown}"), cx);
+        }
+        if !images.is_empty() {
+            let urls = image_urls(cx, &images, &cx.entity(), self.base.as_deref());
+            self.place_images(ix, urls, cx);
+        }
         cx.notify();
+    }
+
+    /// The markdown for one non-picture file, when the store keeps
+    /// such files. `None` is the store declining — paste then falls
+    /// back to the path text, drop to a plain link where it stands.
+    fn file_markdown(
+        &self,
+        path: &Path,
+        editor: &Entity<Editor>,
+        cx: &App,
+    ) -> Option<String> {
+        (store(cx).keep_file)(path, editor, self.base.as_deref(), cx)
+    }
+
+    fn file_markdown_or_link(&self, path: &Path, editor: &Entity<Editor>, cx: &App) -> String {
+        self.file_markdown(path, editor, cx).unwrap_or_else(|| {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("file");
+            format!("[{name}]({})", link_target(&path.to_string_lossy()))
+        })
     }
 
     /// A file dragged from the host's explorer ([`super::FileDrop`]):
@@ -258,19 +350,35 @@ impl Editor {
     }
 
     /// Files copied in a file manager, which is a drop by another route — the
-    /// clipboard holds the same paths. `false` when none of them named a
-    /// picture, leaving the paste to the path text the platform put on
-    /// alongside them.
+    /// clipboard holds the same paths. Pictures become image blocks;
+    /// other files insert as the store's markdown. `false` only when
+    /// there is nothing here to place, leaving the paste to the path
+    /// text the platform put alongside them.
     pub(super) fn paste_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) -> bool {
         if !self.blocks() {
             return false;
         }
-        let urls = image_urls(cx, paths.paths(), &cx.entity(), self.base.as_deref());
-        if urls.is_empty() {
+        let (images, files) = split_paths(cx, paths.paths());
+        if images.is_empty() && files.is_empty() {
             return false;
         }
-        self.place_images(self.cursor().block, urls, cx);
-        true
+        let mut placed = false;
+        if !images.is_empty() {
+            let urls = image_urls(cx, &images, &cx.entity(), self.base.as_deref());
+            placed = !urls.is_empty();
+            self.place_images(self.cursor().block, urls, cx);
+        }
+        // Only files the store keeps; the rest keep the path-text
+        // fallback the clipboard already carries.
+        let kept: Vec<String> = files
+            .iter()
+            .filter_map(|path| self.file_markdown(path, &cx.entity(), cx))
+            .collect();
+        if !kept.is_empty() {
+            self.paste_markdown(&kept.join("\n\n"), cx);
+            return true;
+        }
+        placed
     }
 
     /// Bytes off the clipboard. `false` when no store is installed, which
