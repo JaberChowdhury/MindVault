@@ -1,5 +1,4 @@
 use crate::*;
-use std::f32::consts::{PI, TAU};
 
 // ---------------------------------------------------------------- genome
 
@@ -197,36 +196,143 @@ impl Species {
             B::Thistle => (F::Composite, 21, LeafShape::Lobed, Fruit::SeedHead, VisitorKind::Butterfly),
             B::Foxglove => (F::Tube, 5, LeafShape::Oval, Fruit::Capsule, VisitorKind::Bee),
         };
-        let genome = sample_genome(rng);
+        let mut genome = sample_genome(rng);
+        // The registry samples choices uniform; upstream weights
+        // compound leaves / rosettes / dissection much rarer.
+        // Normalise here so drawing traits stay botanical.
+        let compound_plan = matches!(plan, B::Rose | B::Pea | B::Umbellifer);
+        for (name, v) in genome.iter_mut() {
+            match (*name, &mut *v) {
+                ("compound", TraitValue::Choice(c))
+                    if *c != "simple" && !compound_plan && rng.chance(0.78) =>
+                {
+                    *c = "simple";
+                }
+                ("hairy", TraitValue::Int(h)) if *h == 1 && rng.chance(0.7) => {
+                    *h = 0;
+                }
+                ("arrangement", TraitValue::Choice(c))
+                    if matches!(*c, "rosette" | "crown") && rng.chance(0.65) =>
+                {
+                    *c = "alternate";
+                }
+                _ => {}
+            }
+        }
+        let margin = genome.iter()
+            .find(|(n, _)| *n == "leafmargin")
+            .map(|(_, v)| v.clone());
+        if !matches!(margin, Some(TraitValue::Choice(
+            "lobed" | "pinnatifid" | "palmatelobed"))) {
+            for (name, v) in genome.iter_mut() {
+                if *name == "dissection" {
+                    if let TraitValue::Num(d) = v {
+                        *d = d.min(0.2);
+                    }
+                }
+            }
+        }
+        // Derived fields come from the genome traits (clamped: the
+        // registry samples uniform ranges, plan rules below win).
+        // Before this, petal_width/petal_notch/centre_r/branch_angle/
+        // naturalness and the whole genome vector drove nothing.
+        let g = |name: &str| genome.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone());
+        let num = |name: &str, d: f32| match g(name) { Some(TraitValue::Num(v)) => v, _ => d };
+        let int = |name: &str, d: i32| match g(name) { Some(TraitValue::Int(v)) => v, _ => d };
+        let choice = |name: &str| match g(name) { Some(TraitValue::Choice(v)) => v, _ => "" };
+        let color = choice("color");
+        let leaf = match choice("leafshape") {
+            "linear" => LeafShape::Needle,
+            "lanceolate" | "oblong" => LeafShape::Lance,
+            "orbicular" | "reniform" => LeafShape::Round,
+            "cordate" => LeafShape::Heart,
+            _ if matches!(plan, B::Umbellifer | B::Poppy | B::Thistle) => LeafShape::Lobed,
+            _ => leaf,
+        };
+        let fruit = if plan == B::Pea { Fruit::Pod } else {
+            match choice("fruit") {
+                "berry" | "drupe" | "pome" => Fruit::Berries,
+                "legume" | "silique" | "silicle" | "follicle" => Fruit::Pod,
+                "nutlets" | "nut" | "samara" | "schizocarp" | "achene" => Fruit::Nutlets,
+                "hip" => Fruit::Hip,
+                "pappus" | "spores" => Fruit::SeedHead,
+                _ => fruit,
+            }
+        };
+        let petals = match plan {
+            B::Daisy | B::Thistle => int("merosity", 13).clamp(8, 21) as usize,
+            _ => petals + usize::from(int("merovar", 0) == 1 && matches!(plan, B::Rose | B::Vine)),
+        };
         Self {
-            genome,
+            genome: genome.clone(),
             plan,
             form,
             petals,
-            petal_len: rng.range(0.75, 1.3),
-            petal_width: rng.range(0.3, 0.62),
-            petal_notch: rng.chance(0.35),
-            centre_r: rng.range(0.14, 0.3),
-            stamens: 3 + rng.usize(9),
-            cluster: 1 + rng.usize(7),
-            leaf,
-            leaflets: match plan {
-                B::Rose | B::Pea => 3 + 2 * rng.usize(3),
-                B::Umbellifer => 5 + rng.usize(6),
-                _ => 1,
+            // size = flower diameter mm (upstream fd: illustrator scale)
+            petal_len: (0.72 + 0.55 * (num("size", 45.0) / 90.0)).clamp(0.72, 1.27),
+            // petalaspect = length / full width; W = half-width fraction
+            petal_width: (0.5 / num("petalaspect", 1.6).max(0.5)).clamp(0.08, 0.48),
+            petal_notch: matches!(choice("apex"), "emarginate" | "bifid" | "fringed"),
+            centre_r: match choice("guides") {
+                "eye" => 0.20, "blotch" => 0.16, "dots" => 0.14, _ => 0.12,
+            } + match choice("corona") { "trumpet" => 0.10, "cup" => 0.06, _ => 0.0 },
+            stamens: match choice("stamens") {
+                "exserted" => 6 + rng.usize(6),
+                "none" => 0,
+                _ => 3 + rng.usize(4),
             },
-            leaf_len: rng.range(0.8, 1.5),
-            leaf_width: rng.range(0.22, 0.5),
-            serrated: rng.chance(0.4),
-            hairy: rng.chance(0.3),
-            tendrils: plan == B::Pea || plan == B::Vine || rng.chance(0.15),
-            thorns: plan == B::Rose || plan == B::Thistle,
-            stem_curve: rng.range(0.15, 0.6),
-            branch_angle: rng.range(0.45, 0.95),
+            cluster: (1 + (int("count", 8).max(0) / 6) as usize).clamp(1, 12),
+            leaf,
+            leaflets: match choice("compound") {
+                "simple" => 1,
+                "trifoliate" => 3,
+                _ => int("leaflets", 5).clamp(3, 9) as usize,
+            },
+            leaf_len: (0.78 + num("leafaspect", 2.5) / 22.0).clamp(0.78, 1.45),
+            // leafaspect = length / full width -> max half-width fraction
+            leaf_width: (0.5 / num("leafaspect", 2.5).max(0.5)).clamp(0.05, 0.42),
+            serrated: matches!(choice("leafmargin"),
+                "serrate" | "doubly" | "dentate" | "crenate" | "lobed" | "pinnatifid" | "palmatelobed"),
+            hairy: int("hairy", 0) == 1,
+            tendrils: plan == B::Pea || plan == B::Vine || int("tendrils", 0) == 1,
+            thorns: plan == B::Rose || plan == B::Thistle || choice("section") == "prickly",
+            stem_curve: (0.32 + num("curl", 0.1)
+                + if choice("habit") == "climbing" { 0.22 } else { 0.0 }).clamp(0.06, 0.85),
+            branch_angle: (match choice("arrangement") {
+                "opposite" => 0.92, "whorled" => 1.02, "rosette" | "crown" => 1.12,
+                "distichous" => 0.68, _ => 0.58,
+            } + num("twist", 0.0) / 220.0).clamp(0.45, 1.25),
             fruit,
             visitor,
-            naturalness: rng.range(0.0, 0.35),
-            hue_shift: rng.range(-0.12, 0.12),
+            naturalness: match color {
+                "white" => 0.30, "yellow" | "orange" | "red" => 0.35,
+                "pink" | "violet" => 0.20, _ => 0.05,
+            },
+            // Delft stays blue; colour trait shifts tone (white = pale)
+            hue_shift: match color {
+                "white" => 0.20, "yellow" => 0.10, "pink" => 0.05,
+                "violet" => -0.06, "red" | "orange" => -0.03, _ => 0.0,
+            } + rng.range(-0.03, 0.03),
+        }
+    }
+
+    /// Genome trait accessors: drawing reads traits through these.
+    pub fn trait_choice(&self, name: &str) -> &'static str {
+        match self.genome.iter().find(|(n, _)| *n == name) {
+            Some((_, TraitValue::Choice(v))) => v,
+            _ => "",
+        }
+    }
+    pub fn trait_num(&self, name: &str, default: f32) -> f32 {
+        match self.genome.iter().find(|(n, _)| *n == name) {
+            Some((_, TraitValue::Num(v))) => *v,
+            _ => default,
+        }
+    }
+    pub fn trait_int(&self, name: &str, default: i32) -> i32 {
+        match self.genome.iter().find(|(n, _)| *n == name) {
+            Some((_, TraitValue::Int(v))) => *v,
+            _ => default,
         }
     }
 

@@ -108,28 +108,39 @@ impl Shape {
 
 /// Watercolor, upstream layering: flat opaque flood, mottled
 /// blotches multiplied over, pooling stroke at the rim (inner half
-/// shows), no hard outline. `base` is a tone() colour.
-pub(crate) fn wash(out: &mut Vec<Shape>, path: &[Seg], base: Paint, ink: Paint, rng: &mut Rng) {
+/// shows), no hard outline. Blotches merge into one dark + one light
+/// multi-subpath shape (was 3 shapes); small paths skip mottle.
+/// Pooling is tone(0.08)-dark, derived from the base, width scaled
+/// by path size like upstream 1.6 * unit(cm).
+pub(crate) fn wash(out: &mut Vec<Shape>, path: &[Seg], base: Paint, _ink: Paint, rng: &mut Rng) {
     out.push(Shape::filled(path.to_vec(), base.alpha(1.0)));
-    // Mottle: darker/lighter blobs inside, clipped by shrinking
-    // toward the centre (no clip path in Shape; shrink is the clip).
     let centre = path_centre(path);
-    for _ in 0..3 {
-        let scale = rng.range(0.45, 0.85);
-        let jx = rng.range(-3.0, 3.0);
-        let jy = rng.range(-3.0, 3.0);
-        let blob: Vec<Seg> = path.iter().map(|sg| map_seg(*sg, |pt| {
-            centre.add(pt.sub(centre).scale(scale)).add(Pt::new(jx, jy))
-        })).collect();
-        let c = if rng.chance(0.6) { base.shade(-0.18) } else { base.shade(0.22) };
-        out.push(Shape::filled(blob, c.alpha(rng.range(0.10, 0.24))));
+    let size = path.iter().filter_map(|sg| match sg {
+        Seg::Move(p) | Seg::Line(p) => Some(*p),
+        Seg::Cubic(_, _, p) => Some(*p),
+        Seg::Close => None,
+    }).map(|p| p.dist(centre)).fold(0.0f32, f32::max);
+    if size > 9.0 {
+        // Mottle: darker/lighter blobs inside, shrunk toward the
+        // centre as the clip (no clip path in Shape).
+        let (mut dark, mut light) = (Vec::new(), Vec::new());
+        for i in 0..4 {
+            let scale = rng.range(0.35, 0.8);
+            let jx = rng.range(-0.18, 0.18) * size;
+            let jy = rng.range(-0.18, 0.18) * size;
+            let blob: Vec<Seg> = path.iter().map(|sg| map_seg(*sg, |pt| {
+                centre.add(pt.sub(centre).scale(scale)).add(Pt::new(jx, jy))
+            })).collect();
+            if i < 3 { dark.extend(blob); } else { light.extend(blob); }
+        }
+        out.push(Shape::filled(dark, base.shade(-0.38).alpha(0.16)));
+        out.push(Shape::filled(light, base.shade(0.34).alpha(0.18)));
     }
-    // Pooling at the edge.
     out.push(Shape {
         path: path.to_vec(),
         fill: None,
-        stroke: Some(ink.alpha(0.30)),
-        width: 1.4,
+        stroke: Some(base.shade(-0.62).alpha(0.30)),
+        width: (size * 0.055).clamp(0.7, 1.9),
     });
 }
 
@@ -177,15 +188,15 @@ pub(crate) fn blade_path(base: Pt, tip: Pt, width: f32, pointed: bool) -> Vec<Se
     let side = Pt::new(-dir.y, dir.x);
     let half = |v: f32| -> f32 {
         if pointed {
-            width * 2.0 * (PI * v.powf(0.8)).sin().powf(0.85) * (1.0 - 0.3 * v) * 0.5
+            width * (2.0 / 1.5) * (PI * v.powf(0.8)).sin().max(0.0).powf(0.85) * (1.0 - 0.3 * v)
         } else if v < 0.62 {
-            width * (0.16 + 0.84 * (PI / 2.0 * v / 0.62).sin().powf(1.3))
+            width * (0.16 + 0.84 * (PI / 2.0 * v / 0.62).sin().max(0.0).powf(1.3))
         } else {
             let q = (v - 0.62) / 0.38;
             width * (1.0 - q * q).max(0.0).sqrt()
         }
     };
-    let n = 11;
+    let n = 9;
     let mut pts = Vec::new();
     for i in 0..=n {
         let v = i as f32 / n as f32;
@@ -235,3 +246,134 @@ pub(crate) fn curve_path(pts: &[Pt]) -> Vec<Seg> {
     out
 }
 
+
+// ------------------------------------------------- tapered ribbons etc.
+/// Merge several subpaths into one shape's path (one Shape, many
+/// subpaths: streaks/blotches/specks cost one shape, not dozens).
+pub(crate) fn merge(paths: Vec<Vec<Seg>>) -> Vec<Seg> {
+    paths.into_iter().flatten().collect()
+}
+
+/// Irregular blob (upstream ink.blob): n-gon with radial jitter,
+/// smoothed. Radii rx/ry, rotated.
+pub(crate) fn blob_path(c: Pt, rx: f32, ry: f32, rot: f32, rng: &mut Rng) -> Vec<Seg> {
+    let n = 6;
+    let mut pts = Vec::new();
+    for i in 0..n {
+        let a = i as f32 / n as f32 * TAU;
+        let j = rng.range(0.72, 1.0);
+        pts.push(c.add(Pt::new(rx * j * a.cos(), ry * j * a.sin()).rot(rot)));
+    }
+    pts.push(pts[0]);
+    let mut path = curve_path(&pts);
+    path.push(Seg::Close);
+    path
+}
+
+/// Sample a cubic Bezier.
+pub(crate) fn cubic_pts(p0: Pt, p1: Pt, p2: Pt, p3: Pt, n: usize) -> Vec<Pt> {
+    (0..=n).map(|i| {
+        let t = i as f32 / n as f32;
+        let u = 1.0 - t;
+        Pt::new(
+            u*u*u*p0.x + 3.0*u*u*t*p1.x + 3.0*u*t*t*p2.x + t*t*t*p3.x,
+            u*u*u*p0.y + 3.0*u*u*t*p1.y + 3.0*u*t*t*p2.y + t*t*t*p3.y,
+        )
+    }).collect()
+}
+
+/// Tapered filled ribbon along points (upstream streak/stem: a
+/// filled shape, not a stroke, so it tapers). Widths are full
+/// widths at the ends; the first 12% swells in like upstream streak.
+pub(crate) fn ribbon_path(pts: &[Pt], w0: f32, w1: f32) -> Vec<Seg> {
+    if pts.len() < 2 { return Vec::new(); }
+    let n = pts.len();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for i in 0..n {
+        let u = i as f32 / (n - 1) as f32;
+        let w = (w0 + (w1 - w0) * u) * if u < 0.12 { 0.4 + 5.0 * u } else { 1.0 } * 0.5;
+        let a = pts[i.saturating_sub(1)];
+        let b = pts[(i + 1).min(n - 1)];
+        let d = b.sub(a).norm();
+        let side = Pt::new(-d.y, d.x);
+        left.push(pts[i].add(side.scale(w)));
+        right.push(pts[i].sub(side.scale(w)));
+    }
+    let mut outline = left;
+    outline.extend(right.into_iter().rev());
+    outline.push(outline[0]);
+    let mut path = curve_path(&outline);
+    path.push(Seg::Close);
+    path
+}
+
+/// Tapered ribbon along one cubic (upstream streak3).
+pub(crate) fn streak_path(p0: Pt, p1: Pt, p2: Pt, p3: Pt, w0: f32, w1: f32) -> Vec<Seg> {
+    ribbon_path(&cubic_pts(p0, p1, p2, p3, 4), w0, w1)
+}
+
+/// Blade with bent spine, wavy margin and optional tip notch
+/// (upstream M.petal outline): spine bends `bend` (points, sideways
+/// at the tip, quadratic), half(v) gives half-width, wave is margin
+/// noise amplitude (points), notch depth fraction at the tip.
+pub(crate) fn blade2(
+    base: Pt, tip: Pt, bend: f32, notch: f32, wave: f32, phase: f32,
+    half: impl Fn(f32) -> f32,
+) -> Vec<Seg> {
+    let axis = tip.sub(base);
+    let len = axis.len().max(0.001);
+    let dir = axis.scale(1.0 / len);
+    let side = Pt::new(-dir.y, dir.x);
+    let spine = |v: f32| base.add(axis.scale(v)).add(side.scale(bend * v * v));
+    let n = 11;
+    let mut pts = Vec::new();
+    for i in 0..=n {
+        let v = i as f32 / n as f32;
+        let e = wave * (v * 19.0 + phase).sin() * v
+            + wave * 0.6 * (v * 43.0 + phase * 2.7).sin() * v;
+        let nt = if notch > 0.0 && v > 0.9 {
+            notch * len * (v - 0.9) * 10.0 * (1.0 - (v - 0.9) * 10.0)
+        } else { 0.0 };
+        pts.push(spine(v).add(side.scale(half(v) + e)).sub(dir.scale(nt)));
+    }
+    for i in (1..n).rev() {
+        let v = i as f32 / n as f32;
+        let e = wave * (v * 19.0 + phase + 40.0).sin() * v
+            + wave * 0.6 * (v * 43.0 + phase * 1.3).sin() * v;
+        let nt = if notch > 0.0 && v > 0.9 {
+            notch * len * (v - 0.9) * 10.0 * (1.0 - (v - 0.9) * 10.0)
+        } else { 0.0 };
+        pts.push(spine(v).sub(side.scale(half(v) + e)).sub(dir.scale(nt)));
+    }
+    let mut path = curve_path(&pts);
+    path.push(Seg::Close);
+    path
+}
+
+/// Obovate petal half-width (upstream round_half): narrow claw,
+/// widest W at v=0.62, elliptical cap.
+pub(crate) fn round_half(w: f32, v: f32) -> f32 {
+    if v < 0.62 {
+        w * (0.16 + 0.84 * (PI / 2.0 * v / 0.62).sin().max(0.0).powf(1.3))
+    } else {
+        let q = (v - 0.62) / 0.38;
+        w * (1.0 - q * q).max(0.0).sqrt()
+    }
+}
+
+/// Pointed petal half-width (upstream): W*2*sin(pi v^0.8)^0.85*(1-0.3v).
+pub(crate) fn pointed_half(w: f32, v: f32) -> f32 {
+    w * 2.0 * (PI * v.powf(0.8)).sin().max(0.0).powf(0.85) * (1.0 - 0.3 * v)
+}
+
+/// Leaf envelope half-width (upstream M.leaf): W*2.3*v^0.55*(1-v)^0.95,
+/// max ~0.85W near v=0.37. Leaflet: W*2.2*v^0.5*(1-v)^0.9.
+pub(crate) fn leaf_half(w: f32, v: f32, leaflet: bool) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    if leaflet {
+        w * 2.2 * v.powf(0.5) * (1.0 - v).powf(0.9)
+    } else {
+        w * 2.3 * v.powf(0.55) * (1.0 - v).powf(0.95)
+    }
+}

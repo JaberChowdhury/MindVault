@@ -1,5 +1,5 @@
 use crate::*;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 // ---------------------------------------------------------------- RNG
 
@@ -197,11 +197,14 @@ impl Palette {
             accent: Paint::rgb(0.71, 0.40, 0.18),
             ramp,
         };
-        pal.deep = pal.tone(0.12);
-        pal.ink = pal.tone(0.38);
-        pal.mid = pal.tone(0.52);
-        pal.leaf = pal.tone(0.44);
-        pal.pale = pal.tone(0.82);
+        // Upstream usage tones (florilegium-flora.lua): stems/pooling
+        // tone(0.06..0.08), leaves 0.26..0.38, flowers 0.20..0.46.
+        // The old 0.44/0.46 leaf/flower tones were the flat mid-blue.
+        pal.deep = pal.tone(0.07);
+        pal.ink = pal.tone(0.30);
+        pal.mid = pal.tone(0.42);
+        pal.leaf = pal.tone(0.32);
+        pal.pale = pal.tone(0.85);
         pal
     }
     /// Upstream tone(t): point on the ramp.
@@ -212,7 +215,26 @@ impl Palette {
         if k >= 0.0 { self.accent.shade(k) } else { self.accent.shade(k) }
     }
     pub(crate) fn flower(&self, sp: &Species) -> Paint {
-        // Upstream flower tone: mostly 0.30..0.46, sometimes dark.
-        self.tone(0.46 + sp.hue_shift.clamp(-0.12, 0.12))
+        self.tone(self.flower_t(sp, None))
+    }
+    /// Upstream M.flower tone draw: 25% dark 0.20..0.28, else
+    /// 0.30..0.46; species colour/hue_shift nudges it (white = pale).
+    pub(crate) fn flower_t(&self, sp: &Species, rng: Option<&mut Rng>) -> f32 {
+        let base = match rng {
+            Some(r) => {
+                if r.chance(0.25) { r.range(0.20, 0.28) } else { r.range(0.30, 0.46) }
+            }
+            None => 0.36,
+        };
+        (base + sp.hue_shift).clamp(0.10, 0.82)
+    }
+    /// Upstream leaf tone 0.26..0.38 (leaflet 0.20..0.34).
+    pub(crate) fn leaf_t(&self, sp: &Species, rng: &mut Rng, leaflet: bool) -> f32 {
+        let base = if leaflet { rng.range(0.20, 0.34) } else { rng.range(0.22, 0.35) };
+        (base + sp.hue_shift * 0.5).clamp(0.08, 0.75)
+    }
+    /// Ghost lift: tone t -> t + (1-t)*lift (upstream set_lift).
+    pub(crate) fn tone_lift(&self, t: f32, lift: f32) -> Paint {
+        self.tone(t + (1.0 - t) * lift)
     }
 }
