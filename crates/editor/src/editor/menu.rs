@@ -910,7 +910,7 @@ impl Editor {
     }
 
     /// The dropped menu the keyboard works, while one is open.
-    fn open_dropdown(&self) -> Option<Dropdown> {
+    pub(super) fn open_dropdown(&self) -> Option<Dropdown> {
         [
             (Dropdown::Block, self.block_menu.is_open()),
             (Dropdown::Table, self.table_menu.is_open()),

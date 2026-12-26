@@ -1863,6 +1863,88 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn pdf_viewer_toggle_annotate(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer {
+            state.annotate_mode = !state.annotate_mode;
+            state.annotate_drag = None;
+            if state.annotate_mode {
+                state.show_text = false;
+            }
+            cx.notify();
+        }
+    }
+
+    /// One annotate drag move, page-relative. The first move is the
+    /// drag's start (gpui starts a drag after a threshold, so the
+    /// rect begins a few pixels into the gesture — honest enough for
+    /// a region highlight).
+    pub(crate) fn pdf_viewer_annotate_drag(&mut self, at: [f32; 2], cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer {
+            match &mut state.annotate_drag {
+                Some((_, current)) => *current = at,
+                None => state.annotate_drag = Some((at, at)),
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_viewer_annotate_drop(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer {
+            if let Some((start, current)) = state.annotate_drag.take()
+                && let Some(rect) = crate::pdf_viewer::drag_rect(start, current)
+            {
+                state.pending_rect = Some(rect);
+                state
+                    .comment_field
+                    .update(cx, |field, cx| field.set_content("", cx));
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_viewer_annotation_save(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.pdf_viewer else {
+            return;
+        };
+        let Some(rect) = state.pending_rect.take() else {
+            return;
+        };
+        let comment = state.comment_field.read(cx).content().trim().to_string();
+        state.annotations.push(crate::pdf_viewer::PdfAnnotation {
+            page: state.page,
+            rect,
+            comment,
+            created: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        });
+        state.annotations.sort_by_key(|a| a.page);
+        state.notice = match crate::pdf_viewer::save_annotations(&state.path, &state.annotations) {
+            Ok(()) => Some("Highlight saved beside the PDF.".to_string()),
+            Err(error) => Some(error),
+        };
+        cx.notify();
+    }
+
+    pub(crate) fn pdf_viewer_annotation_cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer {
+            state.pending_rect = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_viewer_annotation_delete(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer
+            && index < state.annotations.len()
+        {
+            state.annotations.remove(index);
+            state.notice =
+                match crate::pdf_viewer::save_annotations(&state.path, &state.annotations) {
+                    Ok(()) => Some("Annotation deleted.".to_string()),
+                    Err(error) => Some(error),
+                };
+            cx.notify();
+        }
+    }
+
     /// Notes for batch/book PDF export, sorted by vault-relative
     /// path. Folder scope is the active note's folder, subfolders
     /// included; vault scope is every note with a path.

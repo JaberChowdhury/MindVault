@@ -266,6 +266,74 @@ pub(crate) fn embed_preview(
     rendered
 }
 
+/// One annotation: a rectangle highlight on a page plus its comment.
+/// `rect` is `[x, y, width, height]` in page-relative coordinates
+/// (0..1), so it survives zoom and page-size differences.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PdfAnnotation {
+    pub(crate) page: usize,
+    pub(crate) rect: [f32; 4],
+    pub(crate) comment: String,
+    /// Local timestamp the annotation was made, for the list.
+    pub(crate) created: String,
+}
+
+/// Where a PDF's annotations live: beside it, named after it, so the
+/// pair travels together and the explorer shows the sidecar honestly.
+pub(crate) fn sidecar_path(pdf: &Path) -> PathBuf {
+    let mut name = pdf.file_name().unwrap_or_default().to_os_string();
+    name.push(".annotations.json");
+    pdf.with_file_name(name)
+}
+
+/// Load annotations from the sidecar. A missing sidecar is no
+/// annotations; a malformed one is reported, never silently emptied
+/// (saving over it would destroy whatever it held).
+pub(crate) fn load_annotations(pdf: &Path) -> Result<Vec<PdfAnnotation>, String> {
+    let sidecar = sidecar_path(pdf);
+    match std::fs::read_to_string(&sidecar) {
+        Ok(text) => serde_json::from_str(&text).map_err(|error| {
+            format!(
+                "Annotations file {} is unreadable: {error}",
+                sidecar.display()
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("Could not read {}: {error}", sidecar.display())),
+    }
+}
+
+/// Persist annotations to the sidecar atomically; an empty list
+/// removes the sidecar rather than leaving an empty file behind.
+pub(crate) fn save_annotations(pdf: &Path, annotations: &[PdfAnnotation]) -> Result<(), String> {
+    let sidecar = sidecar_path(pdf);
+    if annotations.is_empty() {
+        return match std::fs::remove_file(&sidecar) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("Could not remove {}: {error}", sidecar.display())),
+        };
+    }
+    let text = serde_json::to_string_pretty(annotations)
+        .map_err(|error| format!("Could not serialize annotations: {error}"))?;
+    crate::save::atomic_write_bytes(&sidecar, text.as_bytes())
+        .map_err(|error| format!("Could not write {}: {error}", sidecar.display()))
+}
+
+/// Normalize a drag between two page-relative points into a rect,
+/// clamped to the page. `None` for a click-sized drag.
+pub(crate) fn drag_rect(start: [f32; 2], end: [f32; 2]) -> Option<[f32; 4]> {
+    let x = start[0].min(end[0]).clamp(0.0, 1.0);
+    let y = start[1].min(end[1]).clamp(0.0, 1.0);
+    let width = (start[0] - end[0]).abs().min(1.0 - x);
+    let height = (start[1] - end[1]).abs().min(1.0 - y);
+    (width > 0.01 && height > 0.005).then_some([x, y, width, height])
+}
+
+/// The drag payload Annotate mode carries over the page.
+#[derive(Clone, Copy)]
+pub(crate) struct AnnotateDrag;
+
 pub(crate) struct PdfViewerState {
     pub(crate) path: PathBuf,
     pdf: Option<Pdf>,
@@ -285,12 +353,36 @@ pub(crate) struct PdfViewerState {
     pub(crate) search_query: String,
     pub(crate) search_hits: Vec<SearchHit>,
     pub(crate) searched: bool,
+    pub(crate) annotations: Vec<PdfAnnotation>,
+    pub(crate) annotate_mode: bool,
+    /// In-flight annotate drag, page-relative start/current points.
+    pub(crate) annotate_drag: Option<([f32; 2], [f32; 2])>,
+    /// A dragged rect waiting for its comment.
+    pub(crate) pending_rect: Option<[f32; 4]>,
+    pub(crate) comment_field: gpui::Entity<TextField>,
 }
 
 impl PdfViewerState {
     pub(crate) fn open(path: PathBuf, page: usize, cx: &mut Context<NotesApp>) -> Self {
-        let jump_field = cx.new(|cx| TextField::new(cx).with_placeholder("Page"));
-        let search_field = cx.new(|cx| TextField::new(cx).with_placeholder("Search in PDF…"));
+        let jump_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Page")
+                .with_label("Page number")
+        });
+        let search_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Search in PDF…")
+                .with_label("Search in PDF")
+        });
+        let comment_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Comment on this highlight…")
+                .with_label("Annotation comment")
+        });
+        let (annotations, annotation_error) = match load_annotations(&path) {
+            Ok(annotations) => (annotations, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         let mut state = Self {
             path,
             pdf: None,
@@ -310,7 +402,15 @@ impl PdfViewerState {
             search_query: String::new(),
             search_hits: Vec::new(),
             searched: false,
+            annotations,
+            annotate_mode: false,
+            annotate_drag: None,
+            pending_rect: None,
+            comment_field,
         };
+        if let Some(error) = annotation_error {
+            state.notice = Some(error);
+        }
         match load_pdf(&state.path) {
             Ok(pdf) => {
                 state.page_count = pdf.pages().len();
@@ -411,6 +511,26 @@ impl PdfViewerState {
 /// The viewer pane: toolbar, thumbnail rail, page (or text layer),
 /// search results. Rendered in place of the attachment preview
 /// when the previewed file is a PDF.
+/// One annotation highlight over the page raster.
+fn highlight(
+    theme: &Theme,
+    rect: [f32; 4],
+    display_w: f32,
+    display_h: f32,
+    pending: bool,
+) -> gpui::Div {
+    gpui::div()
+        .absolute()
+        .left(px(rect[0] * display_w))
+        .top(px(rect[1] * display_h))
+        .w(px((rect[2] * display_w).max(2.0)))
+        .h(px((rect[3] * display_h).max(2.0)))
+        .bg(theme.accent.opacity(if pending { 0.18 } else { 0.28 }))
+        .border_1()
+        .border_color(theme.accent.opacity(if pending { 0.9 } else { 0.55 }))
+        .rounded(px(2.0))
+}
+
 pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let Some(state) = app.pdf_viewer_state() else {
         return gpui::div().into_any_element();
@@ -504,6 +624,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             gpui::div()
                 .id("pdf-viewer-zoom-label")
+                .role(gpui::Role::Button)
+                .aria_label("Fit width")
                 .px(px(6.0))
                 .py(px(4.0))
                 .rounded(px(theme::corner::radius(6.0)))
@@ -536,6 +658,33 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             icon_btn("pdf-viewer-copy", glyph::Copy, false)
                 .tooltip(|window, cx| Tooltip::text("Copy page text", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.pdf_viewer_copy_page(cx))),
+        )
+        .child(
+            theme
+                .button(
+                    if state.annotate_mode {
+                        "Annotating…"
+                    } else if state.annotations.is_empty() {
+                        "Annotate"
+                    } else {
+                        "Annotations"
+                    },
+                    if state.annotate_mode {
+                        ButtonStyle::Prominent
+                    } else {
+                        ButtonStyle::Secondary
+                    },
+                    None,
+                )
+                .id("pdf-viewer-annotate")
+                .tooltip(|window, cx| {
+                    Tooltip::text(
+                        "Drag over the page to highlight a region and comment on it",
+                        window,
+                        cx,
+                    )
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.pdf_viewer_toggle_annotate(cx))),
         )
         .child(
             theme
@@ -599,6 +748,9 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     theme.surface_card
                 })
                 .cursor_pointer()
+                .role(gpui::Role::Button)
+                .aria_label(format!("Page {}", index + 1))
+                .aria_selected(active)
                 .hover(|el| el.bg(theme.element_hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.pdf_viewer_go(index, cx)));
             if let Some(image) = thumb {
@@ -694,18 +846,73 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             )
             .into_any_element()
     } else if let Some(image) = &state.image {
+        // The page with its annotation highlights painted over it in
+        // page-relative coordinates, so zoom carries them along. In
+        // Annotate mode a drag over the page sweeps a new highlight.
+        let mut page_box = gpui::div()
+            .id("pdf-viewer-page")
+            .relative()
+            .flex_none()
+            .w(px(display_w))
+            .h(px(display_h))
+            .child(
+                gpui::img(gpui::ImageSource::Render(image.clone()))
+                    .absolute()
+                    .inset_0()
+                    .w(px(display_w))
+                    .h(px(display_h))
+                    .rounded(px(theme::corner::radius(4.0)))
+                    .border_1()
+                    .border_color(theme.border_strong),
+            );
+        for annotation in state.annotations.iter().filter(|a| a.page == page) {
+            page_box = page_box.child(highlight(
+                theme,
+                annotation.rect,
+                display_w,
+                display_h,
+                false,
+            ));
+        }
+        if let Some(rect) = state.pending_rect {
+            page_box = page_box.child(highlight(theme, rect, display_w, display_h, true));
+        }
+        if let Some((start, current)) = state.annotate_drag
+            && let Some(rect) = drag_rect(start, current)
+        {
+            page_box = page_box.child(highlight(theme, rect, display_w, display_h, true));
+        }
+        if state.annotate_mode {
+            page_box = page_box
+                .cursor(gpui::CursorStyle::Crosshair)
+                .on_drag(AnnotateDrag, |_, _, _, cx| cx.new(|_| gpui::Empty))
+                .on_drag_move(cx.listener(
+                    |this, event: &gpui::DragMoveEvent<AnnotateDrag>, _, cx| {
+                        let bounds = event.bounds;
+                        let at = [
+                            (f32::from(event.event.position.x - bounds.origin.x)
+                                / f32::from(bounds.size.width).max(1.0))
+                            .clamp(0.0, 1.0),
+                            (f32::from(event.event.position.y - bounds.origin.y)
+                                / f32::from(bounds.size.height).max(1.0))
+                            .clamp(0.0, 1.0),
+                        ];
+                        this.pdf_viewer_annotate_drag(at, cx);
+                    },
+                ))
+                .on_drop(cx.listener(|this, _: &AnnotateDrag, _, cx| {
+                    this.pdf_viewer_annotate_drop(cx);
+                }));
+        }
         scroll::pane("pdf-viewer-page-scroll", Axes::Both)
             .flex_1()
             .min_h_0()
             .child(
-                gpui::div().flex().justify_center().p(px(20.0)).child(
-                    gpui::img(gpui::ImageSource::Render(image.clone()))
-                        .w(px(display_w))
-                        .h(px(display_h))
-                        .rounded(px(theme::corner::radius(4.0)))
-                        .border_1()
-                        .border_color(theme.border_strong),
-                ),
+                gpui::div()
+                    .flex()
+                    .justify_center()
+                    .p(px(20.0))
+                    .child(page_box),
             )
             .into_any_element()
     } else {
@@ -760,6 +967,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     })
                     .bg(theme.surface_card)
                     .cursor_pointer()
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("Page {} search result", hit.page + 1))
                     .hover(|el| el.bg(theme.element_hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.pdf_viewer_go(target, cx)))
                     .child(
@@ -783,6 +992,119 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             );
         }
         results = list;
+    }
+
+    // Annotations rail: the pending comment form, then every saved
+    // annotation (click jumps to its page, Delete removes it and
+    // rewrites the sidecar).
+    let show_annotations =
+        state.annotate_mode || state.pending_rect.is_some() || !state.annotations.is_empty();
+    let mut annotations_rail = stack::column().flex_none().w(px(0.0));
+    if show_annotations {
+        let mut list = stack::column()
+            .flex_none()
+            .w(px(280.0))
+            .gap(px(6.0))
+            .p(px(10.0));
+        list = list.child(
+            gpui::div()
+                .text_size(crate::ui_tokens::TEXT_SMALL)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(format!("Annotations ({})", state.annotations.len())),
+        );
+        if state.annotate_mode && state.pending_rect.is_none() {
+            list = list.child(
+                gpui::div()
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
+                    .text_color(theme.text_muted)
+                    .child("Drag over the page to highlight a region, then comment on it. Highlights are saved beside the PDF."),
+            );
+        }
+        if state.pending_rect.is_some() {
+            list = list.child(state.comment_field.clone()).child(
+                stack::row()
+                    .gap(px(6.0))
+                    .child(
+                        theme
+                            .button("Save highlight", ButtonStyle::Prominent, None)
+                            .id("pdf-annotation-save")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.pdf_viewer_annotation_save(cx)),
+                            ),
+                    )
+                    .child(
+                        theme
+                            .button("Cancel", ButtonStyle::Secondary, None)
+                            .id("pdf-annotation-cancel")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.pdf_viewer_annotation_cancel(cx)),
+                            ),
+                    ),
+            );
+        }
+        for (index, annotation) in state.annotations.iter().enumerate() {
+            let target = annotation.page;
+            list = list.child(
+                stack::column()
+                    .id(SharedString::from(format!("pdf-annotation-{index}")))
+                    .gap(px(2.0))
+                    .p(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
+                    .border_1()
+                    .border_color(if annotation.page == page {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .bg(theme.surface_card)
+                    .child(
+                        stack::row()
+                            .gap(px(6.0))
+                            .child(
+                                gpui::div()
+                                    .id(SharedString::from(format!("pdf-annotation-go-{index}")))
+                                    .flex_1()
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme.text)
+                                    .cursor_pointer()
+                                    .role(gpui::Role::Button)
+                                    .aria_label(format!("Go to page {}", target + 1))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.pdf_viewer_go(target, cx)
+                                    }))
+                                    .child(format!("Page {}", target + 1)),
+                            )
+                            .child(
+                                theme
+                                    .button("Delete", ButtonStyle::Ghost, None)
+                                    .id(SharedString::from(format!(
+                                        "pdf-annotation-delete-{index}"
+                                    )))
+                                    .aria_label(format!("Delete annotation on page {}", target + 1))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.pdf_viewer_annotation_delete(index, cx)
+                                    })),
+                            ),
+                    )
+                    .when(!annotation.comment.is_empty(), |card| {
+                        card.child(
+                            gpui::div()
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
+                                .text_color(theme.text_muted)
+                                .child(annotation.comment.clone()),
+                        )
+                    })
+                    .child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_CAPTION)
+                            .text_color(theme.text_faint)
+                            .child(annotation.created.clone()),
+                    ),
+            );
+        }
+        annotations_rail = list;
     }
 
     shell::page(theme)
@@ -817,6 +1139,15 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         .flex_none()
                         .h_full()
                         .child(results)
+                        .into_any_element()
+                } else {
+                    gpui::div().into_any_element()
+                })
+                .child(if show_annotations {
+                    scroll::pane("pdf-viewer-annotations-scroll", Axes::Vertical)
+                        .flex_none()
+                        .h_full()
+                        .child(annotations_rail)
                         .into_any_element()
                 } else {
                     gpui::div().into_any_element()
@@ -872,6 +1203,45 @@ mod tests {
         assert!(hits[0].snippet.to_lowercase().contains("searchable"));
         assert!(search_pages(&pages, "  ").is_empty());
         assert!(search_pages(&pages, "absent").is_empty());
+    }
+
+    #[test]
+    fn drag_rect_normalizes_and_rejects_clicks() {
+        let rect = drag_rect([0.8, 0.6], [0.2, 0.3]).expect("rect");
+        assert!((rect[0] - 0.2).abs() < 1e-6 && (rect[1] - 0.3).abs() < 1e-6);
+        assert!((rect[2] - 0.6).abs() < 1e-6 && (rect[3] - 0.3).abs() < 1e-6);
+        assert_eq!(drag_rect([0.5, 0.5], [0.505, 0.502]), None);
+        let rect = drag_rect([0.9, 0.9], [1.4, 1.4]).expect("clamped");
+        assert!(rect[0] + rect[2] <= 1.0 && rect[1] + rect[3] <= 1.0);
+    }
+
+    #[test]
+    fn annotations_round_trip_through_the_sidecar() {
+        let dir = std::env::temp_dir().join(format!("mv-pdfannot-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let pdf = dir.join("report.pdf");
+        std::fs::write(&pdf, b"%PDF").expect("write pdf");
+        assert_eq!(load_annotations(&pdf).expect("missing sidecar"), vec![]);
+        let annotations = vec![PdfAnnotation {
+            page: 1,
+            rect: [0.1, 0.2, 0.3, 0.05],
+            comment: "check this".to_string(),
+            created: "2026-12-26 18:00".to_string(),
+        }];
+        save_annotations(&pdf, &annotations).expect("save");
+        assert!(sidecar_path(&pdf).exists());
+        assert_eq!(load_annotations(&pdf).expect("load"), annotations);
+        save_annotations(&pdf, &[]).expect("clear");
+        assert!(
+            !sidecar_path(&pdf).exists(),
+            "empty list removes the sidecar"
+        );
+        std::fs::write(sidecar_path(&pdf), "not json").expect("write junk");
+        assert!(
+            load_annotations(&pdf).is_err(),
+            "malformed sidecar is reported"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

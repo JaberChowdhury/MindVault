@@ -14,16 +14,20 @@ impl Editor {
     /// a paste elsewhere reads back. Inside one fence, the code as it stands.
     /// Public for a host's status bar (selection word/character counts).
     pub fn selected_source(&self) -> Option<String> {
-        if self.selection.is_collapsed() {
+        self.selected_source_of(self.selection)
+    }
+
+    fn selected_source_of(&self, selection: Selection) -> Option<String> {
+        if selection.is_collapsed() {
             return None;
         }
-        if self.in_fence() {
-            let (start, end) = self.selection.clamp(&self.doc).ordered();
+        let (start, end) = selection.clamp(&self.doc).ordered();
+        if start.part == Part::Code && end.part == Part::Code && start.block == end.block {
             let code = self.doc.blocks[start.block].text_at(Part::Code)?;
             return Some(code.text[start.offset..end.offset].to_string());
         }
         Some({
-            let mut slice = self.doc.slice(self.selection);
+            let mut slice = self.doc.slice(selection);
             slice.normalize_with_options(&self.marks, self.indent_settings.parse_options());
             markdown::serialize_with_options(
                 &slice,
@@ -33,17 +37,43 @@ impl Editor {
         })
     }
 
+    /// What a copy puts on the clipboard: every selection's markdown,
+    /// document order, newline-joined — one selection is the ordinary
+    /// case and reads exactly as before.
+    fn copy_source(&self) -> Option<String> {
+        let mut selections = self.all_selections();
+        selections.sort_by_key(|selection| selection.ordered().0);
+        let parts: Vec<String> = selections
+            .into_iter()
+            .filter_map(|selection| self.selected_source_of(selection))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    }
+
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(source) = self.selected_source() {
+        if let Some(source) = self.copy_source() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(source));
         }
     }
 
     pub(super) fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = self.selected_source() else {
+        let Some(source) = self.copy_source() else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(source));
+        if !self.extra.is_empty() {
+            // Every selection goes, one undo step, carets where the
+            // selections were.
+            let selections = self.all_selections();
+            self.applying_multi = true;
+            self.edit(EditKind::Structure, cx, |this| {
+                let (carets, splices) = this.doc.edit().replace_all(selections, &Text::default());
+                this.land_carets_pub(carets);
+                splices.into_iter().map(Delta::Spliced).collect()
+            });
+            self.applying_multi = false;
+            return;
+        }
         self.edit(EditKind::Structure, cx, |this| {
             let splice = this.doc.edit().replace(this.selection, Text::default());
             this.selection = Selection::at(splice.caret.clamp(&this.doc));
@@ -75,6 +105,21 @@ impl Editor {
                 crate::PasteContent::Literal(text) => self.paste_literal(&text, cx),
                 crate::PasteContent::Markdown(source) => self.paste_markdown(&source, cx),
             }
+            return;
+        }
+        // Several carets: a single line of plain text lands at every
+        // one (the multi-cursor paste people reach for). Anything
+        // richer — pictures, files, multi-line markdown — keeps the
+        // ordinary single-caret rules below, collapsing secondaries.
+        if !self.extra.is_empty()
+            && item
+                .entries()
+                .iter()
+                .all(|entry| matches!(entry, gpui::ClipboardEntry::String(_)))
+            && let Some(text) = item.text()
+            && !text.contains('\n')
+        {
+            self.insert_multi(&text, cx);
             return;
         }
         // Source mode included: the whole document is one fence there.
@@ -112,11 +157,14 @@ impl Editor {
     /// to give, so it pastes nothing; plain means plain.
     pub fn paste_plain(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            if !text.contains('\n') && self.insert_multi(&text, cx) {
+                return;
+            }
             self.paste_literal(&text, cx);
         }
     }
 
-    fn paste_markdown(&mut self, source: &str, cx: &mut Context<Self>) {
+    pub(super) fn paste_markdown(&mut self, source: &str, cx: &mut Context<Self>) {
         if self.in_fence() {
             return self.paste_literal(source, cx);
         }

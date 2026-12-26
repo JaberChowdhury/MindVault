@@ -151,6 +151,34 @@ fn replacing_at_several_carets_applies_everywhere() {
 }
 
 #[test]
+fn replacing_several_selections_in_one_block_lands_carets_right() {
+    // Ctrl+D's shape: three selections in one paragraph, replaced by
+    // shorter text. The landed carets must name the new document —
+    // a caret left at its pre-edit offset puts the next keystroke
+    // in the wrong word.
+    let mut doc = parse("cat and cat and cat");
+    let selections = vec![
+        Selection::new(Cursor::new(0, Part::Body, 0), Cursor::new(0, Part::Body, 3)),
+        Selection::new(
+            Cursor::new(0, Part::Body, 8),
+            Cursor::new(0, Part::Body, 11),
+        ),
+        Selection::new(
+            Cursor::new(0, Part::Body, 16),
+            Cursor::new(0, Part::Body, 19),
+        ),
+    ];
+    let (landed, _) = doc.replace_all(selections, &Text::plain("d"));
+    assert_eq!(written(doc.clone()), "d and d and d");
+    let offsets: Vec<usize> = landed.iter().map(|caret| caret.head.offset).collect();
+    assert_eq!(offsets, vec![1, 7, 13]);
+    // And the next keystroke at those carets spells the new word.
+    let (landed, _) = doc.replace_all(landed, &Text::plain("og"));
+    assert_eq!(written(doc), "dog and dog and dog");
+    assert_eq!(landed.len(), 3);
+}
+
+#[test]
 fn overlapping_selections_merge_before_replacing() {
     let mut doc = parse("hello world");
     let selections = vec![

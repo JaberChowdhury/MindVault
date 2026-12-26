@@ -221,6 +221,9 @@ pub fn tree_row(theme: &Theme, row: &Row, selected: Selection, cursor: bool) -> 
     } else {
         frame.text_color(theme.text_muted)
     };
+    // Accessibility (role/level/selected/expanded) is the caller's:
+    // `role` lives on the stateful element an `.id(..)` makes, and
+    // only the caller knows the row's identity and label.
     frame
         // One segment per ancestor level, drawn by the row it passes through:
         // the line is continuous down the page without any element having to

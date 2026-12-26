@@ -307,6 +307,7 @@ struct Inner {
     /// Why a store failed, drained the same way so the app can say so
     /// instead of the picture silently going nowhere.
     failures: Vec<String>,
+    use_wikilinks: bool,
 }
 
 /// The app-wide attachment registry, held as a gpui global because the
@@ -331,6 +332,7 @@ pub fn install(cx: &mut App) {
     cx.set_image_store(ImageStore {
         keep,
         accepts: is_image,
+        keep_file,
     });
 }
 
@@ -428,6 +430,45 @@ fn keep(source: Source, editor: &Entity<Editor>, base: Option<&Path>, cx: &App) 
             None
         }
     }
+}
+
+/// The store for non-picture files dropped/pasted into a note: copy
+/// into the attachments folder (or link in place when already in the
+/// vault) and answer with the embed/link spelling the explorer drag
+/// uses, in the user's link style. The wikilink setting lives in the
+/// app entity, which the store cannot read mid-update, so it is
+/// mirrored into the registry by [`set_use_wikilinks`].
+fn keep_file(
+    path: &Path,
+    editor: &Entity<Editor>,
+    base: Option<&Path>,
+    cx: &App,
+) -> Option<String> {
+    let link = keep(Source::File(path), editor, base, cx)?;
+    let name = Path::new(&link)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file")
+        .to_string();
+    let wikilinks = with_registry(cx, |inner| inner.use_wikilinks).unwrap_or(true);
+    Some(if wikilinks {
+        crate::explorer_drag::attachment_markdown(&name, classify(path), true)
+    } else {
+        // Standard-link form needs the relative path, not the bare name.
+        match classify(path) {
+            Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base | Kind::Todo => {
+                format!("![{name}]({})", link.replace(' ', "%20"))
+            }
+            Kind::Image | Kind::Archive | Kind::Other => {
+                format!("[{name}]({})", link.replace(' ', "%20"))
+            }
+        }
+    })
+}
+
+/// Mirror the user's link-style setting for [`keep_file`].
+pub fn set_use_wikilinks(cx: &App, use_wikilinks: bool) {
+    let _ = with_registry(cx, |inner| inner.use_wikilinks = use_wikilinks);
 }
 
 /// Attachments that only the deleting notes reference: embedded or

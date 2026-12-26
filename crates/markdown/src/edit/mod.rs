@@ -1098,8 +1098,35 @@ impl Doc {
         let mut splices = Vec::with_capacity(merged.len());
         for (ix, selection) in merged.into_iter().enumerate().rev() {
             let splice = self.replace(selection, text.clone());
-            carets[ix] = Selection::at(splice.caret.clamp(self));
+            carets[ix] = Selection::at(splice.caret);
             splices.push(splice);
+        }
+        // A caret recorded while applying backwards names the document
+        // as it was before the replacements *before* it landed. When
+        // several selections share a block (Ctrl+D's whole point),
+        // those earlier replacements shift it: pull each caret back
+        // by their net length, and by their block delta when they
+        // sit in earlier blocks. Without this the second keystroke
+        // of a multi-cursor edit lands in the wrong word.
+        let ordered: Vec<&Splice> = splices.iter().rev().collect();
+        for (ix, caret) in carets.iter_mut().enumerate() {
+            let mut at = caret.head;
+            for splice in &ordered[..ix] {
+                let (start, end) = splice.removed.ordered();
+                if end.block < at.block {
+                    at.block = at.block.saturating_add_signed(splice.blocks);
+                } else if start.block == at.block
+                    && start.part == at.part
+                    && end.block == start.block
+                    && end.part == start.part
+                {
+                    let removed = end.offset - start.offset;
+                    at.offset = at
+                        .offset
+                        .saturating_add_signed(text.text.len() as isize - removed as isize);
+                }
+            }
+            *caret = Selection::at(at.clamp(self));
         }
         (carets, splices)
     }

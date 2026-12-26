@@ -2675,6 +2675,101 @@ impl NotesApp {
         }
     }
 
+    /// Files dragged in from outside the app onto an explorer row:
+    /// copy them into that folder (a file row means its folder), the
+    /// way Obsidian imports a drop. Copies, never moves — the
+    /// originals stay where the file manager had them.
+    pub(super) fn explorer_drop_external(
+        &mut self,
+        target: TreeKind,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let dest = match target {
+            TreeKind::Folder(folder) => self.folders.get(folder).and_then(|f| f.path.clone()),
+            TreeKind::Note(note) => self
+                .note_path(note)
+                .and_then(|path| path.parent().map(Path::to_path_buf)),
+            TreeKind::Attachment(index) => self
+                .attachments
+                .get(index)
+                .and_then(|a| a.path.parent().map(Path::to_path_buf)),
+        };
+        match dest {
+            Some(dest) => self.copy_external_to_dir(paths, dest, cx),
+            None => {
+                self.set_status(
+                    "That folder is not on disk yet, so files cannot be copied into it".into(),
+                    true,
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    /// Copy external files into `dest_dir` (uniquified, size-capped —
+    /// the attachment store's rules). Folders are reported, not
+    /// recursed into: a dropped folder tree is an import, and the
+    /// import wizard is the tool for that. The vault watcher lists
+    /// the copies; the status line says what landed.
+    pub(super) fn copy_external_to_dir(
+        &mut self,
+        paths: Vec<PathBuf>,
+        dest_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if self.path_excluded(Some(&dest_dir)) {
+            self.set_status(
+                "That folder is excluded in this vault; copying files there would hide them".into(),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        let mut copied = 0usize;
+        let mut problems: Vec<String> = Vec::new();
+        for path in &paths {
+            if path.is_dir() {
+                problems.push(format!(
+                    "{} is a folder — use the import wizard for folder trees",
+                    path.file_name().and_then(|n| n.to_str()).unwrap_or("that")
+                ));
+                continue;
+            }
+            if path.parent() == Some(dest_dir.as_path()) {
+                continue;
+            }
+            match crate::attachments::store_file(&dest_dir, path) {
+                Ok(_) => copied += 1,
+                Err(error) => problems.push(format!(
+                    "{}: {error}",
+                    path.file_name().and_then(|n| n.to_str()).unwrap_or("file")
+                )),
+            }
+        }
+        let folder = dest_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("vault")
+            .to_string();
+        self.set_status(
+            if copied > 0 && problems.is_empty() {
+                format!(
+                    "Copied {copied} file{} into {folder}",
+                    if copied == 1 { "" } else { "s" }
+                )
+            } else if copied > 0 {
+                format!("Copied {copied} into {folder}; {}", problems.join("; "))
+            } else if problems.is_empty() {
+                "Already in that folder; nothing copied".to_string()
+            } else {
+                problems.join("; ")
+            },
+            copied == 0 && !problems.is_empty(),
+        );
+        cx.notify();
+    }
+
     /// Sibling keys of an entry (same parent, same explorer group),
     /// in current visible order — the manual-order neighbourhood.
     pub(super) fn sibling_keys(&self, kind: TreeKind) -> Vec<String> {
