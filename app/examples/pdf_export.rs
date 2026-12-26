@@ -65,6 +65,10 @@ fn main() {
             opts.margins_mm = (m[0], m[1], m[2], m[3]);
         }
     }
+    // FLORILEGIUM=<pipe-encoded settings> (pdf_florilegium::encode).
+    if let Some(v) = env("FLORILEGIUM") {
+        opts.florilegium = markdown_editor::pdf_florilegium::FlorilegiumSettings::decode(&v);
+    }
     opts.base_dir = std::path::Path::new(input)
         .parent()
         .map(|p| p.to_path_buf());

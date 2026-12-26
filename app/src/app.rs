@@ -4269,6 +4269,21 @@ impl NotesApp {
         }
         // SHOT_PDF_BATCH=1 opens Export PDF on the Batch / Book tab
         // with the Book preset applied, for the shot example.
+        // SHOT_PDF_FLORILEGIUM=1 opens Export PDF on the
+        // Florilegium tab with the garden enabled, for screenshots.
+        if let Some(raw) = std::env::var_os("SHOT_PDF_FLORILEGIUM") {
+            // Value may be a pipe-encoded settings string (proof shots
+            // of each preset/state); "1" just enables the defaults.
+            if let Some(fl) = raw
+                .to_str()
+                .and_then(crate::pdf_florilegium::FlorilegiumSettings::decode)
+            {
+                this.pdf_export.florilegium = fl;
+            }
+            this.pdf_export.florilegium.enabled = true;
+            this.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
+            this.open_pdf_export(cx);
+        }
         if std::env::var_os("SHOT_PDF_BATCH").is_some() {
             crate::pdf_batch::apply_preset(
                 &mut this.pdf_export,

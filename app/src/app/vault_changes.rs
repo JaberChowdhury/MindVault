@@ -689,6 +689,7 @@ impl NotesApp {
                 .map(|preset| preset.label().to_string()),
             batch_scope: Some(self.pdf_export.batch.scope.label().to_string()),
             batch_mode: Some(self.pdf_export.batch.mode.label().to_string()),
+            florilegium: Some(self.pdf_export.florilegium.encode()),
         };
         // Global: app-level prefs + last vault + recent vaults.
         crate::vault_config::save_global(&crate::vault_config::GlobalState {
@@ -1652,6 +1653,14 @@ impl NotesApp {
         {
             self.pdf_export.batch.mode = mode;
         }
+        if let Some(fl) = global
+            .pdf
+            .florilegium
+            .as_deref()
+            .and_then(crate::pdf_florilegium::FlorilegiumSettings::decode)
+        {
+            self.pdf_export.florilegium = fl;
+        }
         let pdf = &mut self.pdf_export;
         if let Some(v) = &global.pdf.font_size {
             pdf.font_size
@@ -1974,6 +1983,19 @@ impl NotesApp {
         // settings data it writes persists through the normal path.
         self.reload_plugins(cx);
         self.refresh_git_status(cx);
+        // Shot hook re-apply: vault restore lands after the startup
+        // hook and would otherwise close/replace the seeded modal.
+        if let Some(raw) = std::env::var_os("SHOT_PDF_FLORILEGIUM") {
+            if let Some(fl) = raw
+                .to_str()
+                .and_then(crate::pdf_florilegium::FlorilegiumSettings::decode)
+            {
+                self.pdf_export.florilegium = fl;
+            }
+            self.pdf_export.florilegium.enabled = true;
+            self.pdf_export.tab = crate::pdf_export::PdfTab::Florilegium;
+            self.open_pdf_export(cx);
+        }
         self.arm_git_auto_commit_timer(cx);
         self.reset_sync_status();
         self.sync_fields_from_settings(cx);

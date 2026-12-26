@@ -795,6 +795,9 @@ pub(crate) struct PersistedPdfState {
     pub(crate) batch_scope: Option<String>,
     #[serde(default)]
     pub(crate) batch_mode: Option<String>,
+    /// Florilegium margin settings, pipe-encoded (pdf_florilegium).
+    #[serde(default)]
+    pub(crate) florilegium: Option<String>,
 }
 
 /// MCP server capability toggles for one vault (see `mcp.rs` and
