@@ -4021,7 +4021,8 @@ mod tests {
         let lopdf::Object::Stream(stream) = stream else {
             panic!("first contents entry is not a stream");
         };
-        let under = String::from_utf8_lossy(&stream.decompressed_content().expect("inflate"));
+        let inflated = stream.decompressed_content().expect("inflate");
+        let under = String::from_utf8_lossy(&inflated);
         assert!(under.contains("DRAFT"), "watermark not in first stream");
         let _ = &first_text;
         if pages.len() > 1 {
