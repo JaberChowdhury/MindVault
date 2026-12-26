@@ -420,6 +420,11 @@ impl Render for Editor {
             .on_action(
                 cx.listener(|this, _: &AddCaretBelow, _, cx| this.add_caret_vertical(true, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &SelectNextOccurrence, _, cx| {
+                    this.select_next_occurrence(cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &MoveBlockUp, _, cx| {
                 this.move_block(this.cursor().block, -1, cx)
             }))
@@ -435,53 +440,101 @@ impl Render for Editor {
             // Motion is one method with a `Cursor` function and an "extend"
             // flag, so a shift variant cannot drift from the key it shadows.
             .on_action(cx.listener(|this, _: &Left, _, cx| {
-                if !this.menu_side(false, cx) {
+                if !this.menu_side(false, cx)
+                    && !this.move_multi(multi::MultiMotion::Left, false, cx)
+                {
                     this.horizontal(false, false, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &Right, _, cx| {
-                if !this.menu_side(true, cx) {
+                if !this.menu_side(true, cx)
+                    && !this.move_multi(multi::MultiMotion::Right, false, cx)
+                {
                     this.horizontal(true, false, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &Up, _, cx| this.vertical(false, false, cx)))
-            .on_action(cx.listener(|this, _: &Down, _, cx| this.vertical(true, false, cx)))
-            .on_action(cx.listener(|this, _: &Home, _, cx| this.row_edge(false, false, cx)))
-            .on_action(cx.listener(|this, _: &End, _, cx| this.row_edge(true, false, cx)))
+            .on_action(cx.listener(|this, _: &Up, _, cx| {
+                if !this.move_multi(multi::MultiMotion::Up, false, cx) {
+                    this.vertical(false, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Down, _, cx| {
+                if !this.move_multi(multi::MultiMotion::Down, false, cx) {
+                    this.vertical(true, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Home, _, cx| {
+                if !this.move_multi(multi::MultiMotion::Home, false, cx) {
+                    this.row_edge(false, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &End, _, cx| {
+                if !this.move_multi(multi::MultiMotion::End, false, cx) {
+                    this.row_edge(true, false, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &DocumentStart, _, cx| {
                 this.moved(false, |_, doc| Selection::all(doc).anchor, cx)
             }))
             .on_action(cx.listener(|this, _: &DocumentEnd, _, cx| {
                 this.moved(false, |_, doc| Selection::all(doc).head, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &WordLeft, _, cx| this.word_horizontal(false, false, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &WordRight, _, cx| this.word_horizontal(true, false, cx)),
-            )
-            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| this.horizontal(false, true, cx)))
-            .on_action(cx.listener(|this, _: &SelectRight, _, cx| this.horizontal(true, true, cx)))
-            .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.vertical(false, true, cx)))
-            .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.vertical(true, true, cx)))
-            .on_action(cx.listener(|this, _: &SelectHome, _, cx| this.row_edge(false, true, cx)))
-            .on_action(cx.listener(|this, _: &SelectEnd, _, cx| this.row_edge(true, true, cx)))
+            .on_action(cx.listener(|this, _: &WordLeft, _, cx| {
+                if !this.move_multi(multi::MultiMotion::WordLeft, false, cx) {
+                    this.word_horizontal(false, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &WordRight, _, cx| {
+                if !this.move_multi(multi::MultiMotion::WordRight, false, cx) {
+                    this.word_horizontal(true, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
+                if !this.move_multi(multi::MultiMotion::Left, true, cx) {
+                    this.horizontal(false, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectRight, _, cx| {
+                if !this.move_multi(multi::MultiMotion::Right, true, cx) {
+                    this.horizontal(true, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectUp, _, cx| {
+                if !this.move_multi(multi::MultiMotion::Up, true, cx) {
+                    this.vertical(false, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectDown, _, cx| {
+                if !this.move_multi(multi::MultiMotion::Down, true, cx) {
+                    this.vertical(true, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectHome, _, cx| {
+                if !this.move_multi(multi::MultiMotion::Home, true, cx) {
+                    this.row_edge(false, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectEnd, _, cx| {
+                if !this.move_multi(multi::MultiMotion::End, true, cx) {
+                    this.row_edge(true, true, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &SelectDocumentStart, _, cx| {
                 this.moved(true, |_, doc| Selection::all(doc).anchor, cx)
             }))
             .on_action(cx.listener(|this, _: &SelectDocumentEnd, _, cx| {
                 this.moved(true, |_, doc| Selection::all(doc).head, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &SelectWordLeft, _, cx| {
+            .on_action(cx.listener(|this, _: &SelectWordLeft, _, cx| {
+                if !this.move_multi(multi::MultiMotion::WordLeft, true, cx) {
                     this.word_horizontal(false, true, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &SelectWordRight, _, cx| {
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectWordRight, _, cx| {
+                if !this.move_multi(multi::MultiMotion::WordRight, true, cx) {
                     this.word_horizontal(true, true, cx)
-                }),
-            )
+                }
+            }))
             .w_full()
             // Text under the pointer, so the pointer says so — and only there,
             // or while a drag is still sweeping one out. The editor's box
