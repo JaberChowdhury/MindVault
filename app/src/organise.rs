@@ -320,6 +320,14 @@ pub(crate) struct Reports {
     pub(crate) duplicates: Vec<(String, Vec<(PathBuf, String)>)>,
     /// Total internal links examined (for the panel's summary line).
     pub(crate) links_checked: usize,
+    /// Resolved incoming link count per note path (analytics hubs).
+    pub(crate) incoming: HashMap<PathBuf, usize>,
+    /// Resolved outgoing link count per note path.
+    pub(crate) outgoing: HashMap<PathBuf, usize>,
+    /// External (http/mailto) links, never broken.
+    pub(crate) external_links: usize,
+    /// Links/embeds naming attachments (existing or broken).
+    pub(crate) attachment_links: usize,
 }
 
 impl Reports {
@@ -397,13 +405,17 @@ pub(crate) fn reports(
     let mut broken: Vec<BrokenLink> = Vec::new();
     let mut broken_seen: HashSet<(PathBuf, String)> = HashSet::new();
     let mut links_checked = 0usize;
+    let mut external_links = 0usize;
+    let mut attachment_links = 0usize;
 
     for note in notes {
         for link in &note.links {
             match classify(link) {
-                TargetKind::External | TargetKind::SelfFragment => {}
+                TargetKind::External => external_links += 1,
+                TargetKind::SelfFragment => {}
                 TargetKind::Attachment => {
                     links_checked += 1;
+                    attachment_links += 1;
                     if resolver.attachment_exists(link, &note.path) {
                         *outgoing.entry(note.path.clone()).or_default() += 1;
                     } else if broken_seen
@@ -493,6 +505,10 @@ pub(crate) fn reports(
         broken,
         duplicates,
         links_checked,
+        incoming,
+        outgoing,
+        external_links,
+        attachment_links,
     }
 }
 
@@ -578,30 +594,6 @@ pub(crate) struct GrowthBucket {
     pub(crate) cumulative: usize,
 }
 
-#[derive(Clone, Debug, Default)]
-pub(crate) struct VaultStats {
-    pub(crate) notes: usize,
-    pub(crate) words: usize,
-    pub(crate) characters: usize,
-    pub(crate) links: usize,
-    pub(crate) broken_links: usize,
-    pub(crate) distinct_tags: usize,
-    pub(crate) tag_assignments: usize,
-    pub(crate) distinct_properties: usize,
-    pub(crate) attachments: usize,
-    pub(crate) average_words: usize,
-    /// (title, path, words) of the longest notes, longest first.
-    pub(crate) longest: Vec<(String, PathBuf, usize)>,
-    /// (tag, notes carrying it or a descendant), most-used first.
-    pub(crate) top_tags: Vec<(String, usize)>,
-    pub(crate) growth: Vec<GrowthBucket>,
-    pub(crate) modified_last_7_days: usize,
-    pub(crate) modified_last_30_days: usize,
-    /// Notes whose indexed body was truncated at the index cap, so
-    /// word counts are a floor, not exact.
-    pub(crate) truncated_notes: usize,
-}
-
 /// Words in a note body: whitespace-separated tokens containing at
 /// least one alphanumeric (so `---`, `[[ ]]` punctuation does not
 /// inflate the count).
@@ -660,36 +652,383 @@ pub(crate) fn growth_buckets(mtimes: &[i64], max_buckets: usize) -> Vec<GrowthBu
     buckets
 }
 
-/// Assemble vault statistics from indexed notes, attachment paths,
-/// per-note modification times (epoch seconds, `None` when the file
-/// could not be stat'ed) and `now` for the recency windows.
+/// File metadata the app stats once per index revision (never per
+/// frame): modification/creation epoch seconds when the filesystem
+/// offers them, and size in bytes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FileMeta {
+    pub(crate) modified: Option<i64>,
+    pub(crate) created: Option<i64>,
+    pub(crate) size: u64,
+}
+
+/// Which statistics tab the panel shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StatsTab {
+    #[default]
+    Overview,
+    Writing,
+    Links,
+    Tags,
+    Health,
+}
+
+impl StatsTab {
+    pub(crate) const ALL: [StatsTab; 5] = [
+        StatsTab::Overview,
+        StatsTab::Writing,
+        StatsTab::Links,
+        StatsTab::Tags,
+        StatsTab::Health,
+    ];
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            StatsTab::Overview => "Overview",
+            StatsTab::Writing => "Writing",
+            StatsTab::Links => "Links",
+            StatsTab::Tags => "Tags & properties",
+            StatsTab::Health => "Health",
+        }
+    }
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|tab| tab.label().to_lowercase().starts_with(id))
+    }
+}
+
+/// One month of activity: notes last modified / created that month.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MonthActivity {
+    pub(crate) label: String,
+    pub(crate) modified: usize,
+    pub(crate) created: usize,
+    pub(crate) cumulative: usize,
+}
+
+/// A clickable note row: (title, path, detail).
+pub(crate) type NoteRow = (String, PathBuf, String);
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct VaultStats {
+    pub(crate) notes: usize,
+    pub(crate) words: usize,
+    pub(crate) characters: usize,
+    pub(crate) links: usize,
+    pub(crate) broken_links: usize,
+    pub(crate) distinct_tags: usize,
+    pub(crate) tag_assignments: usize,
+    pub(crate) distinct_properties: usize,
+    pub(crate) attachments: usize,
+    pub(crate) average_words: usize,
+    pub(crate) longest: Vec<(String, PathBuf, usize)>,
+    pub(crate) top_tags: Vec<(String, usize)>,
+    pub(crate) growth: Vec<GrowthBucket>,
+    pub(crate) modified_last_7_days: usize,
+    pub(crate) modified_last_30_days: usize,
+    pub(crate) truncated_notes: usize,
+    // Overview
+    pub(crate) folders: usize,
+    pub(crate) notes_bytes: u64,
+    pub(crate) attachments_bytes: u64,
+    /// (kind label, count, bytes) most bytes first.
+    pub(crate) attachment_types: Vec<(String, usize, u64)>,
+    pub(crate) largest_attachments: Vec<(String, PathBuf, u64)>,
+    /// (bucket label, notes) words-per-note histogram.
+    pub(crate) words_hist: Vec<(String, usize)>,
+    /// (top folder, notes) most first.
+    pub(crate) top_folders: Vec<(String, usize)>,
+    pub(crate) median_words: usize,
+    pub(crate) reading_minutes: usize,
+    // Writing / activity (last-modified based, labelled honestly)
+    pub(crate) monthly: Vec<MonthActivity>,
+    /// Notes modified per day, oldest first, last 364 days.
+    pub(crate) heatmap: Vec<usize>,
+    /// Weekday (Mon=0) of `heatmap[0]`, for grid alignment.
+    pub(crate) heatmap_start_weekday: usize,
+    pub(crate) weekday: [usize; 7],
+    pub(crate) hour: [usize; 24],
+    pub(crate) active_days_30: usize,
+    pub(crate) active_days_90: usize,
+    pub(crate) current_streak: usize,
+    pub(crate) longest_streak: usize,
+    pub(crate) shortest: Vec<(String, PathBuf, usize)>,
+    pub(crate) recently_modified: Vec<NoteRow>,
+    pub(crate) headings: usize,
+    pub(crate) code_blocks: usize,
+    pub(crate) mermaid_blocks: usize,
+    pub(crate) images: usize,
+    pub(crate) tables: usize,
+    pub(crate) tasks_open: usize,
+    pub(crate) tasks_done: usize,
+    pub(crate) notes_with_open_tasks: usize,
+    // Links
+    pub(crate) external_links: usize,
+    pub(crate) attachment_links: usize,
+    pub(crate) avg_links_x10: usize,
+    pub(crate) hubs: Vec<NoteRow>,
+    pub(crate) linkers: Vec<NoteRow>,
+    pub(crate) orphans: Vec<NoteRow>,
+    pub(crate) dead_ends: Vec<NoteRow>,
+    pub(crate) broken: Vec<NoteRow>,
+    pub(crate) link_hist: Vec<(String, usize)>,
+    // Tags & properties
+    pub(crate) untagged: usize,
+    pub(crate) tag_pairs: Vec<(String, String, usize)>,
+    pub(crate) property_usage: Vec<(String, usize)>,
+    pub(crate) notes_with_properties: usize,
+    pub(crate) notes_without_properties: usize,
+    // Health
+    pub(crate) empty_notes: Vec<NoteRow>,
+    pub(crate) stub_notes: Vec<NoteRow>,
+    pub(crate) duplicate_groups: usize,
+    pub(crate) duplicates: Vec<NoteRow>,
+    pub(crate) stale_90: usize,
+    pub(crate) stale_180: Vec<NoteRow>,
+}
+
+fn attachment_kind(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "ico" => "Images",
+        "pdf" => "PDFs",
+        "mp3" | "wav" | "ogg" | "flac" | "m4a" => "Audio",
+        "mp4" | "mov" | "webm" | "mkv" => "Video",
+        "zip" | "tar" | "gz" | "7z" | "rar" => "Archives",
+        "canvas" => "Canvas",
+        "todo" => "Todo boards",
+        _ => "Other",
+    }
+}
+
+/// Content element counts from one note body. Fence-aware: headings
+/// come from the index; tasks/tables only count outside fences.
+#[derive(Default)]
+struct ContentCounts {
+    code_blocks: usize,
+    mermaid_blocks: usize,
+    images: usize,
+    tables: usize,
+    tasks_open: usize,
+    tasks_done: usize,
+}
+
+fn content_counts(body: &str) -> ContentCounts {
+    let mut counts = ContentCounts::default();
+    let mut fence: Option<String> = None;
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if let Some(marker) = fence.clone() {
+            if trimmed.starts_with(&marker) {
+                fence = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let marker: String = trimmed.chars().take(3).collect();
+            let lang = trimmed[3..].trim().to_lowercase();
+            counts.code_blocks += 1;
+            if lang == "mermaid" {
+                counts.mermaid_blocks += 1;
+            }
+            fence = Some(marker);
+            continue;
+        }
+        // Embeds `![[..]]` plus markdown images `![..](..)` (the
+        // latter pattern also matches the former's prefix).
+        counts.images += line.matches("![").count();
+        let task = trimmed
+            .strip_prefix("- [")
+            .or_else(|| trimmed.strip_prefix("* ["))
+            .or_else(|| trimmed.strip_prefix("+ ["));
+        if let Some(rest) = task {
+            if rest.starts_with(" ]") {
+                counts.tasks_open += 1;
+            } else if rest.starts_with("x]") || rest.starts_with("X]") {
+                counts.tasks_done += 1;
+            }
+        }
+        // Table separator row: |---|---| (counts once per table).
+        let t = trimmed.trim_matches('|');
+        if trimmed.starts_with('|')
+            && t.contains('-')
+            && t.chars().all(|c| matches!(c, '-' | ':' | '|' | ' '))
+        {
+            counts.tables += 1;
+        }
+    }
+    counts
+}
+
+/// Consecutive-day streaks from a set of active epoch days.
+fn streaks(active: &HashSet<i64>, today: i64) -> (usize, usize) {
+    let mut longest = 0usize;
+    for &day in active {
+        if active.contains(&(day - 1)) {
+            continue;
+        }
+        let mut len = 0usize;
+        while active.contains(&(day + len as i64)) {
+            len += 1;
+        }
+        longest = longest.max(len);
+    }
+    let mut current = 0usize;
+    let mut day = if active.contains(&today) {
+        today
+    } else {
+        today - 1
+    };
+    while active.contains(&day) {
+        current += 1;
+        day -= 1;
+    }
+    (current, longest)
+}
+
+/// Assemble vault statistics from indexed notes, attachments
+/// (path, bytes), per-note file metadata and `now`. `tz_offset_secs`
+/// shifts activity buckets to local time. Computed once per index
+/// revision by the caller and cached — never per frame.
 pub(crate) fn vault_stats(
     root: Option<&Path>,
     notes: &[&IndexedNote],
-    attachments: &[PathBuf],
-    mtimes: &HashMap<PathBuf, i64>,
+    attachments: &[(PathBuf, u64)],
+    meta: &HashMap<PathBuf, FileMeta>,
     now_epoch: i64,
+    tz_offset_secs: i64,
 ) -> VaultStats {
-    let reports = reports(root, notes, attachments);
+    let attachment_paths: Vec<PathBuf> = attachments.iter().map(|(p, _)| p.clone()).collect();
+    let reports = reports(root, notes, &attachment_paths);
     let mut words = 0usize;
     let mut characters = 0usize;
-    let mut longest: Vec<(String, PathBuf, usize)> = Vec::new();
+    let mut per_note_words: Vec<(String, PathBuf, usize)> = Vec::new();
     let mut truncated_notes = 0usize;
+    let mut content = ContentCounts::default();
+    let mut headings = 0usize;
+    let mut notes_with_open_tasks = 0usize;
     for note in notes {
         let count = word_count(&note.body);
         words += count;
         characters += note.body.chars().count();
-        longest.push((note.title.clone(), note.path.clone(), count));
+        per_note_words.push((note.title.clone(), note.path.clone(), count));
         if note.truncated {
             truncated_notes += 1;
         }
+        headings += note.headings.len();
+        let c = content_counts(&note.body);
+        if c.tasks_open > 0 {
+            notes_with_open_tasks += 1;
+        }
+        content.code_blocks += c.code_blocks;
+        content.mermaid_blocks += c.mermaid_blocks;
+        content.images += c.images;
+        content.tables += c.tables;
+        content.tasks_open += c.tasks_open;
+        content.tasks_done += c.tasks_done;
     }
+    let mut longest = per_note_words.clone();
     longest.sort_by(|a, b| {
         b.2.cmp(&a.2)
             .then_with(|| crate::vault_index::cmp_lower(&a.0, &b.0))
     });
+    let mut shortest: Vec<_> = per_note_words
+        .iter()
+        .filter(|(_, _, w)| *w > 0)
+        .cloned()
+        .collect();
+    shortest.sort_by(|a, b| {
+        a.2.cmp(&b.2)
+            .then_with(|| crate::vault_index::cmp_lower(&a.0, &b.0))
+    });
+    shortest.truncate(5);
     longest.truncate(5);
 
+    let mut sorted_words: Vec<usize> = per_note_words.iter().map(|(_, _, w)| *w).collect();
+    sorted_words.sort_unstable();
+    let median_words = sorted_words
+        .get(sorted_words.len() / 2)
+        .copied()
+        .unwrap_or(0);
+    let hist_buckets: [(&str, usize, usize); 7] = [
+        ("0", 0, 0),
+        ("1–99", 1, 99),
+        ("100–499", 100, 499),
+        ("500–999", 500, 999),
+        ("1k–2.4k", 1000, 2499),
+        ("2.5k–4.9k", 2500, 4999),
+        ("5k+", 5000, usize::MAX),
+    ];
+    let words_hist: Vec<(String, usize)> = hist_buckets
+        .iter()
+        .map(|(label, lo, hi)| {
+            (
+                label.to_string(),
+                sorted_words.iter().filter(|w| *w >= lo && *w <= hi).count(),
+            )
+        })
+        .collect();
+
+    // Folders (distinct parents + top-level distribution).
+    let mut folder_set: HashSet<PathBuf> = HashSet::new();
+    let mut top_folders_map: HashMap<String, usize> = HashMap::new();
+    for note in notes {
+        if let Some(parent) = note.path.parent() {
+            folder_set.insert(parent.to_path_buf());
+        }
+        let top = root
+            .and_then(|r| note.path.strip_prefix(r).ok())
+            .and_then(|rel| {
+                let mut parts = rel.components();
+                match (parts.next(), parts.next()) {
+                    (Some(first), Some(_)) => {
+                        Some(first.as_os_str().to_string_lossy().into_owned())
+                    }
+                    _ => None,
+                }
+            })
+            .unwrap_or_else(|| "(vault root)".to_string());
+        *top_folders_map.entry(top).or_default() += 1;
+    }
+    let mut top_folders: Vec<(String, usize)> = top_folders_map.into_iter().collect();
+    top_folders.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| crate::vault_index::cmp_lower(&a.0, &b.0))
+    });
+    top_folders.truncate(8);
+
+    // Attachments by kind + largest.
+    let mut type_map: HashMap<&'static str, (usize, u64)> = HashMap::new();
+    for (path, size) in attachments {
+        let entry = type_map.entry(attachment_kind(path)).or_default();
+        entry.0 += 1;
+        entry.1 += size;
+    }
+    let mut attachment_types: Vec<(String, usize, u64)> = type_map
+        .into_iter()
+        .map(|(k, (c, b))| (k.to_string(), c, b))
+        .collect();
+    attachment_types.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
+    let mut largest_attachments: Vec<(String, PathBuf, u64)> = attachments
+        .iter()
+        .map(|(p, s)| {
+            (
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                p.clone(),
+                *s,
+            )
+        })
+        .collect();
+    largest_attachments.sort_by(|a, b| b.2.cmp(&a.2));
+    largest_attachments.truncate(8);
+
+    // Tags.
     let tag_tree = crate::tags::aggregate(notes.iter().map(|note| note.tags.as_slice()));
     let mut top_tags: Vec<(String, usize)> = Vec::new();
     fn collect(nodes: &[crate::tags::TagNode], out: &mut Vec<(String, usize)>) {
@@ -704,8 +1043,28 @@ pub(crate) fn vault_stats(
         b.1.cmp(&a.1)
             .then_with(|| crate::vault_index::cmp_lower(&a.0, &b.0))
     });
-    top_tags.truncate(8);
+    top_tags.truncate(12);
+    let untagged = notes.iter().filter(|n| n.tags.is_empty()).count();
+    let mut pair_map: HashMap<(String, String), usize> = HashMap::new();
+    for note in notes {
+        let mut tags: Vec<String> = note.tags.iter().map(|t| t.to_lowercase()).collect();
+        tags.sort();
+        tags.dedup();
+        for i in 0..tags.len() {
+            for j in (i + 1)..tags.len() {
+                *pair_map
+                    .entry((tags[i].clone(), tags[j].clone()))
+                    .or_default() += 1;
+            }
+        }
+    }
+    let mut tag_pairs: Vec<(String, String, usize)> =
+        pair_map.into_iter().map(|((a, b), c)| (a, b, c)).collect();
+    tag_pairs.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    tag_pairs.retain(|(_, _, c)| *c > 1);
+    tag_pairs.truncate(8);
 
+    // Properties.
     let summaries = property_summaries(notes.iter().map(|note| {
         (
             note.path.as_path(),
@@ -713,10 +1072,20 @@ pub(crate) fn vault_stats(
             crate::properties::parse(note.frontmatter.as_deref()),
         )
     }));
+    let property_usage: Vec<(String, usize)> = summaries
+        .iter()
+        .take(12)
+        .map(|s| (s.key.clone(), s.count))
+        .collect();
+    let notes_with_properties = notes
+        .iter()
+        .filter(|n| !crate::properties::parse(n.frontmatter.as_deref()).is_empty())
+        .count();
 
+    // Activity from mtimes (local-shifted).
     let mtime_list: Vec<i64> = notes
         .iter()
-        .filter_map(|note| mtimes.get(&note.path).copied())
+        .filter_map(|note| meta.get(&note.path).and_then(|m| m.modified))
         .collect();
     let modified_last_7_days = mtime_list
         .iter()
@@ -726,6 +1095,222 @@ pub(crate) fn vault_stats(
         .iter()
         .filter(|&&t| now_epoch - t <= 30 * 86_400 && t <= now_epoch + 86_400)
         .count();
+    let local = |t: i64| t + tz_offset_secs;
+    let today = local(now_epoch).div_euclid(86_400);
+    let mut heatmap = vec![0usize; 364];
+    let heat_start = today - 363;
+    let mut weekday = [0usize; 7];
+    let mut hour = [0usize; 24];
+    let mut active_days: HashSet<i64> = HashSet::new();
+    for &t in &mtime_list {
+        let lt = local(t);
+        let day = lt.div_euclid(86_400);
+        if day >= heat_start && day <= today {
+            heatmap[(day - heat_start) as usize] += 1;
+        }
+        if day <= today {
+            active_days.insert(day);
+            // Epoch day 0 (1970-01-01) was a Thursday; Mon=0.
+            weekday[((day + 3).rem_euclid(7)) as usize] += 1;
+            hour[(lt.rem_euclid(86_400) / 3600) as usize] += 1;
+        }
+    }
+    let (current_streak, longest_streak) = streaks(&active_days, today);
+    let active_days_30 = active_days.iter().filter(|d| today - **d < 30).count();
+    let active_days_90 = active_days.iter().filter(|d| today - **d < 90).count();
+
+    // Monthly modified vs created, contiguous last 12 months.
+    let (now_year, now_month) = year_month(local(now_epoch));
+    let mut monthly = Vec::new();
+    let mut cumulative_base = 0usize;
+    for back in (0..12i64).rev() {
+        let total_months = now_year * 12 + (now_month as i64 - 1) - back;
+        let (year, month) = (
+            total_months.div_euclid(12),
+            (total_months.rem_euclid(12) + 1) as u32,
+        );
+        let modified = mtime_list
+            .iter()
+            .filter(|&&t| year_month(local(t)) == (year, month))
+            .count();
+        let created = notes
+            .iter()
+            .filter_map(|n| meta.get(&n.path).and_then(|m| m.created))
+            .filter(|&t| year_month(local(t)) == (year, month))
+            .count();
+        if back == 11 {
+            cumulative_base = mtime_list
+                .iter()
+                .filter(|&&t| {
+                    let (y, m) = year_month(local(t));
+                    y * 12 + m as i64 - 1 < total_months
+                })
+                .count();
+        }
+        cumulative_base += modified;
+        monthly.push(MonthActivity {
+            label: format!("{year}-{month:02}"),
+            modified,
+            created,
+            cumulative: cumulative_base,
+        });
+    }
+
+    let mut recent: Vec<(i64, String, PathBuf)> = notes
+        .iter()
+        .filter_map(|n| {
+            meta.get(&n.path)
+                .and_then(|m| m.modified)
+                .map(|t| (t, n.title.clone(), n.path.clone()))
+        })
+        .collect();
+    recent.sort_by(|a, b| b.0.cmp(&a.0));
+    let recently_modified: Vec<NoteRow> = recent
+        .into_iter()
+        .take(8)
+        .map(|(t, title, path)| {
+            let days = ((now_epoch - t).max(0)) / 86_400;
+            let detail = match days {
+                0 => "today".to_string(),
+                1 => "yesterday".to_string(),
+                d => format!("{d}d ago"),
+            };
+            (title, path, detail)
+        })
+        .collect();
+
+    // Links.
+    let title_of: HashMap<&Path, &str> = notes
+        .iter()
+        .map(|n| (n.path.as_path(), n.title.as_str()))
+        .collect();
+    let ranked = |map: &HashMap<PathBuf, usize>, unit: &str| -> Vec<NoteRow> {
+        let mut rows: Vec<NoteRow> = map
+            .iter()
+            .filter(|(_, c)| **c > 0)
+            .map(|(path, count)| {
+                (
+                    title_of
+                        .get(path.as_path())
+                        .copied()
+                        .unwrap_or("")
+                        .to_string(),
+                    path.clone(),
+                    format!("{count} {unit}"),
+                )
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            let ca: usize =
+                a.2.split(' ')
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+            let cb: usize =
+                b.2.split(' ')
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+            cb.cmp(&ca)
+                .then_with(|| crate::vault_index::cmp_lower(&a.0, &b.0))
+        });
+        rows.truncate(8);
+        rows
+    };
+    let link_buckets: [(&str, usize, usize); 6] = [
+        ("0", 0, 0),
+        ("1", 1, 1),
+        ("2–3", 2, 3),
+        ("4–6", 4, 6),
+        ("7–10", 7, 10),
+        ("11+", 11, usize::MAX),
+    ];
+    let link_hist: Vec<(String, usize)> = link_buckets
+        .iter()
+        .map(|(label, lo, hi)| {
+            (
+                label.to_string(),
+                notes
+                    .iter()
+                    .filter(|n| {
+                        let total = reports.incoming.get(&n.path).copied().unwrap_or(0)
+                            + reports.outgoing.get(&n.path).copied().unwrap_or(0);
+                        total >= *lo && total <= *hi
+                    })
+                    .count(),
+            )
+        })
+        .collect();
+
+    // Health.
+    let words_of: HashMap<&Path, usize> = per_note_words
+        .iter()
+        .map(|(_, p, w)| (p.as_path(), *w))
+        .collect();
+    let mut empty_notes: Vec<NoteRow> = notes
+        .iter()
+        .filter(|n| words_of.get(n.path.as_path()).copied().unwrap_or(0) == 0)
+        .map(|n| (n.title.clone(), n.path.clone(), "empty".to_string()))
+        .collect();
+    empty_notes.sort_by(|a, b| crate::vault_index::cmp_lower(&a.0, &b.0));
+    let mut stub_notes: Vec<NoteRow> = notes
+        .iter()
+        .filter(|n| {
+            let w = words_of.get(n.path.as_path()).copied().unwrap_or(0);
+            (1..50).contains(&w)
+        })
+        .map(|n| {
+            (
+                n.title.clone(),
+                n.path.clone(),
+                format!(
+                    "{} words",
+                    words_of.get(n.path.as_path()).copied().unwrap_or(0)
+                ),
+            )
+        })
+        .collect();
+    stub_notes.sort_by(|a, b| crate::vault_index::cmp_lower(&a.0, &b.0));
+    let stale = |days: i64| -> Vec<NoteRow> {
+        let mut rows: Vec<(i64, NoteRow)> = notes
+            .iter()
+            .filter_map(|n| {
+                let t = meta.get(&n.path).and_then(|m| m.modified)?;
+                (now_epoch - t > days * 86_400).then(|| {
+                    (
+                        t,
+                        (
+                            n.title.clone(),
+                            n.path.clone(),
+                            format!("{}d ago", (now_epoch - t) / 86_400),
+                        ),
+                    )
+                })
+            })
+            .collect();
+        rows.sort_by_key(|(t, _)| *t);
+        rows.into_iter().map(|(_, row)| row).collect()
+    };
+    let stale_90 = stale(90).len();
+    let mut stale_180 = stale(180);
+    stale_180.truncate(10);
+    let duplicates: Vec<NoteRow> = reports
+        .duplicates
+        .iter()
+        .flat_map(|(title, group)| {
+            group.iter().map(move |(path, _)| {
+                (
+                    title.clone(),
+                    path.clone(),
+                    path.parent()
+                        .and_then(|p| p.file_name())
+                        .map(|f| f.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                )
+            })
+        })
+        .take(12)
+        .collect();
 
     VaultStats {
         notes: notes.len(),
@@ -748,6 +1333,79 @@ pub(crate) fn vault_stats(
         modified_last_7_days,
         modified_last_30_days,
         truncated_notes,
+        folders: folder_set.len(),
+        notes_bytes: meta.values().map(|m| m.size).sum(),
+        attachments_bytes: attachments.iter().map(|(_, s)| *s).sum(),
+        attachment_types,
+        largest_attachments,
+        words_hist,
+        top_folders,
+        median_words,
+        reading_minutes: words / 200,
+        monthly,
+        heatmap,
+        heatmap_start_weekday: ((heat_start + 3).rem_euclid(7)) as usize,
+        weekday,
+        hour,
+        active_days_30,
+        active_days_90,
+        current_streak,
+        longest_streak,
+        shortest,
+        recently_modified,
+        headings,
+        code_blocks: content.code_blocks,
+        mermaid_blocks: content.mermaid_blocks,
+        images: content.images,
+        tables: content.tables,
+        tasks_open: content.tasks_open,
+        tasks_done: content.tasks_done,
+        notes_with_open_tasks,
+        external_links: reports.external_links,
+        attachment_links: reports.attachment_links,
+        avg_links_x10: if notes.is_empty() {
+            0
+        } else {
+            reports.links_checked * 10 / notes.len()
+        },
+        hubs: ranked(&reports.incoming, "in"),
+        linkers: ranked(&reports.outgoing, "out"),
+        orphans: reports
+            .orphans
+            .iter()
+            .take(12)
+            .map(|(p, t)| (t.clone(), p.clone(), "no links".to_string()))
+            .collect(),
+        dead_ends: reports
+            .dead_ends
+            .iter()
+            .take(12)
+            .map(|(p, t)| (t.clone(), p.clone(), "no outgoing".to_string()))
+            .collect(),
+        broken: reports
+            .broken
+            .iter()
+            .take(12)
+            .map(|b| {
+                (
+                    b.source_title.clone(),
+                    b.source.clone(),
+                    format!("→ {}", b.target),
+                )
+            })
+            .collect(),
+        link_hist,
+        untagged,
+        tag_pairs,
+        property_usage,
+        notes_with_properties,
+        notes_without_properties: notes.len() - notes_with_properties,
+        empty_notes,
+        stub_notes,
+        duplicate_groups: reports.duplicates.len(),
+        duplicates,
+        stale_90,
+        stale_180,
     }
 }
 
@@ -1368,17 +2026,29 @@ mod tests {
     fn stats_counts_and_growth() {
         let notes = fixture();
         let refs: Vec<&IndexedNote> = notes.iter().collect();
-        let mut mtimes = HashMap::new();
+        let mut meta = HashMap::new();
         // 2026-01-15 and 2026-03-02 UTC.
-        mtimes.insert(PathBuf::from("/vault/Alpha.md"), 1_768_435_200);
-        mtimes.insert(PathBuf::from("/vault/Beta.md"), 1_772_409_600);
+        for (path, t) in [
+            ("/vault/Alpha.md", 1_768_435_200),
+            ("/vault/Beta.md", 1_772_409_600),
+        ] {
+            meta.insert(
+                PathBuf::from(path),
+                FileMeta {
+                    modified: Some(t),
+                    created: Some(t),
+                    size: 100,
+                },
+            );
+        }
         let now = 1_772_409_600 + 3 * 86_400;
         let stats = vault_stats(
             Some(Path::new("/vault")),
             &refs,
-            &[PathBuf::from("/vault/pic.png")],
-            &mtimes,
+            &[(PathBuf::from("/vault/pic.png"), 2048)],
+            &meta,
             now,
+            0,
         );
         assert_eq!(stats.notes, 6);
         assert!(stats.words > 20, "words {}", stats.words);
@@ -1391,6 +2061,80 @@ mod tests {
         assert_eq!(stats.growth[1].cumulative, 2);
         assert_eq!(year_month(0), (1970, 1));
         assert_eq!(year_month(1_768_435_200), (2026, 1));
+    }
+
+    #[test]
+    fn analytics_distributions_heatmap_tasks_health() {
+        let notes = vec![
+            indexed(
+                "/vault/A.md",
+                "A",
+                "# A\n- [ ] open\n- [x] done\n[[B]] #work #db\n![[pic.png]]\n| a |\n|---|\n| 1 |\n```rust\ncode\n```\n```mermaid\ngraph TD\n```\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n",
+            ),
+            indexed("/vault/B.md", "B", "# B\n[[A]] #work #db\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n"),
+            indexed("/vault/Empty.md", "Empty", ""),
+            indexed("/vault/Stub.md", "Stub", "tiny note\n"),
+        ];
+        let refs: Vec<&IndexedNote> = notes.iter().collect();
+        let now = 1_772_409_600; // 2026-03-02 UTC
+        let mut meta = HashMap::new();
+        for (path, days_ago) in [
+            ("/vault/A.md", 0),
+            ("/vault/B.md", 1),
+            ("/vault/Empty.md", 200),
+            ("/vault/Stub.md", 2),
+        ] {
+            meta.insert(
+                PathBuf::from(path),
+                FileMeta {
+                    modified: Some(now - days_ago * 86_400),
+                    created: Some(now - 40 * 86_400),
+                    size: 500,
+                },
+            );
+        }
+        let stats = vault_stats(
+            Some(Path::new("/vault")),
+            &refs,
+            &[
+                (PathBuf::from("/vault/pic.png"), 3000),
+                (PathBuf::from("/vault/doc.pdf"), 1000),
+            ],
+            &meta,
+            now,
+            0,
+        );
+        assert_eq!(stats.tasks_open, 1);
+        assert_eq!(stats.tasks_done, 1);
+        assert_eq!(stats.code_blocks, 2);
+        assert_eq!(stats.mermaid_blocks, 1);
+        assert_eq!(stats.tables, 1);
+        assert_eq!(stats.images, 1);
+        assert_eq!(stats.heatmap.len(), 364);
+        assert_eq!(stats.heatmap[363], 1); // A modified today
+        assert_eq!(stats.current_streak, 3); // today, yesterday, 2d ago
+        assert_eq!(stats.active_days_30, 3);
+        assert_eq!(stats.monthly.len(), 12);
+        assert_eq!(stats.monthly[11].modified, 2); // Mar: A + B (Mar 1)
+        assert_eq!(stats.empty_notes.len(), 1);
+        assert_eq!(stats.stub_notes.len(), 1);
+        assert_eq!(stats.stale_180.len(), 1);
+        assert_eq!(stats.untagged, 2);
+        assert_eq!(stats.tag_pairs.len(), 1); // work+db twice
+        assert_eq!(stats.attachment_types[0].0, "Images");
+        assert_eq!(stats.notes_bytes, 2000);
+        assert_eq!(stats.words_hist.iter().map(|(_, c)| c).sum::<usize>(), 4);
+        assert_eq!(stats.link_hist.iter().map(|(_, c)| c).sum::<usize>(), 4);
+        assert_eq!(stats.hubs.len(), 2);
+        assert!(stats.median_words > 0);
+    }
+
+    #[test]
+    fn streaks_math() {
+        let active: HashSet<i64> = [10, 11, 12, 20, 21].into_iter().collect();
+        assert_eq!(streaks(&active, 12), (3, 3));
+        assert_eq!(streaks(&active, 13), (3, 3)); // yesterday still counts
+        assert_eq!(streaks(&active, 15), (0, 3));
     }
 
     #[test]

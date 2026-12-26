@@ -1614,26 +1614,6 @@ impl NotesApp {
         }
     }
 
-    /// Show an honest status message in the status bar.
-    pub(crate) fn show_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-        self.notice = Some(message.into());
-        cx.notify();
-    }
-
-    /// Surface a failure the user can act on: status bar (error
-    /// styling, click to dismiss) plus the log file. The one path
-    /// IO errors should take instead of a silent `let _ =`.
-    pub(crate) fn show_error(
-        &mut self,
-        context: &str,
-        error: &dyn std::fmt::Display,
-        cx: &mut Context<Self>,
-    ) {
-        crate::diagnostics::error(context, error);
-        self.status_message = Some((format!("{context}: {error}"), true));
-        cx.notify();
-    }
-
     pub(super) fn open_help(&mut self, cx: &mut Context<Self>) {
         self.help_open = true;
         cx.notify();

@@ -848,9 +848,10 @@ pub struct NotesApp {
     stacked_reveal: std::cell::Cell<bool>,
     file_list_scroll: gpui::UniformListScrollHandle,
     readable_line_length: bool,
-    /// Honest status message shown in the status bar (e.g. for features
-    /// that are not implemented yet); click to dismiss.
-    notice: Option<String>,
+    /// Toast/snackbar queue (replaces status-bar notice text).
+    toasts: crate::toast::ToastQueue,
+    toast_hovered: Option<u64>,
+    toast_timer_armed: bool,
     help_open: bool,
     git_status: crate::git::GitStatusMap,
     /// Bumped per refresh request; a background load landing with a
@@ -925,8 +926,6 @@ pub struct NotesApp {
     /// backlinks scans every link in the vault; doing it per frame
     /// cost ~100ms at 10k notes in a debug build.
     backlinks_count_cache: std::cell::RefCell<Option<(usize, u64, usize, u64, usize)>>,
-    /// Transient status-bar message: `(text, is_error)`. Click dismisses it.
-    status_message: Option<(String, bool)>,
     /// File-recovery (snapshot list / restore) dialog, when open.
     snapshot_browser: Option<SnapshotBrowser>,
     /// When dirty buffers were last written to the crash-recovery file.
@@ -945,6 +944,8 @@ pub struct NotesApp {
     selected_property: Option<String>,
     /// Which vault-health report the Reports panel shows.
     report_kind: crate::organise::ReportKind,
+    /// Which vault-statistics tab is showing.
+    stats_tab: crate::organise::StatsTab,
     /// Tag rename/merge dialog, when open.
     tag_rename: Option<TagRenameDialog>,
     /// Reports + statistics as last computed, keyed by index
@@ -1537,8 +1538,7 @@ impl NotesApp {
         // LAN-sync device-name field, same write-through pattern
         // (restore sets the setting before the field, so an equal
         // value is the restore echo, not a user edit).
-        let lan_device_name_field =
-            cx.new(|cx| TextField::new(cx).with_placeholder("This device"));
+        let lan_device_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("This device"));
         cx.subscribe(&lan_device_name_field, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 let value = field.read(cx).content().to_string();
@@ -1997,7 +1997,9 @@ impl NotesApp {
             stacked_reveal: std::cell::Cell::new(false),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
-            notice: None,
+            toasts: crate::toast::ToastQueue::default(),
+            toast_hovered: None,
+            toast_timer_armed: false,
             help_open: false,
             git_status: crate::git::GitStatusMap::default(),
             git_status_generation: 0,
@@ -2027,7 +2029,6 @@ impl NotesApp {
             vault_truncation: None,
             watcher_queue: std::collections::VecDeque::new(),
             backlinks_count_cache: std::cell::RefCell::new(None),
-            status_message: None,
             snapshot_browser: None,
             recovery_last_sync: None,
             recovery_task: None,
@@ -2035,6 +2036,7 @@ impl NotesApp {
             collapsed_tags: HashSet::new(),
             selected_property: None,
             report_kind: crate::organise::ReportKind::Orphans,
+            stats_tab: crate::organise::StatsTab::Overview,
             tag_rename: None,
             organise_cache: std::cell::RefCell::new(None),
             prop_cache: std::cell::RefCell::new(None),
@@ -2474,6 +2476,35 @@ impl NotesApp {
         // SHOT_SETTINGS_JUMP=<tab>:<title>: search-jump landed row.
         if std::env::var_os("SHOT_VAULT_SWITCHER").is_some() {
             this.vault_switcher_open = true;
+        }
+        // SHOT_TOAST=export|error|stack: seeded toast cards.
+        if let Ok(mode) = std::env::var("SHOT_TOAST") {
+            match mode.as_str() {
+                "error" => this.show_error(
+                    "Export failed",
+                    &"Permission denied writing to Downloads (os error 13)",
+                    cx,
+                ),
+                "stack" => {
+                    this.show_notice("Vault synced", cx);
+                    this.show_notice(
+                        "Exported DBMS Final Exam Summer 2026 - Solutions to /home/jaber/Downloads/DBMS-Final.html",
+                        cx,
+                    );
+                }
+                _ => this.show_notice(
+                    "Exported DBMS Final Exam Summer 2026 - Solutions to /home/jaber/Downloads/DBMS-Final.html",
+                    cx,
+                ),
+            }
+        }
+        // SHOT_STATS=<overview|writing|links|tags|health>:
+        // statistics tab open on that analytics tab.
+        if let Ok(tab) = std::env::var("SHOT_STATS")
+            && let Some(tab) = crate::organise::StatsTab::from_id(&tab)
+        {
+            this.stats_tab = tab;
+            this.open_stats_tab(cx);
         }
         if let Ok(raw) = std::env::var("SHOT_SETTINGS_JUMP")
             && let Some((tab, title)) = raw.split_once(':')
@@ -4904,6 +4935,7 @@ mod settings_panes;
 mod sync_pane;
 pub(crate) use sync_pane::render_sync_settings;
 mod templates_capture;
+mod toast;
 mod update_pane;
 pub(crate) use update_pane::render_notes_markdown;
 mod vault;
@@ -5441,6 +5473,9 @@ impl Render for NotesApp {
         }
         if self.vault_switcher_open {
             frame = frame.child(self.render_vault_switcher(&theme, cx));
+        }
+        if !self.toasts.is_empty() {
+            frame = frame.child(self.render_toasts(&theme, cx));
         }
         if self.tab_group_editing.is_some() {
             frame = frame.child(self.render_tab_group_editor(&theme, cx));
