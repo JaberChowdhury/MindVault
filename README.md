@@ -3,7 +3,12 @@
 **A local-first markdown vault that aims to be a better Obsidian — native, fast, and yours.**
 Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `.md` files in a folder you own: no account, no lock-in, works offline.
 
-![MindVault](assets/mindvault.webp)
+[![Release](https://img.shields.io/github/v/release/JaberChowdhury/MindVault)](https://github.com/JaberChowdhury/MindVault/releases)
+[![CI](https://github.com/JaberChowdhury/MindVault/actions/workflows/ci.yml/badge.svg)](https://github.com/JaberChowdhury/MindVault/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-lightgrey)
+
+![MindVault editor with a populated vault](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/editor.webp)
 
 > **Status:** v0.0.8 — patch on the v0.0.4 final wrap-up release: Live Preview editor, `.todo` boards,
 > built-in plugin ribbon, Settings redesign, graph parity, zoom to 500%, developer
@@ -11,6 +16,21 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 > roadmap items done ([roadmap](context/obsidian-parity-roadmap.md)); remaining items
 > are native mobile, signed packaging and multi-window shared model.
 > Early but usable daily — expect rough edges, and keep backups of important vaults.
+
+## Who it is for, honestly
+
+For people who keep notes as plain markdown files and want Obsidian's
+workflow without Electron, an account, or hunting community plugins for
+the basics — Dataview, Kanban (`.todo` boards), graph, canvas, terminal,
+version history and more are built in. It is the author's daily driver.
+
+Limitations, plainly: early software (v0.0.x) with rough edges; releases
+are **Linux + Windows only and unsigned** (SmartScreen may warn); no
+mobile app and no cloud sync (LAN sync only); the plugin ecosystem is
+young compared with Obsidian's thousands of community plugins; macOS
+builds from source but has no release archive yet. Keep backups.
+
+![MindVault demo](assets/demo.gif)
 
 ## Install
 
@@ -41,6 +61,11 @@ see [docs/signing.md](docs/signing.md).
 Pin a version with `MINDVAULT_VERSION=v0.0.1`, or preview what the installer
 would do with `MINDVAULT_DRY_RUN=1`. Prefer manual downloads? Grab an archive
 from [GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases).
+
+**Verify a manual download:** each release publishes `SHA256SUMS`. Put it
+beside the archive and run `sha256sum -c SHA256SUMS` (Linux) or compare
+`Get-FileHash <file> -Algorithm SHA256` against the matching line
+(Windows PowerShell). The one-line installers do this for you.
 
 **Auto-update:** MindVault checks GitHub Releases and shows an update option in-app —
 click to download, it verifies, installs, and restarts for you (Zed-style). Stable
@@ -95,6 +120,18 @@ Your data stays in open formats you can take anywhere:
 
 Delete the app and your vault folder is untouched, readable by any
 markdown tool. That's the deal, loudly.
+
+## Screenshots
+
+| Graph | `.todo` board |
+|---|---|
+| ![Graph](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/graph.webp) | ![Todo board](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/todo.webp) |
+| Canvas | Dataview |
+| ![Canvas](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/canvas.webp) | ![Dataview](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/dataview.webp) |
+| Terminal | PDF export |
+| ![Terminal](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/terminal.webp) | ![PDF export](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/pdf-export.webp) |
+
+More on the [website](https://mindvault-note.vercel.app).
 
 ## Features
 
@@ -245,6 +282,21 @@ Progress lives in [`context/obsidian-parity-roadmap.md`](context/obsidian-parity
 `main` is the stable branch; releases are cut from `main` only.
 See [CONTRIBUTING.md](CONTRIBUTING.md) before sending changes — strict lints, no `unwrap`
 in app code, screenshot-verified UI.
+
+## Repository layout
+
+- `app/` — the desktop app (package `markdown-editor`), CLI and MCP server
+- `crates/` — editor, markdown, theme and feature crates, plus the vendored
+  Bezel UI framework crates the app is built on
+- `web/` — the Astro website (deployed separately; screenshots are served
+  from a GitHub Release CDN, not stored in git)
+- `context/` — design notes, audits and the Obsidian-parity roadmap
+- `temp_vault/` — the author's showcase note used to eyeball rendering
+  (kept in-repo on purpose; it is a rendering fixture, not sample data
+  to edit casually)
+- `mobile/` — a parked mobile experiment; not built or released
+  (Android was removed from CI and releases)
+- `packaging/`, `script/` — installers, release and maintenance scripts
 
 ## License
 

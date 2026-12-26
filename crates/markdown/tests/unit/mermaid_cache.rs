@@ -1,6 +1,4 @@
-use crate::fence::mermaid::{
-    CACHED, Cache, MAX_RASTER_PIXELS, MAX_RASTER_SIDE, raster_scale,
-};
+use crate::fence::mermaid::{CACHED, Cache, MAX_RASTER_PIXELS, MAX_RASTER_SIDE, raster_scale};
 
 #[test]
 fn completion_evicts_the_least_recently_used_drawing() {

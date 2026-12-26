@@ -2071,7 +2071,11 @@ mod tests {
                 "A",
                 "# A\n- [ ] open\n- [x] done\n[[B]] #work #db\n![[pic.png]]\n| a |\n|---|\n| 1 |\n```rust\ncode\n```\n```mermaid\ngraph TD\n```\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n",
             ),
-            indexed("/vault/B.md", "B", "# B\n[[A]] #work #db\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n"),
+            indexed(
+                "/vault/B.md",
+                "B",
+                "# B\n[[A]] #work #db\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n",
+            ),
             indexed("/vault/Empty.md", "Empty", ""),
             indexed("/vault/Stub.md", "Stub", "tiny note\n"),
         ];

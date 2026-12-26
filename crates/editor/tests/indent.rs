@@ -80,7 +80,11 @@ fn brackets_pair_type_over_and_backspace_takes_both(cx: &mut TestAppContext) {
 #[gpui::test]
 fn selection_wraps_and_double_wrap_is_bold(cx: &mut TestAppContext) {
     let (editor, _window, mut cx) = open_with("word", cx);
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
     type_chars(&mut cx, "*");
     assert_eq!(source(&editor, &mut cx), "_word_");
     type_chars(&mut cx, "*");

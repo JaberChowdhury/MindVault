@@ -1,0 +1,11 @@
+name: Feature request
+description: Suggest an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: What problem does this solve for you?, description: "Real workflow beats feature lists — how would you use it daily?"}
+    validations: {required: true}
+  - type: textarea
+    id: idea
+    attributes: {label: Your idea, description: "How should it work? Screenshots or examples from other apps welcome."}

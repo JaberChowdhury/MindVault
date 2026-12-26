@@ -249,7 +249,6 @@ pub(crate) fn palette_visible_rows(window_height: f32) -> usize {
     }
 }
 
-
 /// The sidebar widths to actually paint at `window_width`, given the
 /// stored (user-chosen) widths of the open sidebars. Purely a paint
 /// decision: stored widths and open flags are untouched, so widening

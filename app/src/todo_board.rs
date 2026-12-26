@@ -3611,7 +3611,10 @@ impl NotesApp {
             return;
         }
         self.open_todo_path(path, cx);
-        if (mode == "modal" || mode == "modal-color" || mode == "big-desc" || mode == "big-desc-stick")
+        if (mode == "modal"
+            || mode == "modal-color"
+            || mode == "big-desc"
+            || mode == "big-desc-stick")
             && let Some(pane) = &self.todo_pane
             && let Some(board) = &pane.board
             && let Some(card) = board
