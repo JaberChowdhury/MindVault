@@ -6,23 +6,34 @@ name: Release
 # How to cut a release:
 #   1. Promote muse/dev to main and push main.
 #   2. Tag the main commit:  git tag v0.2.0 && git push origin v0.2.0
-#      -> builds Linux/macOS/Windows and publishes a GitHub Release.
+#      -> builds Linux + Windows ONLY and publishes a GitHub Release.
+#      (2026-12-26 direction: Windows+Linux are the released platforms;
+#      macOS/Android are not currently released -- their code stays, but
+#      they only build on an explicit manual opt-in below, so a tag
+#      release can never wait on or fail because of them.)
 #   Or run this workflow manually from the main branch (Actions tab ->
 #   Release -> Run workflow, branch: main) to get build artifacts without
-#   publishing a release.
+#   publishing a release. Manual runs may opt in to the macOS archive,
+#   the Android APK and/or the Flatpak bundle (all off by default);
+#   opt-in artifacts are never required for publish completeness.
 #
 # A tag pointing at a commit that is not on main is rejected by the
 # "Verify ref is on main" step, and manual runs from any other branch
 # are rejected by the job guard.
 #
-# Extra formats (packaging/): AppImage, .rpm and a Flatpak bundle on
-# Linux, an Inno Setup installer on Windows. Each is a non-blocking
-# step (continue-on-error) after the core Package/.deb steps: a failure
-# there never blocks the tarball/.deb/.zip/mac publish, and SHA256SUMS
-# covers exactly whatever files exist. All are unsigned. A signed /
-# notarized macOS .dmg is BLOCKED on Apple Developer certificates
-# (none exist yet) and is deliberately not faked; macOS stays a
-# .tar.gz. See packaging/README.md.
+# Extra formats (packaging/): AppImage + .rpm on Linux, an Inno Setup
+# installer on Windows. Each is a non-blocking step
+# (continue-on-error) after the core Package/.deb steps: a failure
+# there never blocks the tarball/.deb/.zip publish, and SHA256SUMS
+# covers exactly whatever files exist. The Flatpak bundle is opt-in
+# only (manual dispatch input): it never shipped (appstream/flatpak-
+# builder validation unproven in CI) and is not a released format --
+# see packaging/README.md. Builds are unsigned unless signing is
+# configured via secrets/vars (docs/signing.md): Windows Authenticode
+# (Azure Artifact Signing, formerly Trusted Signing, or a signtool
+# PFX) and a GPG detached signature over SHA256SUMS activate purely
+# by configuring those values; with none set, behaviour is exactly
+# the previous unsigned release.
 #
 # Partial releases (v0.0.1 lesson): if one platform's runner is cancelled
 # or fails while others succeed, the publish job still runs and publishes
@@ -38,6 +49,19 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: "Also build macos-arm64 (not a released platform; artifact only)"
+        type: boolean
+        default: false
+      include_android:
+        description: "Also build the Android APK (not a released platform; artifact only)"
+        type: boolean
+        default: false
+      include_flatpak:
+        description: "Also attempt the Flatpak bundle (not a released format; non-blocking)"
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -51,12 +75,52 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # Platform selection lives here so a tag push can only ever schedule
+  # Linux + Windows. macOS joins the matrix only on a manual dispatch
+  # with include_macos=true; there is no input that adds it to a tag
+  # release, so publish completeness is Linux+Windows by construction.
+  setup:
+    name: select release platforms
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        shell: bash
+        env:
+          INCLUDE_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.include_macos }}
+        run: |
+          linux='{"os":"ubuntu-latest","name":"linux-x86_64","ext":""}'
+          windows='{"os":"windows-latest","name":"windows-x86_64","ext":".exe"}'
+          if [ "$INCLUDE_MACOS" = "true" ]; then
+            macos='{"os":"macos-latest","name":"macos-arm64","ext":""}'
+            matrix="[${linux},${windows},${macos}]"
+          else
+            matrix="[${linux},${windows}]"
+          fi
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          echo "Release matrix: ${matrix}"
+
   build:
     name: release build (${{ matrix.name }})
+    needs: setup
     # Manual runs only from main; tag runs are verified against main below.
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    permissions:
+      contents: write
+      # Only exercised when Azure Artifact Signing is configured
+      # (OIDC login); harmless otherwise. See docs/signing.md.
+      id-token: write
+    # Signing activation is config-only (docs/signing.md). Presence
+    # flags are derived here because step `if:` cannot read secrets.
+    env:
+      HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' && vars.AZURE_SIGNING_ENDPOINT != '' && vars.AZURE_SIGNING_ACCOUNT != '' && vars.AZURE_SIGNING_PROFILE != '' }}
+      HAS_SIGNTOOL_PFX: ${{ secrets.WINDOWS_SIGNTOOL_PFX_BASE64 != '' }}
+      HAS_GPG_SIGNING: ${{ secrets.GPG_PRIVATE_KEY != '' }}
     strategy:
       # One platform failing/cancelling must not cancel the others.
       # NOTE: deliberately no continue-on-error on this job: a failed or
@@ -65,16 +129,7 @@ jobs:
       # docs/release.md). Publish tolerates the failure via always().
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            name: linux-x86_64
-            ext: ""
-          - os: macos-latest
-            name: macos-arm64
-            ext: ""
-          - os: windows-latest
-            name: windows-x86_64
-            ext: ".exe"
+        include: ${{ fromJSON(needs.setup.outputs.matrix) }}
     steps:
       - name: Enable long paths (Windows)
         if: runner.os == 'Windows'
@@ -150,6 +205,85 @@ jobs:
             echo "::warning::cargo build failed; retrying (attempt $attempt/2) in 30s..."
             sleep 30
           done
+
+      # ---- Windows code signing (config-only activation) ----------
+      # No secrets/vars configured -> every step below is skipped and
+      # the release is unsigned exactly as before. Configured ->
+      # signing failure FAILS the Windows job (never silently ship
+      # unsigned when signing was asked for). Binaries are signed
+      # before packaging so the .zip, the installer payload and the
+      # in-app update archive all carry the same signed .exes; the
+      # installer itself is signed after it is built (below).
+      # Setup + costs: docs/signing.md.
+      - name: Stage Windows binaries for signing
+        if: runner.os == 'Windows' && (env.HAS_AZURE_SIGNING == 'true' || env.HAS_SIGNTOOL_PFX == 'true')
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-signing | Out-Null
+          foreach ($exe in @("markdown-editor.exe", "mindvault.exe", "mindvault-mcp.exe")) {
+            Copy-Item "target/release/$exe" "dist-signing/$exe"
+          }
+
+      - name: Azure login for Artifact Signing (OIDC)
+        if: runner.os == 'Windows' && env.HAS_AZURE_SIGNING == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign Windows binaries (Azure Artifact Signing)
+        if: runner.os == 'Windows' && env.HAS_AZURE_SIGNING == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist-signing
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # Legacy/alternative route: an OV/EV certificate exported as a
+      # PFX. Note modern publicly-trusted certs live on a token/cloud
+      # HSM and usually cannot be exported this way (docs/signing.md);
+      # Azure above is the preferred CI route. Skipped if Azure is on.
+      - name: Sign Windows binaries (signtool + PFX secret)
+        if: runner.os == 'Windows' && env.HAS_AZURE_SIGNING != 'true' && env.HAS_SIGNTOOL_PFX == 'true'
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_SIGNTOOL_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNTOOL_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "mindvault-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          try {
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" `
+              -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+            if (-not $signtool) { throw "signtool.exe not found in Windows Kits" }
+            foreach ($exe in Get-ChildItem dist-signing\*.exe) {
+              & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:PFX_PASSWORD `
+                /tr http://timestamp.digicert.com /td SHA256 $exe.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($exe.Name)" }
+            }
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Verify + restore signed Windows binaries
+        if: runner.os == 'Windows' && (env.HAS_AZURE_SIGNING == 'true' || env.HAS_SIGNTOOL_PFX == 'true')
+        shell: pwsh
+        run: |
+          foreach ($exe in @("markdown-editor.exe", "mindvault.exe", "mindvault-mcp.exe")) {
+            $sig = Get-AuthenticodeSignature "dist-signing/$exe"
+            if ($sig.Status -ne "Valid") {
+              throw "Authenticode signature for $exe is $($sig.Status), refusing to package"
+            }
+            Write-Host "$exe signed by $($sig.SignerCertificate.Subject)"
+            Copy-Item "dist-signing/$exe" "target/release/$exe" -Force
+          }
+          Remove-Item dist-signing -Recurse -Force
 
       - name: Package
         shell: bash
@@ -296,8 +430,11 @@ jobs:
       # Repackages the just-built tarball (manifest template in
       # packaging/flatpak/, hash substituted by the script). Needs the
       # freedesktop runtime from Flathub, hence the longer timeout.
-      - name: Package Flatpak bundle (Linux, non-blocking)
-        if: runner.os == 'Linux'
+      # Opt-in only: never runs on a tag release. The bundle has never
+      # shipped (flatpak-builder/appstream validation unproven), so it
+      # is not a released format; this path exists to prove it manually.
+      - name: Package Flatpak bundle (Linux, opt-in, non-blocking)
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.include_flatpak
         continue-on-error: true
         timeout-minutes: 30
         shell: bash
@@ -335,6 +472,48 @@ jobs:
             -SourceDir "dist/mindvault-$Version-$env:PLATFORM" `
             -OutputDir dist
 
+      # Sign the installer itself (same config-only activation as the
+      # binaries above). hashFiles guard: the installer step is
+      # non-blocking, so if it produced nothing there is nothing to
+      # sign and the .zip still publishes. If a setup.exe exists and
+      # signing is configured, a signing failure fails the job.
+      - name: Sign Windows installer (Azure Artifact Signing)
+        if: runner.os == 'Windows' && env.HAS_AZURE_SIGNING == 'true' && hashFiles('dist/*-setup.exe') != ''
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Sign Windows installer (signtool + PFX secret)
+        if: runner.os == 'Windows' && env.HAS_AZURE_SIGNING != 'true' && env.HAS_SIGNTOOL_PFX == 'true' && hashFiles('dist/*-setup.exe') != ''
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_SIGNTOOL_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNTOOL_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "mindvault-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          try {
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" `
+              -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+            if (-not $signtool) { throw "signtool.exe not found in Windows Kits" }
+            foreach ($exe in Get-ChildItem dist\*-setup.exe) {
+              & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:PFX_PASSWORD `
+                /tr http://timestamp.digicert.com /td SHA256 $exe.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($exe.Name)" }
+              $sig = Get-AuthenticodeSignature $exe.FullName
+              if ($sig.Status -ne "Valid") { throw "Installer signature is $($sig.Status)" }
+            }
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -367,6 +546,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           shopt -s nullglob
           files=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe dist/*.apk)
@@ -399,13 +580,34 @@ jobs:
           done
           sort -k2,2 "$tmp/SHA256SUMS.merged" > dist/SHA256SUMS
           cat dist/SHA256SUMS
-          gh release upload "$TAG" "${files[@]}" dist/SHA256SUMS --clobber
+          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          upload=("${files[@]}" dist/SHA256SUMS)
+          # Keep SHA256SUMS.asc truthful: re-sign when GPG is
+          # configured, otherwise delete a stale signature left by an
+          # earlier signed publish rather than ship a wrong one.
+          if [ "$HAS_GPG_SIGNING" = "true" ]; then
+            export GNUPGHOME="$(mktemp -d)"; chmod 700 "$GNUPGHOME"
+            printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+            if [ -n "${GPG_PASSPHRASE:-}" ]; then
+              printf '%s' "$GPG_PASSPHRASE" | gpg --batch --pinentry-mode loopback \
+                --passphrase-fd 0 --armor --detach-sign \
+                --output dist/SHA256SUMS.asc dist/SHA256SUMS
+            else
+              gpg --batch --armor --detach-sign \
+                --output dist/SHA256SUMS.asc dist/SHA256SUMS
+            fi
+            rm -rf "$GNUPGHOME"
+            upload+=(dist/SHA256SUMS.asc)
+          elif printf '%s\n' "$assets" | grep -qx 'SHA256SUMS.asc'; then
+            gh release delete-asset "$TAG" SHA256SUMS.asc --yes || true
+          fi
+          gh release upload "$TAG" "${upload[@]}" --clobber
           # If the release now has every platform, drop the partial
           # warning the publish job added (publish itself may not
           # re-run on "Re-run failed jobs").
           assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
           complete=1
-          for platform in linux-x86_64 macos-arm64 windows-x86_64; do
+          for platform in linux-x86_64 windows-x86_64; do
             case "$assets" in
               *"-${platform}."*) ;;
               *) complete=0 ;;
@@ -422,9 +624,14 @@ jobs:
             fi
           fi
 
+  # Opt-in only: Android is not a currently released platform, so a
+  # tag release never schedules (or waits on) this job. Manual main
+  # dispatch with include_android=true builds the APK as an artifact.
+  # Publish `needs` it but runs via always(), so a skipped android
+  # job does not block publishing.
   android:
-    name: android arm64 APK (debug-signed)
-    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    name: android arm64 APK (debug-signed, opt-in)
+    if: github.event_name == 'workflow_dispatch' && inputs.include_android && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -495,6 +702,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
+      HAS_GPG_SIGNING: ${{ secrets.GPG_PRIVATE_KEY != '' }}
     steps:
       # Full history + tags so the changelog generator can diff the
       # previous release tag..this tag. The generated notes (all
@@ -559,7 +767,7 @@ jobs:
           printf 'Publishing %s archive(s):\n' "${#archives[@]}"
           printf '  %s\n' "${archives[@]}"
           missing=""
-          for platform in linux-x86_64 macos-arm64 windows-x86_64; do
+          for platform in linux-x86_64 windows-x86_64; do
             found=0
             for f in "${archives[@]}"; do
               case "$f" in
@@ -582,6 +790,32 @@ jobs:
             sha256sum "${files[@]}" | sort -k2,2 > SHA256SUMS
           )
           cat dist/SHA256SUMS
+
+      # Optional GPG detached signature over SHA256SUMS
+      # (SHA256SUMS.asc), config-only: skipped unless the
+      # GPG_PRIVATE_KEY secret is set (docs/signing.md). The in-app
+      # updater / installers keep verifying SHA256SUMS itself exactly
+      # as before; the .asc is an extra, human-verifiable anchor.
+      - name: Sign SHA256SUMS (GPG, if configured)
+        if: env.HAS_GPG_SIGNING == 'true'
+        shell: bash
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          if [ -n "$GPG_PASSPHRASE" ]; then
+            printf '%s' "$GPG_PASSPHRASE" | gpg --batch --pinentry-mode loopback \
+              --passphrase-fd 0 --armor --detach-sign \
+              --output dist/SHA256SUMS.asc dist/SHA256SUMS
+          else
+            gpg --batch --armor --detach-sign \
+              --output dist/SHA256SUMS.asc dist/SHA256SUMS
+          fi
+          gpg --verify dist/SHA256SUMS.asc dist/SHA256SUMS
+          rm -rf "$GNUPGHOME"
 
       # Idempotent upsert: create the release if absent, otherwise reuse
       # it (hand-made or from a previous attempt) and clobber same-named
@@ -616,7 +850,9 @@ jobs:
             gh release create "$TAG" --title "$TAG" --generate-notes \
               --verify-tag || gh release view "$TAG" >/dev/null
           fi
-          gh release upload "$TAG" "${archives[@]}" dist/SHA256SUMS --clobber
+          extra=(dist/SHA256SUMS)
+          [ -f dist/SHA256SUMS.asc ] && extra+=(dist/SHA256SUMS.asc)
+          gh release upload "$TAG" "${archives[@]}" "${extra[@]}" --clobber
           tmp="$(mktemp -d)"
           gh release view "$TAG" --json body --jq .body > "$tmp/body.md"
           awk '/<!-- mindvault-partial-warning -->/ {skip=1; next}
