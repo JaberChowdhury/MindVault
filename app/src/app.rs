@@ -65,6 +65,7 @@ actions!(
         CancelSavePrompt,
         ModalFocusNext,
         ModalFocusPrev,
+        SettingsSearchJump,
     ]
 );
 
@@ -74,6 +75,8 @@ actions!(
 /// these contexts; the handler on the root frame cycles the matching
 /// control list.
 pub(crate) const SETTINGS_CONTEXT: &str = "MindVaultSettings";
+/// Settings search field context: Enter jumps to the first result row.
+pub(crate) const SETTINGS_SEARCH_CONTEXT: &str = "MindVaultSettingsSearch";
 pub(crate) const DIALOG_CONTEXT: &str = "MindVaultDialog";
 
 /// The text field's key context, so `enter` can mean "open the first match"
@@ -568,6 +571,14 @@ pub struct NotesApp {
     workspaces: Vec<crate::layout::Workspace>,
     active_workspace: Option<String>,
     workspace_switcher_open: bool,
+    /// Vault-switcher dropdown (status-bar vault name / ribbon):
+    /// anchored popover, not the Settings modal.
+    vault_switcher_open: bool,
+    vault_switcher_cursor: usize,
+    vault_switcher_focus_next: bool,
+    /// Settings content scroll + pending search-jump anchor.
+    settings_scroll: ScrollHandle,
+    settings_anchor_pending: std::cell::Cell<bool>,
     workspace_name_field: Entity<TextField>,
     workspace_focus_next: bool,
     dirty: HashSet<usize>,
@@ -1668,8 +1679,11 @@ impl NotesApp {
             }
         })
         .detach();
-        let settings_search_field =
-            cx.new(|cx| TextField::new(cx).with_placeholder("Search settings\u{2026}"));
+        let settings_search_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Search settings\u{2026}")
+                .with_key_context(SETTINGS_SEARCH_CONTEXT)
+        });
         cx.subscribe(&settings_search_field, |_, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 cx.notify();
@@ -1845,6 +1859,11 @@ impl NotesApp {
             workspaces: Vec::new(),
             active_workspace: None,
             workspace_switcher_open: false,
+            vault_switcher_open: false,
+            vault_switcher_cursor: 0,
+            vault_switcher_focus_next: false,
+            settings_scroll: ScrollHandle::new(),
+            settings_anchor_pending: std::cell::Cell::new(false),
             workspace_name_field,
             workspace_focus_next: false,
             dirty: HashSet::new(),
@@ -2380,6 +2399,15 @@ impl NotesApp {
         {
             this.apply_fonts(cx);
         }
+        // SHOT_LINE_HEIGHT=<factor>: line-height setting seeded in
+        // memory (never persisted), for line-height shots.
+        if let Ok(raw) = std::env::var("SHOT_LINE_HEIGHT")
+            && let Ok(factor) = raw.parse::<f32>()
+        {
+            this.fonts.line_height = factor;
+            this.fonts.sanitize();
+            this.apply_fonts(cx);
+        }
         // SHOT_SETTINGS=<tab>: Settings open on the named tab
         // (general/editor/appearance/templates/linter/plugins/
         // hotkeys/about, plus any tab added later by name), for
@@ -2441,6 +2469,18 @@ impl NotesApp {
         }
         if std::env::var_os("SHOT_CHANGELOG").is_some() {
             this.settings.show_changelog = true;
+        }
+        // SHOT_VAULT_SWITCHER=1: vault dropdown open.
+        // SHOT_SETTINGS_JUMP=<tab>:<title>: search-jump landed row.
+        if std::env::var_os("SHOT_VAULT_SWITCHER").is_some() {
+            this.vault_switcher_open = true;
+        }
+        if let Ok(raw) = std::env::var("SHOT_SETTINGS_JUMP")
+            && let Some((tab, title)) = raw.split_once(':')
+            && let Some(tab) = crate::settings::SettingsTab::from_id(tab)
+        {
+            this.settings.open = true;
+            this.jump_to_setting_row(tab, title, cx);
         }
         // SHOT_SETTINGS_QUERY=<text>: settings search seeded, for
         // the search-results shot. SHOT_HOTKEY_FILTER=<chip id>
@@ -4671,6 +4711,7 @@ impl NotesApp {
                 Some(crate::todo_board::TODO_CONTEXT),
             ),
             KeyBinding::new("escape", CloseSettings, None),
+            KeyBinding::new("enter", SettingsSearchJump, Some(SETTINGS_SEARCH_CONTEXT)),
             KeyBinding::new("tab", ModalFocusNext, Some(SETTINGS_CONTEXT)),
             KeyBinding::new("shift-tab", ModalFocusPrev, Some(SETTINGS_CONTEXT)),
             KeyBinding::new("tab", ModalFocusNext, Some(DIALOG_CONTEXT)),
@@ -5111,6 +5152,10 @@ impl Render for NotesApp {
             let handle = self.workspace_name_field.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if std::mem::take(&mut self.vault_switcher_focus_next) {
+            let handle = self.key_focus_handle("vault-switcher", cx);
+            window.focus(&handle, cx);
+        }
         if std::mem::take(&mut self.tab_group_focus_next) {
             let handle = self.tab_group_name_field.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -5394,6 +5439,9 @@ impl Render for NotesApp {
         if self.workspace_switcher_open {
             frame = frame.child(self.render_workspace_switcher(&theme, cx));
         }
+        if self.vault_switcher_open {
+            frame = frame.child(self.render_vault_switcher(&theme, cx));
+        }
         if self.tab_group_editing.is_some() {
             frame = frame.child(self.render_tab_group_editor(&theme, cx));
         }
@@ -5440,6 +5488,9 @@ impl Render for NotesApp {
             .on_action(cx.listener(|this, _: &ModalFocusPrev, window, cx| {
                 let keys = this.modal_focus_keys();
                 this.focus_step_in(&keys, -1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SettingsSearchJump, _, cx| {
+                this.jump_to_first_settings_result(cx);
             }));
         crate::wikilinks::set_host_leased(false);
         frame

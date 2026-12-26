@@ -63,7 +63,7 @@ pub use app::{
     link::{Link, Links},
     picture::PictureMenu,
     preview::Preview,
-    typography::Typography,
+    typography::{DocumentTypography, Typography},
 };
 pub use bidi::Direction;
 pub use doc::{

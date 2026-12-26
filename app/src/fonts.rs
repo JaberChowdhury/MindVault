@@ -50,6 +50,23 @@ pub(crate) const LEGACY_DEFAULT_MONO_SIZE: f32 = 11.5;
 /// nominal glyph sizes (Settings -> Appearance -> Icon size).
 /// Mirrors `theme::icon_scale::USER_RANGE`.
 pub(crate) const ICON_SCALE_RANGE: (f32, f32) = theme::icon_scale::USER_RANGE;
+/// Line height as a multiple of the body size (Settings ->
+/// Appearance -> Fonts -> Line height): 1.2..2.2 in 0.05 steps,
+/// Obsidian's 1.5 default. Mirrors
+/// `markdown::Typography::with_line_height`'s clamp.
+pub(crate) const LINE_HEIGHT_RANGE: (f32, f32) = (1.2, 2.2);
+pub(crate) const DEFAULT_LINE_HEIGHT: f32 = 1.5;
+pub(crate) const LINE_HEIGHT_STEP: f32 = 0.05;
+/// Document spacing tokens (em of body size), central-config
+/// citizens beside line height. Defaults = the rhythm documents
+/// always painted with, so defaults change nothing visually.
+pub(crate) const PARAGRAPH_SPACING_RANGE: (f32, f32) = (0.0, 2.0);
+pub(crate) const DEFAULT_PARAGRAPH_SPACING: f32 = 1.0;
+pub(crate) const LIST_SPACING_RANGE: (f32, f32) = (0.0, 1.0);
+pub(crate) const DEFAULT_LIST_SPACING: f32 = 0.35;
+pub(crate) const HEADING_SPACING_RANGE: (f32, f32) = (0.5, 2.0);
+pub(crate) const DEFAULT_HEADING_SPACING: f32 = 1.0;
+pub(crate) const SPACING_STEP: f32 = 0.05;
 
 /// Faces bundled with the binary (registered by `ui::register_fonts`),
 /// offered in the picker even where the system has neither.
@@ -136,10 +153,35 @@ pub(crate) struct FontSettings {
     /// `theme::icon_scale`). Document content icons do not follow.
     #[serde(default = "default_icon_scale")]
     pub(crate) icon_scale: f32,
+    /// Prose/code line height as a multiple of the body size.
+    /// Applies live to Reading, Live Preview, Block and Source
+    /// (one typography token drives all four). Configs written
+    /// before this field existed default to 1.5.
+    #[serde(default = "default_line_height")]
+    pub(crate) line_height: f32,
+    #[serde(default = "default_paragraph_spacing")]
+    pub(crate) paragraph_spacing: f32,
+    #[serde(default = "default_list_spacing")]
+    pub(crate) list_spacing: f32,
+    #[serde(default = "default_heading_spacing")]
+    pub(crate) heading_spacing: f32,
 }
 
 fn default_icon_scale() -> f32 {
     1.0
+}
+
+fn default_line_height() -> f32 {
+    DEFAULT_LINE_HEIGHT
+}
+fn default_paragraph_spacing() -> f32 {
+    DEFAULT_PARAGRAPH_SPACING
+}
+fn default_list_spacing() -> f32 {
+    DEFAULT_LIST_SPACING
+}
+fn default_heading_spacing() -> f32 {
+    DEFAULT_HEADING_SPACING
 }
 
 fn default_size() -> f32 {
@@ -161,6 +203,10 @@ impl Default for FontSettings {
             mono_size: DEFAULT_MONO_SIZE,
             zoom: 0.0,
             icon_scale: 1.0,
+            line_height: DEFAULT_LINE_HEIGHT,
+            paragraph_spacing: DEFAULT_PARAGRAPH_SPACING,
+            list_spacing: DEFAULT_LIST_SPACING,
+            heading_spacing: DEFAULT_HEADING_SPACING,
         }
     }
 }
@@ -238,6 +284,34 @@ impl FontSettings {
         } else {
             1.0
         };
+        self.line_height = if self.line_height.is_finite() {
+            (self
+                .line_height
+                .clamp(LINE_HEIGHT_RANGE.0, LINE_HEIGHT_RANGE.1)
+                / LINE_HEIGHT_STEP)
+                .round()
+                * LINE_HEIGHT_STEP
+        } else {
+            DEFAULT_LINE_HEIGHT
+        };
+        let snap = |v: f32, range: (f32, f32), d: f32| {
+            if v.is_finite() {
+                (v.clamp(range.0, range.1) / SPACING_STEP).round() * SPACING_STEP
+            } else {
+                d
+            }
+        };
+        self.paragraph_spacing = snap(
+            self.paragraph_spacing,
+            PARAGRAPH_SPACING_RANGE,
+            DEFAULT_PARAGRAPH_SPACING,
+        );
+        self.list_spacing = snap(self.list_spacing, LIST_SPACING_RANGE, DEFAULT_LIST_SPACING);
+        self.heading_spacing = snap(
+            self.heading_spacing,
+            HEADING_SPACING_RANGE,
+            DEFAULT_HEADING_SPACING,
+        );
         let (lo, hi) = self.zoom_range_points();
         self.zoom = if self.zoom.is_finite() {
             (self.zoom.clamp(lo, hi) * 10.0).round() / 10.0
@@ -387,6 +461,18 @@ impl FontSettings {
         (self.zoom_factor() * 100.0).round() as i32
     }
 
+    /// The central document-typography value every open editor
+    /// paints with (line height + spacing), applied live.
+    pub(crate) fn document_typography(&self) -> markdown::DocumentTypography {
+        markdown::DocumentTypography {
+            line_height: self.line_height,
+            paragraph_spacing: self.paragraph_spacing,
+            list_spacing: self.list_spacing,
+            heading_spacing: self.heading_spacing,
+        }
+        .sanitized()
+    }
+
     /// Stamp the icon scale into the theme mirror every chrome
     /// glyph reads. Called wherever fonts are applied, so the
     /// Settings slider and restore land; zoom changes leave it.
@@ -485,6 +571,10 @@ mod tests {
             mono_size: 13.0,
             zoom: 3.0,
             icon_scale: 1.25,
+            line_height: 1.9,
+            paragraph_spacing: 0.8,
+            list_spacing: 0.2,
+            heading_spacing: 1.25,
         }
     }
 
@@ -528,6 +618,10 @@ mod tests {
             mono_size: 1.0,
             zoom: 999.0,
             icon_scale: 99.0,
+            line_height: 99.0,
+            paragraph_spacing: 99.0,
+            list_spacing: -1.0,
+            heading_spacing: f32::NAN,
         };
         settings.sanitize();
         assert_eq!(settings.editor_family, None);
@@ -538,6 +632,35 @@ mod tests {
         assert_eq!(settings.mono_size, MONO_SIZE_RANGE.0);
         assert_eq!(settings.zoom, 64.0); // 500% of the 16pt default
         assert_eq!(settings.icon_scale, ICON_SCALE_RANGE.1);
+        assert_eq!(settings.line_height, LINE_HEIGHT_RANGE.1);
+        assert_eq!(settings.paragraph_spacing, PARAGRAPH_SPACING_RANGE.1);
+        assert_eq!(settings.list_spacing, LIST_SPACING_RANGE.0);
+        assert_eq!(settings.heading_spacing, DEFAULT_HEADING_SPACING);
+    }
+
+    #[test]
+    fn line_height_defaults_clamps_and_steps() {
+        // Configs without the field (every install before this
+        // setting) land on Obsidian's 1.5, unpinned.
+        let legacy: FontSettings = serde_json::from_str(r#"{"zoom":2}"#).unwrap();
+        assert_eq!(legacy.line_height, DEFAULT_LINE_HEIGHT);
+        assert_eq!(FontSettings::default().line_height, 1.5);
+        // Persisted value round-trips.
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(json.contains("\"line_height\":1.9"), "{json}");
+        let back: FontSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.line_height, 1.9);
+        // Sanitize: clamp both ends, snap to 0.05, NaN -> default.
+        let mut s = FontSettings::default();
+        s.line_height = 0.5;
+        s.sanitize();
+        assert_eq!(s.line_height, LINE_HEIGHT_RANGE.0);
+        s.line_height = 1.93;
+        s.sanitize();
+        assert!((s.line_height - 1.95).abs() < 1e-6, "{}", s.line_height);
+        s.line_height = f32::NAN;
+        s.sanitize();
+        assert_eq!(s.line_height, DEFAULT_LINE_HEIGHT);
     }
 
     #[test]

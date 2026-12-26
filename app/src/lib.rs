@@ -26,6 +26,7 @@ mod explorer_ops;
 pub mod export;
 mod find_replace;
 mod folding;
+mod config_registry;
 mod fonts;
 mod frontmatter;
 mod git;

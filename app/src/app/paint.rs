@@ -919,6 +919,10 @@ impl NotesApp {
             mono_size: 16.0,
             zoom: 4.0,
             icon_scale: 1.25,
+            line_height: 1.9,
+            paragraph_spacing: 1.0,
+            list_spacing: 0.35,
+            heading_spacing: 1.0,
         };
         self.settings.open = true;
         self.settings.tab = crate::settings::SettingsTab::Appearance;
@@ -4591,6 +4595,9 @@ impl NotesApp {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .cursor_text()
+                        .border_b_1()
+                        .border_color(gpui::transparent_black())
+                        .hover(|s| s.border_color(theme.border_faint))
                         .tooltip(|window, cx| {
                             ui::tooltip::Tooltip::text(
                                 "Rename — the title is the file name",
@@ -5324,6 +5331,240 @@ impl NotesApp {
                                     ),
                             ),
                     ),
+            )
+            .into_any_element()
+    }
+
+    /// Vault-switcher dropdown (MD 2026-12-26): anchored above
+    /// the status-bar vault name, recent vaults (current checked),
+    /// click switches, x removes from list (files untouched),
+    /// Open/Add actions at the foot. Esc/outside click closes;
+    /// up/down + Enter navigate.
+    pub(super) fn render_vault_switcher(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let cursor = self.vault_switcher_cursor();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        // Current vault first if it is not in recents.
+        let mut paths: Vec<PathBuf> = self.recent_vaults().to_vec();
+        if let Some(current) = self.vault_path()
+            && !paths.iter().any(|p| p == current)
+        {
+            paths.insert(0, current.to_path_buf());
+        }
+        if paths.is_empty() {
+            rows.push(
+                gpui::div()
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                    .text_color(theme.text_muted)
+                    .child("No vaults yet. Open a folder to add one.")
+                    .into_any_element(),
+            );
+        }
+        for (index, path) in paths.iter().enumerate() {
+            let is_current = self.vault_path() == Some(path.as_path());
+            let exists = path.is_dir();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.is_empty())
+                .unwrap_or("Vault")
+                .to_string();
+            let hover = theme.element_hover;
+            let switch_path = path.clone();
+            let remove_path = path.clone();
+            rows.push(
+                stack::row()
+                    .id(SharedString::from(format!("vault-switcher-row-{index}")))
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
+                    .when(index == cursor, |row| row.bg(theme.selection))
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.switch_to_vault(switch_path.clone(), cx);
+                    }))
+                    .child(
+                        ui::icons::icon(if is_current {
+                            glyph::Check
+                        } else {
+                            glyph::Vault
+                        })
+                        .size(crate::ui_tokens::icon_14())
+                        .text_color(if is_current {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        }),
+                    )
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.0))
+                            .child(
+                                gpui::div()
+                                    .text_size(crate::ui_tokens::TEXT_BODY)
+                                    .text_color(if exists || is_current {
+                                        theme.text
+                                    } else {
+                                        theme.text_faint
+                                    })
+                                    .child(name),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(crate::ui_tokens::TEXT_LABEL)
+                                    .text_color(theme.text_faint)
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(path.display().to_string()),
+                            ),
+                    )
+                    .when(!is_current, |row| {
+                        row.child(
+                            gpui::div()
+                                .id(SharedString::from(format!("vault-switcher-remove-{index}")))
+                                .px(px(6.0))
+                                .py(px(5.0))
+                                .rounded(px(theme::corner::radius(8.0)))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .tooltip(|window, cx| {
+                                    ui::tooltip::Tooltip::text(
+                                        "Remove from list (files stay)",
+                                        window,
+                                        cx,
+                                    )
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.remove_recent_vault(&remove_path, cx);
+                                }))
+                                .child(
+                                    ui::icons::icon(glyph::X)
+                                        .size(crate::ui_tokens::icon_12())
+                                        .text_color(theme.text_muted),
+                                ),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        let count = paths.len();
+        // Keyboard Enter must index the rendered list (which may
+        // prepend the current vault), not raw recents.
+        let key_paths = paths.clone();
+        let hover = theme.element_hover;
+        let action =
+            |id: &'static str, label: &'static str, cx: &mut Context<Self>| -> AnyElement {
+                stack::row()
+                    .id(id)
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_another_vault(window, cx);
+                    }))
+                    .child(
+                        ui::icons::icon(glyph::FolderOpen)
+                            .size(crate::ui_tokens::icon_14())
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_BODY)
+                            .text_color(theme.text)
+                            .child(label),
+                    )
+                    .into_any_element()
+            };
+        let handle = self.key_focus_handle("vault-switcher", cx);
+        gpui::div()
+            .id("vault-switcher-overlay")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_vault_switcher(cx)),
+            )
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(
+                stack::column()
+                    .id("vault-switcher-card")
+                    .track_focus(&handle)
+                    .absolute()
+                    .left(px(52.0))
+                    .bottom(px(38.0))
+                    .w(px(360.0))
+                    .max_h(px(480.0))
+                    .gap(px(2.0))
+                    .p(px(8.0))
+                    .rounded(px(theme::corner::radius(12.0)))
+                    .bg(theme.surface_raised)
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                        match event.keystroke.key.as_str() {
+                            "escape" => this.close_vault_switcher(cx),
+                            "down" if count > 0 => {
+                                let next = (this.vault_switcher_cursor() + 1) % count;
+                                this.set_vault_switcher_cursor(next, cx);
+                            }
+                            "up" if count > 0 => {
+                                let next = (this.vault_switcher_cursor() + count - 1) % count;
+                                this.set_vault_switcher_cursor(next, cx);
+                            }
+                            "enter" => {
+                                if let Some(path) =
+                                    key_paths.get(this.vault_switcher_cursor())
+                                {
+                                    let path = path.clone();
+                                    this.switch_to_vault(path, cx);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }))
+                    .child(
+                        gpui::div()
+                            .px(px(12.0))
+                            .pt(px(6.0))
+                            .pb(px(4.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_faint)
+                            .child("VAULTS"),
+                    )
+                    .child(
+                        scroll::pane("vault-switcher-list", Axes::Vertical)
+                            .max_h(px(340.0))
+                            .child(stack::column().gap(px(2.0)).children(rows)),
+                    )
+                    .child(
+                        gpui::div()
+                            .h(px(1.0))
+                            .mx(px(8.0))
+                            .my(px(4.0))
+                            .bg(theme.border_faint),
+                    )
+                    .child(action("vault-switcher-open", "Open vault\u{2026}", cx))
+                    .child(action("vault-switcher-add", "Add new vault\u{2026}", cx)),
             )
             .into_any_element()
     }
