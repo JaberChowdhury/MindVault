@@ -4480,7 +4480,7 @@ fn card_menu(
                                 card.tracked_seconds += (end - start).num_seconds().max(0) as u64;
                             }
                         } else {
-                            card.timer_started = Some(now.clone());
+                            card.timer_started = Some(now);
                         }
                         pane.menu = Menu::None;
                     }

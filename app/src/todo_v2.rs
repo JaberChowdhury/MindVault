@@ -111,7 +111,7 @@ pub fn swimlane_key(card: &TodoCard, by: &str) -> String {
 }
 
 /// Ordered distinct swimlane keys (priority in rank order).
-pub fn swimlanes<'a>(cards: &[&'a TodoCard], by: &str) -> Vec<String> {
+pub fn swimlanes(cards: &[&TodoCard], by: &str) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
     for card in cards {
         let key = swimlane_key(card, by);
