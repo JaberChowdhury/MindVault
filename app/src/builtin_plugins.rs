@@ -731,6 +731,27 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         ),
         "editor",
     ),
+    plugin(
+        "web-clipper",
+        "Web clipper",
+        "Clip a URL into a note with its source (SSRF-guarded fetch, images to attachments).",
+        glyph::Scissors,
+        &["clip-url", "copy-clip-bookmarklet"],
+    ),
+    plugin(
+        "citations",
+        "Citations",
+        "DOI/arXiv/ISBN/URL lookup into references.bib with [@citekey] insertion.",
+        glyph::Quote,
+        &["insert-citation", "insert-reference-list"],
+    ),
+    plugin(
+        "share-note",
+        "Share note",
+        "Share one note as standalone HTML or a secret GitHub gist.",
+        glyph::Share,
+        &["share-note"],
+    ),
 ];
 
 pub fn by_id(id: &str) -> Option<&'static BuiltinPlugin> {

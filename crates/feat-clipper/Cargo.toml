@@ -1,0 +1,26 @@
+[package]
+name = "feat-clipper"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "MindVault web clipper: SSRF-guarded fetch, readability-ish extraction, HTML to markdown"
+rust-version = "1.85"
+
+[lib]
+name = "feat_clipper"
+path = "src/lib.rs"
+
+# No dependencies: fetching shells out to the system curl, the same
+# pattern as the app's web viewer / AI / sync (Cargo.lock carries no
+# HTTP client, and this crate must not add one).
+[dependencies]
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

@@ -1244,6 +1244,7 @@ impl NotesApp {
             "workspaces" => self.workspace_switcher_open = false,
             "terminal" => self.terminal.open = false,
             "duplicate-merge" => self.close_duplicates(cx),
+            "web-clipper" | "citations" | "share-note" => self.feat_web = None,
             "vault-statistics" => {
                 if self.stats_tab_active() {
                     self.close_stats_tab(cx);

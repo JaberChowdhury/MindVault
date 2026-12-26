@@ -27,6 +27,9 @@ members = [
     "crates/feat-ocr",
     "crates/feat-related",
     "crates/feat-duplicates",
+    "crates/feat-clipper",
+    "crates/feat-citation",
+    "crates/feat-share",
     "app",
 ]
 

@@ -65,6 +65,11 @@ notify-rust = "4"
 feat-ocr = { path = "../crates/feat-ocr" }
 feat-related = { path = "../crates/feat-related" }
 feat-duplicates = { path = "../crates/feat-duplicates" }
+# Optional web features (web clipper / citations / share-one-note):
+# pure crates, toggleable built-in plugins, no new external deps.
+feat-clipper = { path = "../crates/feat-clipper" }
+feat-citation = { path = "../crates/feat-citation" }
+feat-share = { path = "../crates/feat-share" }
 markdown2pdf = { version = "1.6.3", default-features = false, features = ["svg"] }
 font-kit = "0.14"
 usvg.workspace = true

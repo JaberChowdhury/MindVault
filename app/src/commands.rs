@@ -245,6 +245,11 @@ actions!(
         CmdInsertChart,
         CmdOpenWebViewer,
         CmdSaveWebClip,
+        CmdClipUrl,
+        CmdCopyClipBookmarklet,
+        CmdInsertCitation,
+        CmdInsertReferenceList,
+        CmdShareNote,
         CmdMediaZoomIn,
         CmdMediaZoomOut,
         CmdMediaZoomFit,
@@ -1542,6 +1547,56 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::BookmarkPlus,
         CmdSaveWebClip
+    ),
+    command!(
+        "clip-url",
+        "Clip URL…",
+        "View",
+        "Fetch a web page and save it as a note with its source",
+        "web clipper save article url fetch bookmarklet",
+        None,
+        glyph::Scissors,
+        CmdClipUrl
+    ),
+    command!(
+        "copy-clip-bookmarklet",
+        "Copy clip bookmarklet",
+        "View",
+        "Copy the browser bookmarklet that clips the current page into MindVault",
+        "web clipper bookmarklet browser",
+        None,
+        glyph::BookmarkPlus,
+        CmdCopyClipBookmarklet
+    ),
+    command!(
+        "insert-citation",
+        "Insert citation…",
+        "Editor",
+        "Look up a DOI, arXiv id, ISBN or URL and insert [@citekey]",
+        "citation bibtex doi arxiv isbn reference",
+        None,
+        glyph::Quote,
+        CmdInsertCitation
+    ),
+    command!(
+        "insert-reference-list",
+        "Insert reference list",
+        "Editor",
+        "Render the references cited in this note from references.bib",
+        "citation bibliography references bibtex",
+        None,
+        glyph::BookOpen,
+        CmdInsertReferenceList
+    ),
+    command!(
+        "share-note",
+        "Share note…",
+        "File",
+        "Share the active note as standalone HTML or a secret gist",
+        "share gist html link publish",
+        None,
+        glyph::Share,
+        CmdShareNote
     ),
     command!(
         "image-zoom-in",

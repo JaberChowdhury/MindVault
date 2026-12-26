@@ -2837,6 +2837,9 @@ fn cmd_uri(context: &Context, parsed: &Parsed, out: &mut dyn Write) -> CliResult
             crate::uri::UriAction::New { name, folder, .. } => {
                 serde_json::json!({ "name": name, "folder": folder })
             }
+            crate::uri::UriAction::Clip { url, .. } => {
+                serde_json::json!({ "url": url })
+            }
         };
         print_json(
             out,
