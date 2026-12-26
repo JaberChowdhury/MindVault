@@ -14,9 +14,6 @@
 //! recur through a garden. With aging on, the garden runs from buds
 //! on the first page to fruit and seed heads on the last.
 
-use std::f32::consts::{PI, TAU};
-
-
 pub mod genome;
 pub mod ink;
 pub mod themes;
@@ -35,6 +32,7 @@ pub use ink::{Paint, Rng, mix};
 pub(crate) use flora::Painter;
 pub(crate) use geom::*;
 pub(crate) use ink::Palette;
+pub(crate) use shells::col_of;
 use std::f32::consts::{PI, TAU};
 
 // --------------------------------------------------------------- options

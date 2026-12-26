@@ -197,10 +197,10 @@ impl Palette {
             accent: Paint::rgb(0.71, 0.40, 0.18),
             ramp,
         };
-        pal.deep = pal.tone(0.05);
-        pal.ink = pal.tone(0.30);
-        pal.mid = pal.tone(0.42);
-        pal.leaf = pal.tone(0.30);
+        pal.deep = pal.tone(0.12);
+        pal.ink = pal.tone(0.38);
+        pal.mid = pal.tone(0.52);
+        pal.leaf = pal.tone(0.44);
         pal.pale = pal.tone(0.82);
         pal
     }
@@ -213,6 +213,6 @@ impl Palette {
     }
     pub(crate) fn flower(&self, sp: &Species) -> Paint {
         // Upstream flower tone: mostly 0.30..0.46, sometimes dark.
-        self.tone(0.34 + sp.hue_shift.clamp(-0.12, 0.12))
+        self.tone(0.46 + sp.hue_shift.clamp(-0.12, 0.12))
     }
 }

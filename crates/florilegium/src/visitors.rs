@@ -300,5 +300,4 @@ impl Painter<'_> {
             }
         }
     }
-
-    /// Raup-style coiled shell: logarithmic spiral tube with chambers.
+}

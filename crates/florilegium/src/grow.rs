@@ -313,9 +313,9 @@ pub(crate) fn grow_plants(
     // Greedy loop: largest free disc first; a branch grows to it and
     // ends in a flower, leaf cluster or theme ornament. Small holes
     // last, until the margin is full or density says stop.
-    let min_r = (11.5 / density).max(6.5);
+    let min_r = (15.0 / density).max(8.5);
     let mut guard = 0;
-    while guard < 220 {
+    while guard < 150 {
         guard += 1;
         let Some((c, r)) = field.largest_free(rng) else {
             break;
@@ -331,7 +331,7 @@ pub(crate) fn grow_plants(
         ));
         p.stem(&[from, mid, c], 1.1, rng);
         let sp = page_species[rng.usize(page_species.len())];
-        let size = (r * 0.92).min(34.0);
+        let size = (r * 0.85).min(25.0);
         match opts.theme {
             Theme::Geometric if rng.chance(0.4) => p.crystal(c, size, rng),
             Theme::Glass => p.glass_shard(c, size, rng),

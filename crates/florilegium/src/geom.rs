@@ -114,7 +114,7 @@ pub(crate) fn wash(out: &mut Vec<Shape>, path: &[Seg], base: Paint, ink: Paint, 
     // Mottle: darker/lighter blobs inside, clipped by shrinking
     // toward the centre (no clip path in Shape; shrink is the clip).
     let centre = path_centre(path);
-    for _ in 0..7 {
+    for _ in 0..3 {
         let scale = rng.range(0.45, 0.85);
         let jx = rng.range(-3.0, 3.0);
         let jy = rng.range(-3.0, 3.0);
@@ -185,7 +185,7 @@ pub(crate) fn blade_path(base: Pt, tip: Pt, width: f32, pointed: bool) -> Vec<Se
             width * (1.0 - q * q).max(0.0).sqrt()
         }
     };
-    let n = 18;
+    let n = 11;
     let mut pts = Vec::new();
     for i in 0..=n {
         let v = i as f32 / n as f32;

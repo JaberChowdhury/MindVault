@@ -1,6 +1,9 @@
 use crate::*;
 use std::f32::consts::{PI, TAU};
 
+impl Painter<'_> {
+    /// Raup-style coiled shell: logarithmic spiral tube with chambers.
+
     pub(crate) fn shell_spiral(&mut self, c: Pt, r: f32, rng: &mut Rng) {
         let turns = rng.range(2.6, 3.4);
         let mut outer = Vec::new();
@@ -166,4 +169,3 @@ use std::f32::consts::{PI, TAU};
 pub(crate) fn col_of(pal: &Palette) -> Paint {
     pal.mid
 }
-
