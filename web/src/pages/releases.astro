@@ -1,0 +1,75 @@
+---
+import Base from '../layouts/Base.astro';
+import '../styles/releases.css';
+import { gh } from '../data';
+import { getReleases } from '../lib/releases-server';
+import { formatDate, releaseHtml } from '../lib/releases';
+
+const { releases, source, fetchedAt } = await getReleases();
+const latest = releases[0];
+---
+<Base title="Releases, MindVault" description="Every MindVault release: changelog, files, sizes and download counts, fetched from GitHub at build time." current="releases">
+<main class="wrap">
+  <div class="page-head">
+    <h1>Releases.</h1>
+    <p class="lede">Every version, what changed, and the files that shipped with it. Linux and Windows are the reliable downloads. Builds are unsigned and every release carries SHA256SUMS.</p>
+  </div>
+
+  <p class="rel-status" id="rel-status">
+    {releases.length} releases, latest {latest?.tag_name} on {latest ? formatDate(latest.published_at) : ''}.
+    This page is built from GitHub data at deploy time{source === 'snapshot' ? ` (snapshot from ${formatDate(fetchedAt)}, GitHub was unreachable during the build)` : ''},
+    so reading it costs no API quota. Your browser checks for anything newer at most once every six hours, with a conditional request that does not count against the limit when nothing changed.
+  </p>
+  <div class="skeleton" id="rel-skeleton" hidden aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <div id="release-list">
+    {releases.map((release, i) => <Fragment set:html={releaseHtml(release, i === 0)} />)}
+  </div>
+
+  <p class="ledger-note">Older or missing something? The same list lives on <a href={`${gh}/releases`}>GitHub Releases</a>. Website screenshot bundles are not app releases, so they are not listed here.</p>
+</main>
+</Base>
+
+<script>
+  /* Rate-limit-friendly refresh. The static page already has the data;
+     this only checks whether GitHub has anything newer, at most once
+     per six hours per browser, using If-None-Match so an unchanged
+     answer (304) does not count against the unauthenticated limit. */
+  import { normalizeReleases, releaseHtml } from '../lib/releases';
+
+  const KEY = 'mindvault-releases-check';
+  const TTL = 6 * 60 * 60 * 1000;
+  const API = 'https://api.github.com/repos/JaberChowdhury/MindVault/releases?per_page=100';
+
+  const check = async () => {
+    const status = document.getElementById('rel-status');
+    const list = document.getElementById('release-list');
+    const skeleton = document.getElementById('rel-skeleton');
+    if (!status || !list) return;
+    let cached: { etag?: string; at?: number } = {};
+    try { cached = JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { cached = {}; }
+    if (cached.at && Date.now() - cached.at < TTL) return;
+
+    skeleton?.removeAttribute('hidden');
+    try {
+      const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
+      if (cached.etag) headers['If-None-Match'] = cached.etag;
+      const res = await fetch(API, { headers });
+      const etag = res.headers.get('etag') ?? cached.etag;
+      localStorage.setItem(KEY, JSON.stringify({ etag, at: Date.now() }));
+      if (res.status === 304) return;
+      if (!res.ok) return;
+      const releases = normalizeReleases(await res.json());
+      if (!releases.length) return;
+      list.innerHTML = releases.map((r, i) => releaseHtml(r, i === 0)).join('');
+      status.textContent = `${releases.length} releases, latest ${releases[0].tag_name}. Refreshed from GitHub just now; the next check is in six hours.`;
+    } catch {
+      /* Offline or blocked: the built page stands. */
+    } finally {
+      skeleton?.setAttribute('hidden', '');
+    }
+  };
+
+  document.addEventListener('astro:page-load', check);
+  check();
+</script>

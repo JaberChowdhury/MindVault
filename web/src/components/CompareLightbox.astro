@@ -1,0 +1,21 @@
+---
+import Icon from './Icon.astro';
+import '../styles/compare.css';
+/* One per page that uses ThemeCompare. The divider works inside too. */
+---
+<dialog class="compare-lightbox" id="compare-lightbox" aria-label="Screenshot, enlarged">
+  <div class="lb-stage"></div>
+  <div class="lb-bar">
+    <p class="lb-caption"></p>
+    <span class="lb-count fig"></span>
+    <button class="lb-btn" type="button" data-lb-prev aria-label="Previous screenshot"><Icon name="chevron-left" size={20} /></button>
+    <button class="lb-btn" type="button" data-lb-next aria-label="Next screenshot"><Icon name="chevron-right" size={20} /></button>
+    <button class="lb-btn" type="button" data-lb-close aria-label="Close"><Icon name="close" size={20} /></button>
+  </div>
+</dialog>
+
+<script>
+  import { bindCompares } from '../scripts/compare';
+  document.addEventListener('astro:page-load', bindCompares);
+  bindCompares();
+</script>

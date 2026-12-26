@@ -1,0 +1,62 @@
+/* Before/after theme divider + lightbox, Coral material.
+   Cotton sheet frame, coral handle, ink labels. Motion is the drag
+   itself; nothing animates on its own. */
+
+.compare{position:relative;border-radius:4px;overflow:hidden;background:var(--color-paper-2);
+  aspect-ratio:16/10;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.compare img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.compare .layer-light{clip-path:inset(0 calc(100% - var(--split,50%)) 0 0)}
+.compare .skeleton-layer{position:absolute;inset:0;display:grid;place-content:center;gap:var(--space-sm);
+  padding:var(--space-xl);background-color:var(--color-paper-2);
+  background-image:linear-gradient(100deg,var(--color-paper-2) 40%,var(--color-cotton) 55%,var(--color-paper-2) 70%);
+  background-size:220% 100%;animation:skeleton-sweep 1.4s var(--ease-out) infinite;transition:opacity 240ms var(--ease-out)}
+.compare .skeleton-layer span{display:block;height:16px;border-radius:4px;background:var(--color-paper-3)}
+.compare .skeleton-layer span:nth-child(1){width:min(420px,70vw)}
+.compare .skeleton-layer span:nth-child(2){width:min(300px,52vw)}
+.compare .skeleton-layer span:nth-child(3){width:min(360px,60vw)}
+.compare.is-loaded .skeleton-layer{opacity:0;pointer-events:none}
+
+.compare .divider{position:absolute;top:0;bottom:0;left:var(--split,50%);width:2px;margin-left:-1px;
+  background:var(--color-accent);box-shadow:0 0 0 1px oklch(var(--deep) / 0.18)}
+.compare .handle{position:absolute;top:50%;left:var(--split,50%);transform:translate(-50%,-50%);
+  width:44px;height:44px;border-radius:999px;border:0;cursor:ew-resize;padding:0;
+  display:grid;place-content:center;color:var(--color-accent-ink);
+  background:var(--color-accent);box-shadow:var(--cast-stock),inset 0 1px 0 oklch(var(--lit) / 0.55)}
+.compare .handle:hover{transform:translate(-50%,-50%) scale(1.05)}
+.compare .handle:active{transform:translate(-50%,-50%)}
+.compare .handle:focus-visible{outline:2px solid var(--color-focus);outline-offset:3px}
+.compare .side-label{position:absolute;top:var(--space-sm);display:inline-flex;align-items:center;gap:8px;
+  padding:4px 12px;border-radius:999px;font-size:13px;font-weight:600;pointer-events:none;
+  background:var(--color-cotton);color:var(--color-print);box-shadow:var(--edge-stock)}
+.compare .side-label--light{left:var(--space-sm)}
+.compare .side-label--dark{right:var(--space-sm);background:var(--color-board);color:var(--color-board-type)}
+.compare .expand-btn{position:absolute;right:var(--space-sm);top:52px;
+  width:44px;height:44px;border-radius:var(--radius-stock);border:0;cursor:pointer;padding:0;
+  display:grid;place-content:center;color:var(--color-print);
+  background-color:var(--color-cotton);background-image:var(--tex-cotton);
+  box-shadow:var(--edge-stock),var(--cast-stock)}
+.compare .expand-btn:hover{transform:translateY(-1px)}
+
+/* lightbox sheet */
+dialog.compare-lightbox{border:0;padding:var(--space-sm);background:var(--color-cotton);
+  background-image:var(--tex-cotton);border-radius:var(--radius-stock);
+  width:min(1500px,96vw);box-shadow:var(--cast-stock-lift);color:var(--color-print)}
+dialog.compare-lightbox::backdrop{background:oklch(var(--deep) / 0.72)}
+.compare-lightbox .lb-bar{display:flex;align-items:center;gap:var(--space-md);
+  padding:var(--space-sm) var(--space-xs) var(--space-xs)}
+.compare-lightbox .lb-caption{margin:0;color:var(--color-muted);font-size:15px;flex:1;min-width:0}
+.compare-lightbox .lb-count{color:var(--color-muted);font-size:14px}
+.compare-lightbox .lb-btn{width:44px;height:44px;border-radius:var(--radius-stock);border:0;cursor:pointer;
+  display:grid;place-content:center;padding:0;color:var(--color-print);
+  background-color:var(--color-cotton);background-image:var(--tex-cotton);
+  box-shadow:var(--edge-stock),var(--cast-stock)}
+.compare-lightbox .lb-btn:hover{transform:translateY(-1px)}
+.compare-lightbox .lb-btn:disabled{opacity:.45;cursor:default;transform:none}
+
+@media(prefers-reduced-motion:reduce){
+  .compare .skeleton-layer{animation:none;transition:none}
+  .compare .handle:hover,.compare .expand-btn:hover,.compare-lightbox .lb-btn:hover{transform:translate(-50%,-50%)}
+  .compare .expand-btn:hover,.compare-lightbox .lb-btn:hover{transform:none}
+}
+
+.ledger h3 .icon,.feature-row h2 .icon{color:var(--color-accent-2);margin-right:8px}

@@ -1,0 +1,43 @@
+---
+import { IMG } from '../data';
+import Icon from './Icon.astro';
+import '../styles/compare.css';
+
+/* Light/dark pair with a draggable divider. Files follow the CDN naming
+   <name>-light.webp and <name>-dark.webp, captured from the real app in
+   DBDelve Light and DBDelve Dark. */
+interface Props {
+  name: string;
+  alt: string;
+  caption?: string;
+  eager?: boolean;
+  split?: number;
+}
+const { name, alt, caption = alt, eager = false, split = 50 } = Astro.props;
+---
+<div class="compare" data-compare data-caption={caption} data-split={split}
+  style={`--split:${split}%`} aria-label={`${alt}. Drag to compare light and dark themes.`}>
+  <div class="skeleton-layer" aria-hidden="true"><span></span><span></span><span></span></div>
+  <img class="layer-dark" src={`${IMG}/${name}-dark.webp`} alt={`${alt}, dark theme`}
+    width="1600" height="1000" loading={eager ? 'eager' : 'lazy'}
+    fetchpriority={eager ? 'high' : undefined} draggable="false" />
+  <img class="layer-light" src={`${IMG}/${name}-light.webp`} alt={`${alt}, light theme`}
+    width="1600" height="1000" loading={eager ? 'eager' : 'lazy'} draggable="false" />
+  <span class="side-label side-label--light"><Icon name="sun" size={14} />Light</span>
+  <span class="side-label side-label--dark"><Icon name="moon" size={14} />Dark</span>
+  <div class="divider" aria-hidden="true"></div>
+  <button class="handle" type="button" role="slider" aria-label="Theme divider"
+    aria-valuemin="0" aria-valuemax="100" aria-valuenow={split}
+    aria-valuetext={`${split} percent light theme`}>
+    <Icon name="grip" size={20} />
+  </button>
+  <button class="expand-btn" type="button" aria-label={`Enlarge: ${caption}`}>
+    <Icon name="expand" size={18} />
+  </button>
+</div>
+
+<script>
+  import { bindCompares } from '../scripts/compare';
+  document.addEventListener('astro:page-load', bindCompares);
+  bindCompares();
+</script>

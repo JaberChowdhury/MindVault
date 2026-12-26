@@ -1,6 +1,13 @@
 ---
 import Base from '../layouts/Base.astro';
+import '../styles/releases.css';
 import { gh } from '../data';
+import { getReleases } from '../lib/releases-server';
+import { assetGroupsHtml, formatDate } from '../lib/releases';
+import Icon from '../components/Icon.astro';
+
+const { releases } = await getReleases();
+const latest = releases[0];
 const faqs = [
   ['Is my vault locked in?', 'No. A vault is a folder of plain .md files with YAML frontmatter. Delete MindVault and your notes are untouched. They open in Obsidian, VS Code, or any text editor.'],
   ['Does it phone home?', 'No account, no telemetry by default, and it works fully offline. The only network features are ones you turn on: LAN sync between your paired devices, and update checks against GitHub Releases.'],
@@ -18,26 +25,43 @@ const faqs = [
 
   <section id="install" class="tight">
     <div class="install-grid">
-      <div class="cmd" data-reveal>
-        <h3>Linux</h3>
+      <div class="cmd" data-reveal data-os-cmd="linux">
+        <h3><Icon name="linux" size={20} /> Linux</h3>
         <div class="line"><code>curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh</code><button class="btn btn--card btn--small" data-copy type="button">Copy</button></div>
       </div>
-      <div class="cmd" data-reveal>
-        <h3>Windows, in PowerShell</h3>
+      <div class="cmd" data-reveal data-os-cmd="windows">
+        <h3><Icon name="windows" size={20} /> Windows, in PowerShell</h3>
         <div class="line"><code>irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex</code><button class="btn btn--card btn--small" data-copy type="button">Copy</button></div>
       </div>
     </div>
-    <p class="ledger-note">Manual downloads live on <a href={`${gh}/releases`}>GitHub Releases</a>: Linux tar, deb, AppImage and rpm, Windows zip and setup. The Windows installer is per user, needs no admin, and only takes the .md association if you tick it. From source, <code>cargo run --release -p markdown-editor</code> with Rust 1.90 or newer.</p>
+    <p class="ledger-note">Prefer files? Every file in the latest release is listed below. From source, <code>cargo run --release -p markdown-editor</code> with Rust 1.90 or newer.</p>
+  </section>
+
+  <section id="files">
+    <h2>Files in {latest?.tag_name}</h2>
+    <p class="sub">Released {latest ? formatDate(latest.published_at) : ''}. Pick your system; the recommended file for it comes first. Verify against SHA256SUMS after downloading.</p>
+    <div class="os-picker" style="margin-top:var(--space-lg)">
+      <div class="groove" role="tablist" aria-label="Operating system" id="os-groove">
+        <button type="button" role="tab" aria-selected="false" data-os-choice="linux"><Icon name="linux" size={16} /> Linux</button>
+        <button type="button" role="tab" aria-selected="false" data-os-choice="windows"><Icon name="windows" size={16} /> Windows</button>
+        <button type="button" role="tab" aria-selected="true" data-os-choice="all"><Icon name="layers" size={16} /> All files</button>
+      </div>
+      <p class="os-note" id="os-note">Showing every file.</p>
+    </div>
+    <div class="asset-groups" id="asset-groups">
+      {latest && <Fragment set:html={assetGroupsHtml(latest)} />}
+    </div>
+    <p class="ledger-note">Older versions, changelogs and download counts are on the <a href="/releases/">releases page</a>. The Windows installer is per user, needs no admin, and only takes the .md association if you tick it.</p>
   </section>
 
   <section id="status">
     <h2>Status, as it stands</h2>
     <ul class="status">
-      <li><strong>Early.</strong> v0.0.8 is the current desktop release. The author daily-drives it, but expect rough edges and keep backups of important vaults.</li>
+      <li><strong>Early.</strong> {latest?.tag_name} is the current desktop release. The author daily-drives it, but expect rough edges and keep backups of important vaults.</li>
       <li><strong>Linux and Windows are the reliable downloads.</strong> macOS archives have lagged in recent releases, and there is no Flatpak yet. There is no Android build.</li>
       <li><strong>Unsigned builds.</strong> Windows is not code-signed and macOS is not notarized, so your OS may warn once. Every release ships SHA256SUMS.</li>
       <li><strong>No mobile app.</strong> A port was tried, it was not good enough, and it is parked.</li>
-      <li>Progress in the open: <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>the roadmap, 236 of 242</a>, and the <a href={`${gh}/releases`}>release notes</a>.</li>
+      <li>Progress in the open: <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>the roadmap, 236 of 242</a>, and the <a href="/releases/">release notes</a>.</li>
     </ul>
   </section>
 
@@ -49,3 +73,76 @@ const faqs = [
   </section>
 </main>
 </Base>
+
+<script>
+  /* Auto-select the visitor's OS, manual override always available.
+     Detection order: userAgentData platform, then platform/UA strings.
+     No-JS visitors simply see every file, unhighlighted. */
+  const applyOs = (choice: string, detected: string | null) => {
+    const note = document.getElementById('os-note');
+    const container = document.getElementById('asset-groups');
+    if (!container) return;
+    document.querySelectorAll('[data-os-choice]').forEach((b) => {
+      b.setAttribute('aria-selected', String((b as HTMLElement).dataset.osChoice === choice));
+    });
+    const groups = [...container.querySelectorAll<HTMLElement>('[data-os-group]')];
+    groups.forEach((g) => {
+      const os = g.dataset.osGroup;
+      g.classList.toggle('is-detected', choice !== 'all' && os === choice);
+      g.classList.toggle('is-dimmed', choice !== 'all' && os !== choice && os !== 'checksums');
+      g.style.order = choice !== 'all' && os === choice ? '-1' : '';
+    });
+    document.querySelectorAll<HTMLElement>('[data-os-cmd]').forEach((el) => {
+      el.style.order = choice !== 'all' && el.dataset.osCmd === choice ? '-1' : '';
+      el.style.outline = choice !== 'all' && el.dataset.osCmd === choice
+        ? '2px solid var(--color-accent)' : '';
+      el.style.outlineOffset = '3px';
+    });
+    if (!note) return;
+    const label = choice === 'linux' ? 'Linux' : choice === 'windows' ? 'Windows' : null;
+    if (choice === 'all') {
+      note.textContent = detected === 'macos'
+        ? 'You look like macOS. There is no macOS build in the latest release, so every file is shown.'
+        : detected === 'mobile'
+          ? 'You look like a phone or tablet. There is no mobile app yet, so every desktop file is shown.'
+          : 'Showing every file.';
+    } else {
+      note.textContent = detected === choice
+        ? `Detected ${label}. Its recommended file is first; pick All files to see the rest.`
+        : `Showing ${label} first.`;
+    }
+  };
+
+  const detectOs = async (): Promise<string | null> => {
+    const nav = navigator as Navigator & {
+      userAgentData?: { platform?: string; getHighEntropyValues?: (h: string[]) => Promise<{ platform?: string }> };
+    };
+    let platform = nav.userAgentData?.platform ?? '';
+    try {
+      const high = await nav.userAgentData?.getHighEntropyValues?.(['platform']);
+      if (high?.platform) platform = high.platform;
+    } catch { /* fall through to UA */ }
+    const hay = `${platform} ${navigator.platform ?? ''} ${navigator.userAgent}`.toLowerCase();
+    if (/android|iphone|ipad|ipod/.test(hay)) return 'mobile';
+    if (hay.includes('win')) return 'windows';
+    if (hay.includes('mac')) return 'macos';
+    if (hay.includes('linux') || hay.includes('x11')) return 'linux';
+    return null;
+  };
+
+  const bindOs = async () => {
+    const groove = document.getElementById('os-groove');
+    if (!groove || groove.dataset.bound) return;
+    groove.dataset.bound = '1';
+    const detected = await detectOs();
+    if (detected === 'linux' || detected === 'windows') applyOs(detected, detected);
+    else applyOs('all', detected);
+    groove.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-os-choice]');
+      if (button?.dataset.osChoice) applyOs(button.dataset.osChoice, detected);
+    });
+  };
+
+  document.addEventListener('astro:page-load', bindOs);
+  bindOs();
+</script>

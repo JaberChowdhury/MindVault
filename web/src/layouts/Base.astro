@@ -2,10 +2,12 @@
 import '../styles/global.css';
 import { ClientRouter } from 'astro:transitions';
 import { gh, IMG } from '../data';
+import Icon from '../components/Icon.astro';
 const { title, description, current } = Astro.props;
 const links = [
   ['features', 'Features', '/features/'],
   ['benchmark', 'Benchmark', '/benchmark/'],
+  ['releases', 'Releases', '/releases/'],
   ['download', 'Download', '/download/'],
 ];
 ---
@@ -32,7 +34,7 @@ const links = [
   <button class="menu-btn" id="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
   <nav id="site-nav">
     {links.map(([id, label, href]) => (
-      <a href={href} aria-current={current === id ? 'page' : undefined}>{label}</a>
+      <a href={href} aria-current={current === id ? 'page' : undefined}>{id === 'releases' && <Icon name="tag" size={15} />}{id === 'download' && <Icon name="download" size={15} />} {label}</a>
     ))}
     <a href={gh}>GitHub</a>
     <a class="btn btn--card btn--small" href="/download/">Install</a>
@@ -57,8 +59,8 @@ const links = [
 <footer><div class="wrap row">
   <span>MindVault is MIT licensed. It is not affiliated with Obsidian.</span>
   <nav>
-    <a href="/features/">Features</a><a href="/benchmark/">Benchmark</a><a href="/download/">Download</a>
-    <a href={`${gh}/releases`}>Changelog</a><a href={`${gh}/tree/main/docs`}>Docs</a>
+    <a href="/features/">Features</a><a href="/benchmark/">Benchmark</a><a href="/releases/">Releases</a><a href="/download/">Download</a>
+    <a href={`${gh}/tree/main/docs`}>Docs</a>
     <a href={gh}>GitHub</a><a href={`${gh}/issues`}>Issues</a>
   </nav>
 </div></footer>
@@ -132,8 +134,8 @@ const links = [
     };
     document.addEventListener('click', (e) => {
       const t = e.target.closest?.('.sheet-img img, .hero-sheet img');
-      if (!t) return;
-      items = [...document.querySelectorAll('.sheet-img img, .hero-sheet img')];
+      if (!t || t.closest('[data-compare]')) return; /* divider sheets use CompareLightbox */
+      items = [...document.querySelectorAll('.sheet-img img, .hero-sheet img')].filter((i) => !i.closest('[data-compare]'));
       opener = t;
       dlg.showModal();
       show(items.indexOf(t));
