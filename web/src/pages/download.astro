@@ -38,8 +38,8 @@ const faqs = [
   </section>
 
   <section id="files">
-    <h2>Files in {latest?.tag_name}</h2>
-    <p class="sub">Released {latest ? formatDate(latest.published_at) : ''}. Pick your system; the recommended file for it comes first. Verify against SHA256SUMS after downloading.</p>
+    <h2 id="files-heading">Files in {latest?.tag_name}</h2>
+    <p class="sub" id="files-sub">Released {latest ? formatDate(latest.published_at) : ''}. Pick your system; the recommended file for it comes first. Verify against SHA256SUMS after downloading.</p>
     <div class="os-picker" style="margin-top:var(--space-lg)">
       <div class="groove" role="tablist" aria-label="Operating system" id="os-groove">
         <button type="button" role="tab" aria-selected="false" data-os-choice="linux"><Icon name="linux" size={16} /> Linux</button>
@@ -57,7 +57,7 @@ const faqs = [
   <section id="status">
     <h2>Status, as it stands</h2>
     <ul class="status">
-      <li><strong>Early.</strong> {latest?.tag_name} is the current desktop release. The author daily-drives it, but expect rough edges and keep backups of important vaults.</li>
+      <li><strong>Early.</strong> <span data-latest-tag>{latest?.tag_name}</span> is the current desktop release. The author daily-drives it, but expect rough edges and keep backups of important vaults.</li>
       <li><strong>Linux and Windows are the reliable downloads.</strong> macOS archives have lagged in recent releases, and there is no Flatpak yet. There is no Android build.</li>
       <li><strong>Unsigned builds.</strong> Windows is not code-signed and macOS is not notarized, so your OS may warn once. Every release ships SHA256SUMS.</li>
       <li><strong>No mobile app.</strong> A port was tried, it was not good enough, and it is parked.</li>
@@ -78,7 +78,9 @@ const faqs = [
   /* Auto-select the visitor's OS, manual override always available.
      Detection order: userAgentData platform, then platform/UA strings.
      No-JS visitors simply see every file, unhighlighted. */
+  let currentChoice = 'all'; let currentDetected: string | null = null;
   const applyOs = (choice: string, detected: string | null) => {
+    currentChoice = choice; currentDetected = detected;
     const note = document.getElementById('os-note');
     const container = document.getElementById('asset-groups');
     if (!container) return;
@@ -143,6 +145,25 @@ const faqs = [
     });
   };
 
-  document.addEventListener('astro:page-load', bindOs);
+  /* Auto-update: newer release renders here with no redeploy/manual edit. */
+  const bindRefresh = async () => {
+    const { refreshReleases } = await import('../lib/releases-client');
+    const { assetGroupsHtml, formatDate } = await import('../lib/releases');
+    await refreshReleases((releases) => {
+      const latest = releases[0];
+      if (!latest) return;
+      const heading = document.getElementById('files-heading');
+      const sub = document.getElementById('files-sub');
+      const groups = document.getElementById('asset-groups');
+      if (heading) heading.textContent = `Files in ${latest.tag_name}`;
+      if (sub) sub.textContent = `Released ${formatDate(latest.published_at)}. Pick your system; the recommended file for it comes first. Verify against SHA256SUMS after downloading.`;
+      if (groups) groups.innerHTML = assetGroupsHtml(latest);
+      document.querySelectorAll('[data-latest-tag]').forEach((el) => { el.textContent = latest.tag_name; });
+      applyOs(currentChoice, currentDetected);
+    });
+  };
+
+  document.addEventListener('astro:page-load', () => { bindOs(); bindRefresh(); });
   bindOs();
+  bindRefresh();
 </script>

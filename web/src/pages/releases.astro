@@ -31,45 +31,21 @@ const latest = releases[0];
 </Base>
 
 <script>
-  /* Rate-limit-friendly refresh. The static page already has the data;
-     this only checks whether GitHub has anything newer, at most once
-     per six hours per browser, using If-None-Match so an unchanged
-     answer (304) does not count against the unauthenticated limit. */
-  import { normalizeReleases, releaseHtml } from '../lib/releases';
-
-  const KEY = 'mindvault-releases-check';
-  const TTL = 6 * 60 * 60 * 1000;
-  const API = 'https://api.github.com/repos/JaberChowdhury/MindVault/releases?per_page=100';
-
+  import { releaseHtml, formatDate } from '../lib/releases';
+  import { refreshReleases } from '../lib/releases-client';
   const check = async () => {
     const status = document.getElementById('rel-status');
     const list = document.getElementById('release-list');
     const skeleton = document.getElementById('rel-skeleton');
-    if (!status || !list) return;
-    let cached: { etag?: string; at?: number } = {};
-    try { cached = JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { cached = {}; }
-    if (cached.at && Date.now() - cached.at < TTL) return;
-
+    if (!status || !list || list.dataset.refreshBound) return;
+    list.dataset.refreshBound = '1';
     skeleton?.removeAttribute('hidden');
-    try {
-      const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
-      if (cached.etag) headers['If-None-Match'] = cached.etag;
-      const res = await fetch(API, { headers });
-      const etag = res.headers.get('etag') ?? cached.etag;
-      localStorage.setItem(KEY, JSON.stringify({ etag, at: Date.now() }));
-      if (res.status === 304) return;
-      if (!res.ok) return;
-      const releases = normalizeReleases(await res.json());
-      if (!releases.length) return;
+    await refreshReleases((releases, fresh) => {
       list.innerHTML = releases.map((r, i) => releaseHtml(r, i === 0)).join('');
-      status.textContent = `${releases.length} releases, latest ${releases[0].tag_name}. Refreshed from GitHub just now; the next check is in six hours.`;
-    } catch {
-      /* Offline or blocked: the built page stands. */
-    } finally {
-      skeleton?.setAttribute('hidden', '');
-    }
+      status.textContent = `${releases.length} releases, latest ${releases[0].tag_name} on ${formatDate(releases[0].published_at)}. ${fresh ? 'Refreshed from GitHub just now; next check in six hours.' : 'Updated automatically; checked at most once every six hours.'}`;
+    });
+    skeleton?.setAttribute('hidden', '');
   };
-
   document.addEventListener('astro:page-load', check);
   check();
 </script>

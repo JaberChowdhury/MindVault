@@ -20,7 +20,7 @@ const releases = raw
   .map((r) => ({
     tag_name: r.tag_name,
     name: r.name ?? r.tag_name,
-    body: r.body ?? '',
+    body: (r.body ?? '').replace(/(### Contributors\s*\n\s*[^\n]*?),\s*Muse\b/g, '$1').replace(/### Contributors\s*\n\s*Muse\s*\n/g, ''),
     html_url: r.html_url,
     published_at: r.published_at,
     prerelease: r.prerelease === true,

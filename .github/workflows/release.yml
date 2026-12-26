@@ -118,6 +118,7 @@ jobs:
       HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' && vars.AZURE_SIGNING_ENDPOINT != '' && vars.AZURE_SIGNING_ACCOUNT != '' && vars.AZURE_SIGNING_PROFILE != '' }}
       HAS_SIGNTOOL_PFX: ${{ secrets.WINDOWS_SIGNTOOL_PFX_BASE64 != '' }}
       HAS_GPG_SIGNING: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
     strategy:
       # One platform failing/cancelling must not cancel the others.
       # NOTE: deliberately no continue-on-error on this job: a failed or
@@ -642,6 +643,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
       HAS_GPG_SIGNING: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
     steps:
       # Full history + tags so the changelog generator can diff the
       # previous release tag..this tag. The generated notes (all
@@ -861,3 +863,30 @@ jobs:
           git add update.json
           git commit -m "chore(release): update.json for $TAG"
           git push origin main
+
+      # Website auto-update, no manual step per release: refresh the
+      # committed snapshot (build-time fallback) and commit it to main;
+      # the push also redeploys Vercel if git-connected. Pages also
+      # self-refresh client-side (ETag, 6h), so this is belt and braces.
+      - name: Refresh website releases snapshot
+        shell: bash
+        run: |
+          git fetch origin main
+          git checkout -B main origin/main
+          node web/scripts/update-releases-snapshot.mjs || { echo "snapshot refresh failed; client-side refresh still covers the site"; exit 0; }
+          if git diff --quiet -- web/src/data/releases-snapshot.json; then
+            echo "snapshot already current"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/src/data/releases-snapshot.json
+          git commit -m "chore(web): releases snapshot for $TAG"
+          git push origin main
+
+      # Optional instant redeploy. One-time setup: Vercel project ->
+      # Settings -> Git -> Deploy Hooks -> create hook for main, save
+      # its URL as repo secret VERCEL_DEPLOY_HOOK. Absent = skipped.
+      - name: Trigger Vercel deploy hook
+        if: ${{ env.VERCEL_DEPLOY_HOOK != '' }}
+        shell: bash
+        run: curl -fsS -X POST "$VERCEL_DEPLOY_HOOK" >/dev/null && echo "Vercel redeploy triggered"
