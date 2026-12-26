@@ -33,7 +33,7 @@ impl Default for FlorilegiumSettings {
             enabled: false,
             seed: 6,
             theme: FlTheme::Species,
-            ink_hex: "#1b3a9c".to_string(),
+            ink_hex: "#2456c4".to_string(),
             density: 1.0,
             margin_mm: 48.0,
             visitors: true,
@@ -51,7 +51,7 @@ impl FlorilegiumSettings {
         Options {
             seed: self.seed,
             theme: self.theme,
-            ink: Paint::from_hex(&self.ink_hex).unwrap_or(Paint::rgb(0.106, 0.227, 0.612)),
+            ink: Paint::from_hex(&self.ink_hex).unwrap_or(Paint::rgb(0.141, 0.337, 0.769)),
             density: self.density,
             visitors: self.visitors,
             shells: self.shells,
@@ -133,7 +133,7 @@ impl FlorilegiumSettings {
 }
 
 const INKS: &[(&str, &str)] = &[
-    ("Delft", "#1b3a9c"),
+    ("Delft", "#2456c4"),
     ("Sepia", "#5b2a1f"),
     ("Copper", "#b85a29"),
     ("Forest", "#1f5c3a"),
@@ -202,12 +202,152 @@ pub fn overlay_pdf(
         };
         let shapes = florilegium::grow_page(&opts, &ctx, margin, text_for_grow);
         let mut content = shapes_to_pdf(&shapes, page_h, margin);
+        // Text-aware fill: where the page's content ends well above
+        // the foot (last page especially), the garden grows into
+        // the free region below the text, full width, like the
+        // upstream \\florilegiumtextend.
+        if let Some(bottom) = content_bottom_pt(doc, *page_id, page_h) {
+            let top = bottom + 16.0;
+            let foot = page_h - 38.0;
+            if foot - top >= 100.0 {
+                let fill = Rect::new(
+                    (left_margin_pt - 16.0).max(margin.right() - 16.0),
+                    top,
+                    page_w - left_margin_pt - 20.0,
+                    foot - top,
+                );
+                let fill_shapes = florilegium::grow_fill(&opts, &ctx, fill);
+                content.push_str(&shapes_to_pdf(&fill_shapes, page_h, fill));
+            }
+        }
         if index == 0 && settings.decorated_initial {
             if let Some(letter) = initial {
                 content.push_str(&initial_letter_ops(letter, initial_rect, page_h, opts.ink));
             }
         }
         append_page_content(doc, *page_id, content);
+    }
+}
+
+/// Lowest painted content on a page, points from the top: text
+/// baselines (+descender), painted path bounds and XObject boxes,
+/// tracking CTM and text state. Footer-zone marks (page numbers,
+/// y < 50pt from the foot) are ignored so they don't block fill.
+fn content_bottom_pt(doc: &lopdf::Document, page_id: lopdf::ObjectId, page_h: f32) -> Option<f32> {
+    let content = doc.get_page_content(page_id);
+    if content.is_empty() {
+        return None;
+    }
+    let parsed = lopdf::content::Content::decode(&content).ok()?;
+    let num = |o: &lopdf::Object| -> f32 {
+        match o {
+            lopdf::Object::Integer(v) => *v as f32,
+            lopdf::Object::Real(v) => *v as f32,
+            _ => 0.0,
+        }
+    };
+    // CTM as [a b c d e f]; point -> (a*x + c*y + e, b*x + d*y + f)
+    type Mat = [f32; 6];
+    let mul = |m: Mat, n: Mat| -> Mat {
+        [
+            m[0] * n[0] + m[1] * n[2],
+            m[0] * n[1] + m[1] * n[3],
+            m[2] * n[0] + m[3] * n[2],
+            m[2] * n[1] + m[3] * n[3],
+            m[4] * n[0] + m[5] * n[2] + n[4],
+            m[4] * n[1] + m[5] * n[3] + n[5],
+        ]
+    };
+    let apply = |m: Mat, x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+    let mut ctm: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut stack: Vec<Mat> = Vec::new();
+    let (mut tx, mut ty, mut leading, mut font_size) = (0.0f32, 0.0f32, 0.0f32, 11.0f32);
+    let mut path_min_y = f32::INFINITY;
+    let mut lowest = f32::INFINITY; // PDF coords: smaller = lower
+    let mut note = |y_pdf: f32, lowest: &mut f32| {
+        if y_pdf >= 50.0 && y_pdf < *lowest {
+            *lowest = y_pdf;
+        }
+    };
+    for op in &parsed.operations {
+        let a = &op.operands;
+        match op.operator.as_str() {
+            "q" => stack.push(ctm),
+            "Q" => {
+                if let Some(m) = stack.pop() {
+                    ctm = m;
+                }
+            }
+            "cm" if a.len() >= 6 => {
+                let m = [num(&a[0]), num(&a[1]), num(&a[2]), num(&a[3]), num(&a[4]), num(&a[5])];
+                ctm = mul(m, ctm);
+            }
+            "BT" => {
+                tx = 0.0;
+                ty = 0.0;
+            }
+            "Td" | "TD" if a.len() >= 2 => {
+                tx += num(&a[0]);
+                ty += num(&a[1]);
+                if op.operator == "TD" {
+                    leading = -num(&a[1]);
+                }
+            }
+            "Tm" if a.len() >= 6 => {
+                tx = num(&a[4]);
+                ty = num(&a[5]);
+            }
+            "TL" if !a.is_empty() => leading = num(&a[0]),
+            "T*" => ty -= leading,
+            "Tf" if a.len() >= 2 => font_size = num(&a[1]),
+            "Tj" | "TJ" | "'" | "\"" => {
+                let (_, y) = apply(ctm, tx, ty);
+                note(y - font_size * 0.3, &mut lowest);
+            }
+            "m" | "l" if a.len() >= 2 => {
+                let (_, y) = apply(ctm, num(&a[0]), num(&a[1]));
+                path_min_y = path_min_y.min(y);
+            }
+            "c" if a.len() >= 6 => {
+                for i in [1, 3, 5] {
+                    let (_, y) = apply(ctm, num(&a[i - 1]), num(&a[i]));
+                    path_min_y = path_min_y.min(y);
+                }
+            }
+            "v" | "y" if a.len() >= 4 => {
+                for i in [1, 3] {
+                    let (_, y) = apply(ctm, num(&a[i - 1]), num(&a[i]));
+                    path_min_y = path_min_y.min(y);
+                }
+            }
+            "re" if a.len() >= 4 => {
+                // Skip page-size backgrounds/clips.
+                if num(&a[2]).abs() < page_h && num(&a[3]).abs() < page_h * 0.9 {
+                    let (_, y1) = apply(ctm, num(&a[0]), num(&a[1]));
+                    let (_, y2) = apply(ctm, num(&a[0]), num(&a[1]) + num(&a[3]));
+                    path_min_y = path_min_y.min(y1.min(y2));
+                }
+            }
+            "f" | "f*" | "B" | "B*" | "b" | "b*" | "S" | "s" => {
+                if path_min_y.is_finite() {
+                    note(path_min_y, &mut lowest);
+                }
+                path_min_y = f32::INFINITY;
+            }
+            "n" | "W" | "W*" => path_min_y = f32::INFINITY,
+            "Do" => {
+                for (x, y) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                    let (_, py) = apply(ctm, x, y);
+                    note(py, &mut lowest);
+                }
+            }
+            _ => {}
+        }
+    }
+    if lowest.is_finite() {
+        Some(page_h - lowest)
+    } else {
+        None
     }
 }
 
@@ -252,12 +392,13 @@ fn shapes_to_pdf(shapes: &[Shape], page_h: f32, clip: Rect) -> String {
             out.push_str(&format!("/{} gs\n", alpha_name(alpha)));
             current_alpha = alpha;
         }
-        if shape.fill.is_some() {
-            out.push_str(&format!("{:.3} {:.3} {:.3} rg\n", paint.r, paint.g, paint.b));
-        } else {
+        if let Some(f) = shape.fill {
+            out.push_str(&format!("{:.3} {:.3} {:.3} rg\n", f.r, f.g, f.b));
+        }
+        if let Some(st) = shape.stroke {
             out.push_str(&format!(
                 "{:.3} {:.3} {:.3} RG {:.2} w\n",
-                paint.r, paint.g, paint.b, shape.width
+                st.r, st.g, st.b, shape.width
             ));
         }
         for seg in &shape.path {
@@ -276,7 +417,7 @@ fn shapes_to_pdf(shapes: &[Shape], page_h: f32, clip: Rect) -> String {
                 Seg::Close => out.push_str("h\n"),
             }
         }
-        out.push_str(if shape.fill.is_some() { "f\n" } else { "S\n" });
+        out.push_str(match (shape.fill.is_some(), shape.stroke.is_some()) { (true, true) => "B\n", (true, false) => "f\n", _ => "S\n" });
     }
     out.push_str("Q\n");
     out
