@@ -37,7 +37,8 @@ use crate::periodic::{self, Period};
 use crate::quick_capture::{self, CapturePosition};
 use crate::save;
 use crate::templates;
-use crate::todo_format::{self, TodoBoard};
+use crate::todo_format::{self, TodoBoard, TodoCard};
+use crate::todo_v2;
 use crate::vault_config::{self, VaultState};
 use crate::vault_index::{IndexedNote, VaultIndex};
 
@@ -400,7 +401,10 @@ fn dispatch(
         ),
         "export" => (&["format", "output"], &["force"]),
         "list" => (&["tag"], &[]),
-        "todo" => (&["output"], &["md", "force"]),
+        "todo" => (
+            &["output", "from", "assignee", "due", "blocked-by"],
+            &["md", "force"],
+        ),
         "mobile" => (&["port", "bind", "token"], &[]),
         "publish" => (
             &["output", "folder", "theme", "title", "port"],
@@ -2231,7 +2235,8 @@ fn cmd_todo(
 ) -> CliResult<i32> {
     let Some(action) = parsed.positional.first().map(String::as_str) else {
         return Err(usage(
-            "todo needs a subcommand: list, add, move, done, export or new".to_string(),
+            "todo needs a subcommand: list, add, move, done, export, new, template or import"
+                .to_string(),
         ));
     };
     let rest = &parsed.positional[1..];
@@ -2259,16 +2264,7 @@ fn cmd_todo(
                         .collect();
                     let _ = writeln!(out, "\n{} ({})", column.title, cards.len());
                     for card in cards {
-                        let mut meta = String::new();
-                        if !card.priority.is_none() {
-                            meta.push_str(&format!(" !{}", card.priority.as_str()));
-                        }
-                        if let Some(due) = &card.due {
-                            meta.push_str(&format!(" due {due}"));
-                        }
-                        for label in &card.labels {
-                            meta.push_str(&format!(" #{label}"));
-                        }
+                        let meta = todo_card_meta(&board, card);
                         let _ = writeln!(out, "  [{}] {}{meta}", card.id, card.title);
                     }
                 }
@@ -2281,33 +2277,14 @@ fn cmd_todo(
         }
         "new" => {
             let file = todo_file_arg(rest, "new <file> [title...]")?;
-            let path = if Path::new(file).is_absolute() {
-                PathBuf::from(file)
-            } else {
-                context.cwd.join(file)
-            };
-            if path.exists() {
-                return Err(fail(format!(
-                    "todo board already exists: {}",
-                    path.display()
-                )));
-            }
+            let path = todo_new_path(context, file, false)?;
             let title = if rest.len() > 1 {
                 rest[1..].join(" ")
             } else {
-                path.file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Untitled".to_string())
+                todo_title_for_new_path(&path)
             };
             let board = TodoBoard::new(&title);
-            if let Some(parent) = path.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    fail(format!("could not create {}: {error}", parent.display()))
-                })?;
-            }
-            save_todo(&path, &board)?;
+            write_new_todo(&path, &board)?;
             if parsed.json {
                 print_json(
                     out,
@@ -2316,6 +2293,106 @@ fn cmd_todo(
             } else {
                 let _ = writeln!(out, "Created {} ({title})", path.display());
             }
+            Ok(EXIT_OK)
+        }
+        "template" => {
+            // Bare `todo template` lists the templates on offer.
+            if rest.is_empty() {
+                if parsed.json {
+                    let templates: Vec<_> = todo_v2::template_names()
+                        .iter()
+                        .map(|(name, description)| {
+                            serde_json::json!({"name": name, "description": description})
+                        })
+                        .collect();
+                    print_json(out, &serde_json::json!(templates));
+                } else {
+                    for (name, description) in todo_v2::template_names() {
+                        let _ = writeln!(out, "{name} — {description}");
+                    }
+                }
+                return Ok(EXIT_OK);
+            }
+            if rest.len() < 2 {
+                return Err(usage(format!(
+                    "todo template needs <file> <name> (templates: {})",
+                    todo_template_name_list()
+                )));
+            }
+            let name = rest[1..].join(" ");
+            let Some((canonical, _)) = todo_v2::template_names()
+                .iter()
+                .find(|(template, _)| template.eq_ignore_ascii_case(name.trim()))
+            else {
+                return Err(usage(format!(
+                    "unknown todo template '{name}' (templates: {})",
+                    todo_template_name_list()
+                )));
+            };
+            let path = todo_new_path(context, &rest[0], parsed.has("force"))?;
+            let title = todo_title_for_new_path(&path);
+            let board = todo_v2::template_board(canonical, &title, &todo_now(context));
+            write_new_todo(&path, &board)?;
+            print_created_todo(out, parsed, &path, &board, Some(("template", canonical)));
+            Ok(EXIT_OK)
+        }
+        "import" => {
+            if rest.len() != 2 {
+                return Err(usage(
+                    "todo import needs <file> --from trello|obsidian <source>".to_string(),
+                ));
+            }
+            let from = match parsed.value("from") {
+                None => {
+                    return Err(usage(
+                        "todo import needs --from trello|obsidian".to_string(),
+                    ));
+                }
+                Some(value) => match value.to_ascii_lowercase().as_str() {
+                    "trello" => "trello",
+                    "obsidian" | "obsidian-kanban" | "kanban" => "obsidian",
+                    other => {
+                        return Err(usage(format!(
+                            "--from must be trello or obsidian, got '{other}'"
+                        )));
+                    }
+                },
+            };
+            let source = &rest[1];
+            let contents = if source == "-" {
+                context.read_stdin()?
+            } else {
+                let source_path = if Path::new(source).is_absolute() {
+                    PathBuf::from(source)
+                } else {
+                    context.cwd.join(source)
+                };
+                std::fs::read_to_string(&source_path).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        fail(format!(
+                            "import source not found: {}",
+                            source_path.display()
+                        ))
+                    } else {
+                        fail(format!("could not read {}: {error}", source_path.display()))
+                    }
+                })?
+            };
+            let path = todo_new_path(context, &rest[0], parsed.has("force"))?;
+            let now = todo_now(context);
+            // Parse before writing anything: a bad source leaves
+            // no half-created board behind.
+            let board = match from {
+                "trello" => todo_v2::import_trello(&contents, &now),
+                _ => todo_v2::import_obsidian_kanban(
+                    &contents,
+                    &todo_title_for_new_path(&path),
+                    &now,
+                ),
+            }
+            .map_err(fail)?;
+            write_new_todo(&path, &board)?;
+            print_created_todo(out, parsed, &path, &board, Some(("from", from)));
             Ok(EXIT_OK)
         }
         "add" => {
@@ -2327,10 +2404,42 @@ fn cmd_todo(
             let (path, mut board) = load_todo(context, parsed, &rest[0])?;
             let column_id = resolve_todo_column(&board, &rest[1])?;
             let title = rest[2..].join(" ");
+            // Validate the optional v2 fields before adding, so a
+            // bad --due/--blocked-by leaves the board untouched.
+            let due = match parsed.value("due") {
+                None => None,
+                Some(value) if NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok() => {
+                    Some(value.to_string())
+                }
+                Some(value) => {
+                    return Err(usage(format!("--due must be YYYY-MM-DD, got '{value}'")));
+                }
+            };
+            let assignee = parsed
+                .value("assignee")
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string);
+            let mut blocked_by = Vec::new();
+            if let Some(value) = parsed.value("blocked-by") {
+                for reference in value.split(',').map(str::trim).filter(|r| !r.is_empty()) {
+                    let blocker = resolve_todo_card(&board, reference)?;
+                    if !blocked_by.contains(&blocker) {
+                        blocked_by.push(blocker);
+                    }
+                }
+            }
             let now = todo_now(context);
             let Some(card_id) = board.add_card(&column_id, &title, &now) else {
                 return Err(fail(format!("column not found: {}", rest[1])));
             };
+            if due.is_some() || assignee.is_some() || !blocked_by.is_empty() {
+                board.update_card(&card_id, &now, |card| {
+                    card.due = due.clone();
+                    card.assignee = assignee.clone();
+                    card.blocked_by = blocked_by.clone();
+                });
+            }
             save_todo(&path, &board)?;
             let column_title = board
                 .column(&column_id)
@@ -2339,10 +2448,14 @@ fn cmd_todo(
             if parsed.json {
                 print_json(
                     out,
-                    &serde_json::json!({"file": path.display().to_string(), "id": card_id, "title": title, "column_id": column_id, "column": column_title}),
+                    &serde_json::json!({"file": path.display().to_string(), "id": card_id, "title": title, "column_id": column_id, "column": column_title, "assignee": assignee, "due": due, "blocked_by": blocked_by}),
                 );
             } else {
-                let _ = writeln!(out, "Added [{card_id}] {title} to {column_title}");
+                let meta = board
+                    .card(&card_id)
+                    .map(|card| todo_card_meta(&board, card))
+                    .unwrap_or_default();
+                let _ = writeln!(out, "Added [{card_id}] {title} to {column_title}{meta}");
             }
             Ok(EXIT_OK)
         }
@@ -2450,7 +2563,7 @@ fn cmd_todo(
             Ok(EXIT_OK)
         }
         other => Err(usage(format!(
-            "unknown todo subcommand '{other}' (list, add, move, done, export, new)"
+            "unknown todo subcommand '{other}' (list, add, move, done, export, new, template, import)"
         ))),
     }
 }
@@ -2516,6 +2629,118 @@ fn load_todo(context: &Context, parsed: &Parsed, file: &str) -> CliResult<(PathB
 fn save_todo(path: &Path, board: &TodoBoard) -> CliResult<()> {
     save::atomic_write_bytes(path, &board.to_bytes())
         .map_err(|error| fail(format!("could not write {}: {error}", path.display())))
+}
+
+/// Destination path for a board being created (`new`/`template`/
+/// `import`): cwd-relative, refusing to clobber unless forced.
+fn todo_new_path(context: &Context, file: &str, force: bool) -> CliResult<PathBuf> {
+    let path = if Path::new(file).is_absolute() {
+        PathBuf::from(file)
+    } else {
+        context.cwd.join(file)
+    };
+    if path.exists() && !force {
+        return Err(fail(format!(
+            "todo board already exists: {}",
+            path.display()
+        )));
+    }
+    Ok(path)
+}
+
+fn todo_title_for_new_path(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Untitled".to_string())
+}
+
+/// Write a freshly created board, making parent folders first.
+fn write_new_todo(path: &Path, board: &TodoBoard) -> CliResult<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| fail(format!("could not create {}: {error}", parent.display())))?;
+    }
+    save_todo(path, board)
+}
+
+fn todo_template_name_list() -> String {
+    todo_v2::template_names()
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `Created …` line / JSON for `template` and `import`.
+fn print_created_todo(
+    out: &mut dyn Write,
+    parsed: &Parsed,
+    path: &Path,
+    board: &TodoBoard,
+    origin: Option<(&str, &str)>,
+) {
+    let columns: Vec<&str> = board
+        .columns
+        .iter()
+        .map(|column| column.title.as_str())
+        .collect();
+    if parsed.json {
+        let mut value = serde_json::json!({
+            "file": path.display().to_string(),
+            "title": board.title,
+            "created": true,
+            "columns": columns,
+            "cards": board.cards.len(),
+        });
+        if let Some((key, origin)) = origin {
+            value[key] = serde_json::json!(origin);
+        }
+        print_json(out, &value);
+    } else {
+        let origin = origin
+            .map(|(key, value)| match key {
+                "template" => format!(" from template {value}"),
+                _ => format!(" (imported from {value})"),
+            })
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "Created {} ({}){origin}: {} columns, {} cards",
+            path.display(),
+            board.title,
+            columns.len(),
+            board.cards.len()
+        );
+    }
+}
+
+/// Trailing card metadata for text output: ` !high due … @name
+/// #label blocked by [id] Title`. Only still-open blockers show.
+fn todo_card_meta(board: &TodoBoard, card: &TodoCard) -> String {
+    let mut meta = String::new();
+    if !card.priority.is_none() {
+        meta.push_str(&format!(" !{}", card.priority.as_str()));
+    }
+    if let Some(due) = &card.due {
+        meta.push_str(&format!(" due {due}"));
+    }
+    if let Some(assignee) = &card.assignee {
+        meta.push_str(&format!(" @{assignee}"));
+    }
+    for label in &card.labels {
+        meta.push_str(&format!(" #{label}"));
+    }
+    let blockers = todo_v2::open_blockers(board, card);
+    if !blockers.is_empty() {
+        let names: Vec<String> = blockers
+            .iter()
+            .map(|blocker| format!("[{}] {}", blocker.id, blocker.title))
+            .collect();
+        meta.push_str(&format!(" blocked by {}", names.join(", ")));
+    }
+    meta
 }
 
 /// Column by exact id, exact title (any case), or unique substring.
@@ -2608,10 +2833,15 @@ fn print_todo_card(
     if parsed.json {
         print_json(
             out,
-            &serde_json::json!({"file": path.display().to_string(), "id": card.id, "title": card.title, "column_id": card.column_id, "column": column_title, "completed": card.completed}),
+            &serde_json::json!({"file": path.display().to_string(), "id": card.id, "title": card.title, "column_id": card.column_id, "column": column_title, "completed": card.completed, "assignee": card.assignee, "due": card.due, "blocked_by": card.blocked_by}),
         );
     } else {
-        let _ = writeln!(out, "{verb} [{}] {} → {column_title}", card.id, card.title);
+        let meta = todo_card_meta(board, card);
+        let _ = writeln!(
+            out,
+            "{verb} [{}] {} → {column_title}{meta}",
+            card.id, card.title
+        );
     }
 }
 
@@ -2887,7 +3117,8 @@ COMMANDS:
     backlinks <note>     List notes linking to a note
     stats                Vault totals (notes, tags, links, words)
     todo <sub> <file>    Inspect/edit a .todo board (list/add/move/
-                         done/export/new; see 'mindvault todo --help')
+                         done/export/new/template/import; see
+                         'mindvault todo --help')
     mobile               Serve the mobile PWA companion on your LAN
     publish [notes...]   Publish a static site (folder/selection/all)
     uri <mindvault://…>  Parse a URI; --register installs the Linux handler
@@ -2921,6 +3152,8 @@ EXAMPLES:
     mindvault todo list Board.todo
     mindvault todo add Board.todo Todo \"Write the release notes\"
     mindvault todo done Board.todo \"Write the release notes\"
+    mindvault todo template Sprint.todo Sprint
+    mindvault todo import Board.todo --from trello trello.json
 ";
 
 fn command_help(command: &str) -> &'static str {
@@ -3186,7 +3419,12 @@ mindvault todo — inspect and edit a .todo board file
 USAGE:
     mindvault todo list <file> [--json]
     mindvault todo new <file> [title...] [--json]
-    mindvault todo add <file> <column> <title...> [--json]
+    mindvault todo template [<file> <name...>] [--force] [--json]
+    mindvault todo import <file> --from trello|obsidian <source>
+                          [--force] [--json]
+    mindvault todo add <file> <column> <title...> [--assignee <name>]
+                       [--due YYYY-MM-DD] [--blocked-by <card>[,<card>]]
+                       [--json]
     mindvault todo move <file> <card-id-or-title...> <column> [--json]
     mindvault todo done <file> <card-id-or-title...> [--json]
     mindvault todo export <file> [--md] [--output <file>] [--force]
@@ -3199,10 +3437,23 @@ stamps its completion time. 'export' prints the board as JSON
 (the file format itself), or as markdown with --md. Writes are
 atomic; unknown fields in the file are preserved.
 
+'template' with no arguments lists the board templates (Sprint,
+Personal, Content, Study, Bug triage); with a file and a template
+name it creates that board. 'import' creates a board from a Trello
+JSON export or an Obsidian Kanban markdown file ('-' reads stdin).
+Both refuse to overwrite an existing board without --force. Card
+listings show priority, due date, @assignee, #labels and any
+still-open blockers.
+
 OPTIONS:
+    --from <src>   Import source format: trello or obsidian
+    --assignee <n> Assignee for the added card
+    --due <date>   Due date for the added card (YYYY-MM-DD)
+    --blocked-by   Card(s) blocking the added card (id or title,
+                   comma-separated)
     --md           Export as markdown instead of JSON
     --output <f>   Export to a file ('-' = stdout, the default)
-    --force        Overwrite an existing --output file
+    --force        Overwrite an existing --output/board file
     --json         Machine-readable result (list: the board JSON)
     --vault <path> Vault directory (fallback for relative files)
 "
@@ -4032,5 +4283,249 @@ mod tests {
             run_cli(&ctx, &["capture", "--note", "Release.TODO", "hi"]).0,
             EXIT_USAGE
         );
+    }
+
+    #[test]
+    fn todo_template_import_and_card_meta() {
+        let dir = TempDir::new("todo-v2");
+        let ctx = context(&dir.0);
+
+        // Bare `template` lists; unknown / incomplete is usage.
+        let (code, out, _) = run_cli(&ctx, &["todo", "template"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("Sprint"), "{out}");
+        assert!(out.contains("Bug triage"), "{out}");
+        let (code, out, _) = run_cli(&ctx, &["todo", "template", "--json"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        let templates: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(templates.as_array().unwrap().len(), 5);
+        assert_eq!(run_cli(&ctx, &["todo", "template", "X.todo"]).0, EXIT_USAGE);
+        let (code, _, err) = run_cli(&ctx, &["todo", "template", "X.todo", "Nope"]);
+        assert_eq!(code, EXIT_USAGE);
+        assert!(err.contains("Sprint"), "{err}");
+        assert!(!dir.0.join("X.todo").exists());
+
+        // Template creates the board (name case-insensitive,
+        // multi-word names joined); clobber refused, --force ok.
+        let (code, out, err) = run_cli(
+            &ctx,
+            &["todo", "template", "Sprint.todo", "sprint", "--json"],
+        );
+        assert_eq!(code, EXIT_OK, "{err}");
+        let created: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(created["template"], "Sprint");
+        assert_eq!(created["title"], "Sprint");
+        assert_eq!(created["columns"][0], "Backlog");
+        let board: serde_json::Value = serde_json::from_str(&dir.read("Sprint.todo")).unwrap();
+        assert_eq!(board["columns"].as_array().unwrap().len(), 4);
+        assert!(board["columns"][1]["wip_limit"].is_number(), "{board}");
+        assert_eq!(
+            run_cli(&ctx, &["todo", "template", "Sprint.todo", "Personal"]).0,
+            EXIT_ERROR
+        );
+        let (code, out, _) = run_cli(&ctx, &["todo", "template", "Bugs.todo", "Bug", "triage"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("from template Bug triage"), "{out}");
+        let (code, _, _) = run_cli(
+            &ctx,
+            &["todo", "template", "Sprint.todo", "Personal", "--force"],
+        );
+        assert_eq!(code, EXIT_OK);
+        let board: serde_json::Value = serde_json::from_str(&dir.read("Sprint.todo")).unwrap();
+        assert_eq!(board["columns"][0]["title"], "Today");
+
+        // Trello import: lists/cards/labels/due/member carried over.
+        dir.write(
+            "trello.json",
+            r#"{"name":"Roadmap","lists":[{"id":"l1","name":"Todo"},{"id":"l2","name":"Done"}],
+                "members":[{"id":"m1","fullName":"MD Rahman"}],
+                "cards":[{"idList":"l1","name":"Ship it","desc":"notes",
+                           "due":"2027-01-05T00:00:00.000Z",
+                           "labels":[{"name":"release"}],"idMembers":["m1"]}]}"#,
+        );
+        assert_eq!(
+            run_cli(&ctx, &["todo", "import", "T.todo", "trello.json"]).0,
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &["todo", "import", "T.todo", "--from", "asana", "trello.json"]
+            )
+            .0,
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &[
+                    "todo",
+                    "import",
+                    "T.todo",
+                    "--from",
+                    "trello",
+                    "missing.json"
+                ]
+            )
+            .0,
+            EXIT_ERROR
+        );
+        let (code, out, err) = run_cli(
+            &ctx,
+            &[
+                "todo",
+                "import",
+                "T.todo",
+                "--from",
+                "trello",
+                "trello.json",
+                "--json",
+            ],
+        );
+        assert_eq!(code, EXIT_OK, "{err}");
+        let imported: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(imported["from"], "trello");
+        assert_eq!(imported["title"], "Roadmap");
+        assert_eq!(imported["cards"], 1);
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &[
+                    "todo",
+                    "import",
+                    "T.todo",
+                    "--from",
+                    "trello",
+                    "trello.json"
+                ]
+            )
+            .0,
+            EXIT_ERROR
+        );
+        let (code, out, _) = run_cli(&ctx, &["todo", "list", "T.todo"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("Ship it"), "{out}");
+        assert!(out.contains("due 2027-01-05"), "{out}");
+        assert!(out.contains("@MD Rahman"), "{out}");
+        assert!(out.contains("#release"), "{out}");
+
+        // Obsidian Kanban import; bad source leaves no board behind.
+        dir.write(
+            "kanban.md",
+            "## Todo\n\n- [ ] Write docs @{2027-01-06} #docs\n\n## Done\n\n- [x] Shipped\n",
+        );
+        let (code, out, err) = run_cli(
+            &ctx,
+            &[
+                "todo",
+                "import",
+                "K.todo",
+                "--from",
+                "obsidian",
+                "kanban.md",
+            ],
+        );
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert!(out.contains("imported from obsidian"), "{out}");
+        let board: serde_json::Value = serde_json::from_str(&dir.read("K.todo")).unwrap();
+        assert_eq!(board["title"], "K");
+        assert_eq!(board["cards"][0]["title"], "Write docs");
+        assert_eq!(board["cards"][0]["due"], "2027-01-06");
+        assert_eq!(board["cards"][0]["labels"][0], "docs");
+        dir.write("bad.json", "{not json");
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &["todo", "import", "Bad.todo", "--from", "trello", "bad.json"]
+            )
+            .0,
+            EXIT_ERROR
+        );
+        assert!(!dir.0.join("Bad.todo").exists());
+
+        // add --assignee/--due/--blocked-by: JSON + list meta,
+        // invalid values rejected without adding the card.
+        let (code, out, _) = run_cli(&ctx, &["todo", "new", "Meta.todo"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        let (code, out, err) = run_cli(
+            &ctx,
+            &["todo", "add", "Meta.todo", "Todo", "Blocker", "--json"],
+        );
+        assert_eq!(code, EXIT_OK, "{err}");
+        let blocker: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let blocker_id = blocker["id"].as_str().unwrap().to_string();
+        assert!(blocker["assignee"].is_null(), "{blocker}");
+        assert_eq!(blocker["blocked_by"].as_array().unwrap().len(), 0);
+        let (code, out, err) = run_cli(
+            &ctx,
+            &[
+                "todo",
+                "add",
+                "Meta.todo",
+                "Todo",
+                "Dependent",
+                "--assignee",
+                "MD",
+                "--due",
+                "2027-01-07",
+                "--blocked-by",
+                &blocker_id,
+                "--json",
+            ],
+        );
+        assert_eq!(code, EXIT_OK, "{err}");
+        let added: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(added["assignee"], "MD");
+        assert_eq!(added["due"], "2027-01-07");
+        assert_eq!(added["blocked_by"][0], blocker_id);
+        let (code, out, _) = run_cli(&ctx, &["todo", "list", "Meta.todo"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("Dependent due 2027-01-07 @MD"), "{out}");
+        assert!(
+            out.contains(&format!("blocked by [{blocker_id}] Blocker")),
+            "{out}"
+        );
+        // Completing the blocker clears the blocked note.
+        assert_eq!(
+            run_cli(&ctx, &["todo", "done", "Meta.todo", &blocker_id]).0,
+            EXIT_OK
+        );
+        let (_, out, _) = run_cli(&ctx, &["todo", "list", "Meta.todo"]);
+        assert!(!out.contains("blocked by"), "{out}");
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &[
+                    "todo",
+                    "add",
+                    "Meta.todo",
+                    "Todo",
+                    "Bad due",
+                    "--due",
+                    "soon"
+                ]
+            )
+            .0,
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &[
+                    "todo",
+                    "add",
+                    "Meta.todo",
+                    "Todo",
+                    "Ghost blocked",
+                    "--blocked-by",
+                    "ghost",
+                ]
+            )
+            .0,
+            EXIT_ERROR
+        );
+        let (_, out, _) = run_cli(&ctx, &["todo", "list", "Meta.todo"]);
+        assert!(!out.contains("Bad due"), "{out}");
+        assert!(!out.contains("Ghost blocked"), "{out}");
     }
 }
