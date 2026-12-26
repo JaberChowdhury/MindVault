@@ -188,7 +188,11 @@ impl WatermarkSettings {
             self.rotation_deg,
             self.opacity,
             self.color_hex,
-            if self.layout == MarkLayout::Tile { 1 } else { 0 },
+            if self.layout == MarkLayout::Tile {
+                1
+            } else {
+                0
+            },
             esc(&self.file_path),
             self.file_scale_pct,
             self.all_pages as u8,
@@ -412,7 +416,10 @@ impl BackgroundPreset {
         }
     }
     fn from_id(s: &str) -> Self {
-        Self::ALL.into_iter().find(|p| p.id() == s).unwrap_or(Self::None)
+        Self::ALL
+            .into_iter()
+            .find(|p| p.id() == s)
+            .unwrap_or(Self::None)
     }
 }
 
@@ -533,7 +540,10 @@ fn media_box(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<(f32, f3
             _ => None,
         }
     };
-    Some((num(arr.get(2)?)? - num(arr.first()?)?, num(arr.get(3)?)? - num(arr.get(1)?)?))
+    Some((
+        num(arr.get(2)?)? - num(arr.first()?)?,
+        num(arr.get(3)?)? - num(arr.get(1)?)?,
+    ))
 }
 
 /// Escape text for a PDF literal string (WinAnsi-ish: latin-1 as
@@ -609,8 +619,7 @@ fn prepare_file(
     }
     let flate = |data: &[u8]| -> Option<Vec<u8>> {
         use std::io::Write as _;
-        let mut enc =
-            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         enc.write_all(data).ok()?;
         enc.finish().ok()
     };
@@ -716,10 +725,7 @@ fn add_page_stream(
             font.set("Type", lopdf::Object::Name(b"Font".to_vec()));
             font.set("Subtype", lopdf::Object::Name(b"Type1".to_vec()));
             font.set("BaseFont", lopdf::Object::Name(base.as_bytes().to_vec()));
-            font.set(
-                "Encoding",
-                lopdf::Object::Name(b"WinAnsiEncoding".to_vec()),
-            );
+            font.set("Encoding", lopdf::Object::Name(b"WinAnsiEncoding".to_vec()));
             dict.set(*name, lopdf::Object::Dictionary(font));
         }
         resources.set("Font", lopdf::Object::Dictionary(dict));
@@ -1012,7 +1018,13 @@ fn watermark_ops(
     out
 }
 
-fn page_number_ops(pn: &PageNumberSettings, page_w: f32, page_h: f32, number: u32, last: u32) -> String {
+fn page_number_ops(
+    pn: &PageNumberSettings,
+    page_w: f32,
+    page_h: f32,
+    number: u32,
+    last: u32,
+) -> String {
     let text = pn.format.render(number, last);
     let (r, g, b) = parse_hex(&pn.color_hex);
     let w = MarkFont::Helvetica.text_width(&text, pn.size_pt);
@@ -1023,9 +1035,9 @@ fn page_number_ops(pn: &PageNumberSettings, page_w: f32, page_h: f32, number: u3
         PageNumPosition::BottomRight | PageNumPosition::TopRight => page_w - margin - w,
     };
     let y = match pn.position {
-        PageNumPosition::BottomLeft | PageNumPosition::BottomCenter | PageNumPosition::BottomRight => {
-            margin
-        }
+        PageNumPosition::BottomLeft
+        | PageNumPosition::BottomCenter
+        | PageNumPosition::BottomRight => margin,
         _ => page_h - margin,
     };
     format!(
@@ -1657,10 +1669,16 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
             .child(text);
         el = match pn.position {
             PageNumPosition::BottomLeft => el.left(px(12.0)).bottom(px(10.0)),
-            PageNumPosition::BottomCenter => el.left(px(0.0)).right(px(0.0)).bottom(px(10.0)).text_center(),
+            PageNumPosition::BottomCenter => el
+                .left(px(0.0))
+                .right(px(0.0))
+                .bottom(px(10.0))
+                .text_center(),
             PageNumPosition::BottomRight => el.right(px(12.0)).bottom(px(10.0)),
             PageNumPosition::TopLeft => el.left(px(12.0)).top(px(10.0)),
-            PageNumPosition::TopCenter => el.left(px(0.0)).right(px(0.0)).top(px(10.0)).text_center(),
+            PageNumPosition::TopCenter => {
+                el.left(px(0.0)).right(px(0.0)).top(px(10.0)).text_center()
+            }
             PageNumPosition::TopRight => el.right(px(12.0)).top(px(10.0)),
         };
         paper = paper.child(el);
@@ -1704,15 +1722,13 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             cx,
         ));
     if bg.preset == BackgroundPreset::MinimalTint {
-        bg_card = bg_card
-            .child(note(theme, "Tint colour"))
-            .child(swatches(
-                theme,
-                &bg.color_hex,
-                "bg-swatch",
-                |s, hex| s.background.color_hex = hex,
-                cx,
-            ));
+        bg_card = bg_card.child(note(theme, "Tint colour")).child(swatches(
+            theme,
+            &bg.color_hex,
+            "bg-swatch",
+            |s, hex| s.background.color_hex = hex,
+            cx,
+        ));
     }
     if bg.preset == BackgroundPreset::Custom {
         let mut fit_row = gpui::div().flex().flex_wrap().gap(px(6.0));
@@ -1731,7 +1747,13 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
                 stack::row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(pick_file_button(theme, "Choose image / SVG…", "bg", "background", cx))
+                    .child(pick_file_button(
+                        theme,
+                        "Choose image / SVG…",
+                        "bg",
+                        "background",
+                        cx,
+                    ))
                     .child(note(theme, &file_name(&bg.file_path))),
             )
             .child(fit_row);
@@ -1807,7 +1829,13 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
                     stack::row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(pick_file_button(theme, "Choose file…", "wm", "watermark", cx))
+                        .child(pick_file_button(
+                            theme,
+                            "Choose file…",
+                            "wm",
+                            "watermark",
+                            cx,
+                        ))
                         .child(note(theme, &file_name(&wm.file_path))),
                 )
                 .child(slider(
