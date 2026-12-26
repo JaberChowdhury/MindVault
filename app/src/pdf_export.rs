@@ -4011,10 +4011,19 @@ mod tests {
         let first = doc.get_page_content(pages[0]);
         let first_text = String::from_utf8_lossy(&first);
         assert!(first_text.contains("DRAFT"), "watermark text missing");
-        assert!(
-            first_text.find("DRAFT").unwrap() < first_text.len() / 2,
-            "watermark should be in the prepended stream"
-        );
+        // The prepended background+watermark stream precedes the
+        // document content stream in the Contents array.
+        let dict = doc.get_dictionary(pages[0]).expect("page dict");
+        let contents = dict.get(b"Contents").expect("contents").as_array().expect("array");
+        assert!(contents.len() >= 2, "expected prepended stream");
+        let first_id = contents[0].as_reference().expect("stream ref");
+        let stream = doc.get_object(first_id).expect("stream");
+        let lopdf::Object::Stream(stream) = stream else {
+            panic!("first contents entry is not a stream");
+        };
+        let under = String::from_utf8_lossy(&stream.decompressed_content().expect("inflate"));
+        assert!(under.contains("DRAFT"), "watermark not in first stream");
+        let _ = &first_text;
         if pages.len() > 1 {
             let second = doc.get_page_content(pages[1]);
             let second_text = String::from_utf8_lossy(&second);

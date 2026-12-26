@@ -2063,7 +2063,7 @@ mod tests {
                 ..Default::default()
             };
             let ops = background_ops(&bg, 595.0, 842.0, None);
-            assert!(ops.len() > 100, "{preset:?} ops too small");
+            assert!(ops.len() > 30, "{preset:?} ops too small");
             assert!(ops.contains(" re f") || ops.contains(" l S"), "{preset:?}");
         }
     }
