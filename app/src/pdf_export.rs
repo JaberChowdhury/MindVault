@@ -99,6 +99,7 @@ pub enum PdfTab {
     Style,
     Document,
     Layout,
+    Florilegium,
     Batch,
 }
 
@@ -108,6 +109,7 @@ impl PdfTab {
             PdfTab::Style => "Style",
             PdfTab::Document => "Document",
             PdfTab::Layout => "Layout",
+            PdfTab::Florilegium => "Florilegium",
             PdfTab::Batch => "Batch / Book",
         }
     }
@@ -116,7 +118,8 @@ impl PdfTab {
             PdfTab::Style => 0,
             PdfTab::Document => 1,
             PdfTab::Layout => 2,
-            PdfTab::Batch => 3,
+            PdfTab::Florilegium => 3,
+            PdfTab::Batch => 4,
         }
     }
 }
@@ -138,6 +141,7 @@ pub struct PdfExportState {
     pub progress_label: String,
     pub font_filter: String,
     pub batch: crate::pdf_batch::BatchState,
+    pub florilegium: crate::pdf_florilegium::FlorilegiumSettings,
     pub picking_body_font: bool,
     pub picking_code_font: bool,
     /// Set by the dialog's explicit "Save as…" button: only then
@@ -213,6 +217,7 @@ impl PdfExportState {
             progress_label: String::new(),
             font_filter: String::new(),
             batch: crate::pdf_batch::BatchState::default(),
+            florilegium: crate::pdf_florilegium::FlorilegiumSettings::default(),
             picking_body_font: false,
             picking_code_font: false,
             save_as_next: false,
@@ -1142,11 +1147,34 @@ fn fix_metadata(doc: &mut lopdf::Document) {
 
 /// Swap every tagged placeholder XObject for its real content. On any
 /// failure the original bytes are returned: a JPEG diagram beats no PDF.
-fn post_process_pdf(bytes: Vec<u8>, replacements: &[Replacement]) -> Vec<u8> {
+/// Florilegium overlay inputs for [`post_process_pdf`].
+pub struct FlOverlay {
+    pub settings: crate::pdf_florilegium::FlorilegiumSettings,
+    pub left_margin_pt: f32,
+    pub top_margin_pt: f32,
+    pub headings: Vec<String>,
+    pub initial: Option<char>,
+}
+
+fn post_process_pdf(
+    bytes: Vec<u8>,
+    replacements: &[Replacement],
+    florilegium: Option<&FlOverlay>,
+) -> Vec<u8> {
     let Ok(mut doc) = lopdf::Document::load_mem(&bytes) else {
         return bytes;
     };
     fix_metadata(&mut doc);
+    if let Some(fl) = florilegium {
+        crate::pdf_florilegium::overlay_pdf(
+            &mut doc,
+            &fl.settings,
+            fl.left_margin_pt,
+            fl.top_margin_pt,
+            &fl.headings,
+            fl.initial,
+        );
+    }
     // Find tagged placeholders first (immutable pass), then replace.
     let mut tagged: Vec<(lopdf::ObjectId, usize)> = Vec::new();
     for (id, obj) in doc.objects.iter() {
@@ -2241,6 +2269,8 @@ pub struct PdfExportOptions {
     pub margins_mm: (f32, f32, f32, f32),
     /// Note folder, for resolving relative image/embed paths.
     pub base_dir: Option<PathBuf>,
+    /// Florilegium margin garden (None = plain margins).
+    pub florilegium: Option<crate::pdf_florilegium::FlorilegiumSettings>,
 }
 
 impl Default for PdfExportOptions {
@@ -2260,6 +2290,7 @@ impl Default for PdfExportOptions {
             line_height: 1.5,
             margins_mm: (22.6, 22.6, 22.6, 22.6),
             base_dir: None,
+            florilegium: None,
         }
     }
 }
@@ -2315,6 +2346,11 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
         opts.author.clone()
     };
     let (mt, mr, mb, ml) = opts.margins_mm;
+    // Florilegium: the garden strip becomes the left margin.
+    let ml = match &opts.florilegium {
+        Some(fl) if fl.enabled => ml.max(fl.margin_mm),
+        _ => ml,
+    };
     let toml = build_config_toml(
         opts.theme,
         opts.page_size,
@@ -2406,7 +2442,17 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
             std::fs::remove_file(temp),
         );
     }
-    result.map(|bytes| post_process_pdf(bytes, &replacements))
+    let overlay = opts.florilegium.as_ref().filter(|fl| fl.enabled).map(|fl| {
+        let (headings, initial) = crate::pdf_florilegium::headings_and_initial(markdown);
+        FlOverlay {
+            settings: fl.clone(),
+            left_margin_pt: ml * 2.835,
+            top_margin_pt: mt * 2.835,
+            headings,
+            initial,
+        }
+    });
+    result.map(|bytes| post_process_pdf(bytes, &replacements, overlay.as_ref()))
 }
 
 pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Context<NotesApp>) {
@@ -2452,6 +2498,14 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
     let mr = parse_f32(&field_value(&state.margin_right, cx), 22.6);
     let mb = parse_f32(&field_value(&state.margin_bottom, cx), 22.6);
     let ml = parse_f32(&field_value(&state.margin_left, cx), 22.6);
+    let florilegium = state.florilegium.clone();
+    // Florilegium: the garden strip becomes the left margin.
+    let ml = if florilegium.enabled {
+        ml.max(florilegium.margin_mm)
+    } else {
+        ml
+    };
+    let (fl_headings, fl_initial) = crate::pdf_florilegium::headings_and_initial(&markdown);
 
     let dir = note_path
         .as_ref()
@@ -2670,7 +2724,20 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                     let fonts = font_config(&body_font, &code_font);
                     markdown2pdf::parse_into_bytes_with_style(markdown, style, Some(&fonts))
                         .map_err(|e| e.to_string())
-                        .map(|bytes| post_process_pdf(bytes, &replacements))
+                        .map(|bytes| {
+                            let overlay = if florilegium.enabled {
+                                Some(FlOverlay {
+                                    settings: florilegium.clone(),
+                                    left_margin_pt: ml * 2.835,
+                                    top_margin_pt: mt * 2.835,
+                                    headings: fl_headings.clone(),
+                                    initial: fl_initial,
+                                })
+                            } else {
+                                None
+                            };
+                            post_process_pdf(bytes, &replacements, overlay.as_ref())
+                        })
                 })();
                 // Temp diagram files are no longer needed after parsing.
                 for temp in temps {
@@ -3471,6 +3538,10 @@ pub fn render(
         ),
         PdfTab::Document => ("Document", "Set document metadata and table of contents."),
         PdfTab::Layout => ("Layout", "Adjust typography and page margins."),
+        PdfTab::Florilegium => (
+            "Florilegium",
+            "Procedural Delft-blue margins, grown from a seed into every page.",
+        ),
         PdfTab::Batch => (
             "Batch / Book",
             "Export a folder or the whole vault — separate PDFs, or one book with a contents page.",
@@ -3673,6 +3744,13 @@ pub fn render(
         ))
         .child(nav_item(
             theme,
+            PdfTab::Florilegium,
+            active_tab == PdfTab::Florilegium,
+            ui::icons::glyph::Flower2,
+            cx,
+        ))
+        .child(nav_item(
+            theme,
             PdfTab::Batch,
             active_tab == PdfTab::Batch,
             ui::icons::glyph::BookOpen,
@@ -3698,6 +3776,9 @@ pub fn render(
             PdfTab::Style => style_tab.into_any_element(),
             PdfTab::Document => doc_tab.into_any_element(),
             PdfTab::Layout => layout_tab.into_any_element(),
+            PdfTab::Florilegium => {
+                crate::pdf_florilegium::render_tab(&st.florilegium, theme, cx)
+            }
             PdfTab::Batch => crate::pdf_batch::render_batch_tab(app, theme, cx),
         })
         .with_animation(
@@ -3789,6 +3870,31 @@ mod tests {
             .and_then(|id| doc.get_dictionary(id))
             .expect("info dict");
         assert!(info.get(b"Title").is_err());
+    }
+
+    #[test]
+    fn florilegium_export_draws_vector_garden() {
+        let md = "# Garden\n\nFirst paragraph of the note, long enough to wrap a little on the page beside the margin garden.\n\n## Section\n\nMore text follows here.\n";
+        let plain = export_markdown_to_pdf(md, &PdfExportOptions::default()).expect("plain");
+        let mut opts = PdfExportOptions::default();
+        let mut fl = crate::pdf_florilegium::FlorilegiumSettings::default();
+        fl.enabled = true;
+        fl.tracery = true;
+        fl.decorated_initial = true;
+        opts.florilegium = Some(fl);
+        let bytes = export_markdown_to_pdf(md, &opts).expect("florilegium export");
+        assert!(bytes.starts_with(b"%PDF"));
+        assert!(
+            bytes.len() > plain.len() + 10_000,
+            "garden should add vector content: {} vs {}",
+            bytes.len(),
+            plain.len()
+        );
+        let doc = lopdf::Document::load_mem(&bytes).expect("parse pdf");
+        assert_eq!(doc.get_pages().len(), 1);
+        // ExtGState alpha resources present (watercolor washes).
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("FlGS"), "alpha states missing");
     }
 
     #[test]

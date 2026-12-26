@@ -18,6 +18,7 @@ members = [
     "crates/bezel",
     "crates/diff_view",
     "crates/vault-sync",
+    "crates/florilegium",
     "app",
 ]
 

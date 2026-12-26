@@ -268,6 +268,7 @@ fn options_for(base: &PdfExportOptions, note: &BatchNote) -> PdfExportOptions {
         line_height: base.line_height,
         margins_mm: base.margins_mm,
         base_dir: note.base_dir.clone(),
+        florilegium: base.florilegium.clone(),
     }
 }
 
@@ -546,6 +547,7 @@ pub(crate) fn dialog_options(state: &PdfExportState, cx: &Context<NotesApp>) -> 
             parse(&state.margin_left, 22.6),
         ),
         base_dir: None,
+        florilegium: Some(state.florilegium.clone()),
     }
 }
 

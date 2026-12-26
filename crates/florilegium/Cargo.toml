@@ -1,0 +1,31 @@
+[package]
+name = "florilegium"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Procedural Delft-blue page margins (Rust port of kevinraymond/florilegium, MIT): genome-sampled plants, visitors, shells and Gothic tracery grown into free page space as vector paths"
+rust-version = "1.85"
+
+[lib]
+name = "florilegium"
+path = "src/lib.rs"
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "warn"
+dead_code = "warn"
+unused_imports = "warn"
+unused_variables = "warn"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "allow", priority = -1 }
+dbg_macro = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+too_many_arguments = "allow"

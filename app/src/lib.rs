@@ -59,6 +59,7 @@ mod obsidian_import;
 mod organise;
 pub mod pdf_batch;
 pub mod pdf_export;
+pub mod pdf_florilegium;
 mod pdf_text;
 pub mod pdf_viewer;
 pub mod perf;
