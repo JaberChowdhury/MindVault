@@ -398,7 +398,7 @@ impl BackgroundPreset {
             Self::Custom => "Custom image / SVG",
         }
     }
-    fn id(self) -> &'static str {
+    pub(crate) fn id(self) -> &'static str {
         match self {
             Self::None => "none",
             Self::PaperTexture => "paper",
@@ -1566,32 +1566,28 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
                             v
                         }
                     };
-                    let esc = wm
-                        .text
-                        .replace('&', "&amp;")
-                        .replace('<', "&lt;")
-                        .replace('>', "&gt;");
-                    let mut texts = String::new();
+                    // gpui has no rotated div text; the preview
+                    // shows text/size/opacity/placement, rotation
+                    // applies in the exported PDF.
                     for (cx, cy) in centers {
-                        texts.push_str(&format!(
-                            "<text x='{cx:.0}' y='{cy:.0}' font-size='{size:.0}' font-weight='700' font-family='sans-serif' text-anchor='middle' dominant-baseline='middle' fill='rgb({},{},{})' fill-opacity='{:.2}' transform='rotate({:.1} {cx:.0} {cy:.0})'>{esc}</text>",
-                            (r * 255.0) as u32,
-                            (g * 255.0) as u32,
-                            (b * 255.0) as u32,
-                            wm.opacity.clamp(0.0, 1.0),
-                            -wm.rotation_deg,
-                        ));
+                        paper = paper.child(
+                            gpui::div()
+                                .absolute()
+                                .left(px(cx - pw / 2.0))
+                                .top(px(cy - size / 2.0))
+                                .w(px(pw))
+                                .text_center()
+                                .text_size(px(size))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(gpui::rgba(
+                                    ((r * 255.0) as u32) << 24
+                                        | ((g * 255.0) as u32) << 16
+                                        | ((b * 255.0) as u32) << 8
+                                        | (wm.opacity.clamp(0.18, 1.0) * 255.0) as u32,
+                                ))
+                                .child(wm.text.clone()),
+                        );
                     }
-                    let svg = format!(
-                        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {pw:.0} {ph:.0}'>{texts}</svg>"
-                    );
-                    paper = paper.child(
-                        gpui::svg()
-                            .data(svg.as_bytes())
-                            .absolute()
-                            .inset_0()
-                            .size_full(),
-                    );
                 }
             }
             WatermarkKind::Image => {

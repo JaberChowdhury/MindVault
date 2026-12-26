@@ -4369,7 +4369,7 @@ impl NotesApp {
                 .and_then(|s| {
                     crate::pdf_watermark::BackgroundPreset::ALL
                         .into_iter()
-                        .find(|p| p.label().to_lowercase().replace(' ', "-") == s || format!("{p:?}").to_lowercase() == s)
+                        .find(|p| p.id() == s)
                 })
             {
                 this.pdf_export.background.preset = preset;
