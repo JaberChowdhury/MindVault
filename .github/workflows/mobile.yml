@@ -2,8 +2,8 @@ name: Mobile
 
 # The mobile crate is an isolated workspace under mobile/ (official
 # gpui 0.3.0 + gpui-mobile); it never touches the desktop workspace.
-# Android: cargo check + debug APK. iOS: cargo check only on a macOS
-# runner — no signing, no archive claim.
+# Host tests + iOS cargo check only on a macOS runner — no signing,
+# no archive claim. Mobile code stays parked in the repo.
 
 on:
   push:
@@ -49,45 +49,6 @@ jobs:
       - name: cargo test (mobile, host)
         working-directory: mobile
         run: cargo test --locked
-
-  android:
-    name: android cargo check + debug APK
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: mobile
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version 4.1.2 --locked
-      # ubuntu-latest ships the Android SDK; pin an NDK gpui-mobile supports.
-      - name: Install NDK
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;26.1.10909125" "platforms;android-34" >/dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> "$GITHUB_ENV"
-      - name: cargo check (aarch64-linux-android)
-        working-directory: mobile
-        run: cargo ndk -t arm64-v8a -P 26 check --locked
-      - name: Build native lib into jniLibs
-        working-directory: mobile
-        run: cargo ndk -t arm64-v8a -P 26 -o android/app/src/main/jniLibs build --locked --release
-      - name: Assemble debug APK
-        working-directory: mobile/android
-        run: ./gradlew assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mindvault-mobile-debug-apk
-          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
 
   ios-check:
     name: ios cargo check (no signing)

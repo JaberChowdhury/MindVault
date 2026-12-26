@@ -35,6 +35,12 @@ mkdir -p "$STAGE/usr/bin" "$STAGE/usr/share/applications" \
 for bin in markdown-editor mindvault mindvault-mcp; do
     install -m 0755 "$BINDIR/$bin" "$STAGE/usr/bin/$bin"
 done
+# The AppImage desktop entry is a copy of assets/mindvault.desktop
+# (deb/rpm/tarball use the original); refuse to ship a drifted copy.
+cmp -s assets/mindvault.desktop packaging/linux/mindvault.desktop || {
+    echo "error: packaging/linux/mindvault.desktop drifted from assets/mindvault.desktop" >&2
+    exit 1
+}
 install -m 0755 packaging/linux/AppRun "$STAGE/AppRun"
 # AppImage spec: exactly one .desktop at the AppDir root, Icon= matching
 # an icon file at the root, and .DirIcon pointing at it.
@@ -63,6 +69,10 @@ done
 [ -x "$STAGE/AppRun" ] || { echo "error: AppRun not executable" >&2; exit 1; }
 grep -q '^Icon=mindvault$' "$STAGE/mindvault.desktop" \
     || { echo "error: desktop Icon= must be mindvault" >&2; exit 1; }
+grep -q '^Exec=markdown-editor' "$STAGE/mindvault.desktop" \
+    || { echo "error: desktop Exec= must launch markdown-editor" >&2; exit 1; }
+[ -s "$STAGE/mindvault.svg" ] \
+    || { echo "error: AppDir icon mindvault.svg missing/empty" >&2; exit 1; }
 echo "AppDir staged at $STAGE:"
 find "$STAGE" -type f | sort
 

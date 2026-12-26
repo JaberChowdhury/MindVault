@@ -40,7 +40,11 @@ fi
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp "packaging/flatpak/${APP_ID}.desktop" "$STAGE/"
-cp "packaging/flatpak/${APP_ID}.metainfo.xml" "$STAGE/"
+# Metainfo release version/date are rendered per release (a stale
+# hard-coded <release> is exactly what appstream validation flags).
+sed -e "s|__VERSION_PLAIN__|${VERSION#v}|g" \
+    -e "s|__DATE__|$(date +%F)|g" \
+    "packaging/flatpak/${APP_ID}.metainfo.xml" > "$STAGE/${APP_ID}.metainfo.xml"
 MANIFEST="$STAGE/${APP_ID}.yml"
 sed -e "s|__VERSION__|${VERSION}|g" \
     -e "s|__SHA256__|${SHA256}|g" \
@@ -58,6 +62,31 @@ if grep -q '__VERSION__\|__SHA256__' "$MANIFEST"; then
     exit 1
 fi
 echo "Flatpak manifest rendered at $MANIFEST (tarball sha256 $SHA256)"
+
+# Validate what can be validated without flatpak-builder: metainfo is
+# well-formed XML with no leftover placeholders, manifest parses as
+# YAML (when PyYAML exists), desktop Icon matches the app id. Full
+# appstreamcli/flatpak-builder validation still needs a machine with
+# those tools + the freedesktop runtime -- that proof is exactly why
+# Flatpak is opt-in only and not a released format (packaging/README.md).
+grep -q '__VERSION\|__DATE__' "$STAGE/${APP_ID}.metainfo.xml" && {
+    echo "error: unsubstituted placeholder in metainfo" >&2; exit 1; }
+python3 - "$STAGE/${APP_ID}.metainfo.xml" "$MANIFEST" <<'PYEOF'
+import sys, xml.etree.ElementTree as ET
+ET.parse(sys.argv[1])
+try:
+    import yaml
+    yaml.safe_load(open(sys.argv[2]))
+except ImportError:
+    print("note: PyYAML absent, manifest YAML not parsed")
+print("metainfo XML + manifest validation OK")
+PYEOF
+grep -q "^Icon=${APP_ID}$" "$STAGE/${APP_ID}.desktop" || {
+    echo "error: flatpak desktop Icon= must be ${APP_ID}" >&2; exit 1; }
+if command -v appstreamcli >/dev/null 2>&1; then
+    appstreamcli validate --no-net "$STAGE/${APP_ID}.metainfo.xml" || \
+        echo "warning: appstreamcli validation reported issues (see above)" >&2
+fi
 
 if [ "$RENDER_ONLY" -eq 1 ]; then
     echo "render-only: skipping flatpak-builder"
