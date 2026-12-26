@@ -1,13 +1,16 @@
 ---
 import Base from '../layouts/Base.astro';
 import { gh, IMG } from '../data';
+import ThemeCompare from '../components/ThemeCompare.astro';
+import CompareLightbox from '../components/CompareLightbox.astro';
+import Icon from '../components/Icon.astro';
 const groups = [
-  ['Write', 'Block editor, live preview, source and reading view. You pick the default. Wikilinks, embeds, callouts, math, Mermaid and SVG diagrams, footnotes, vim mode, multi-cursor, offline spellcheck, zoom to 500%.'],
-  ['Organise', 'Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned, stacked and grouped tabs, named workspaces, breadcrumb navigation.'],
-  ['Query and plan', 'Dataview DQL, Bases, Kanban, Tasks, Calendar and periodic notes, Canvas, Excalidraw-compatible drawings, and .todo board files. Built in, stored in open formats.'],
-  ['Find', 'Ranked vault search with operators and PDF text, quick switcher over headings and aliases, vault-wide replace with preview, broken-link and orphan reports.'],
-  ['Export', 'Vector PDF, where text, Mermaid and SVG stay crisp. HTML, static site, DOCX and ODT via pandoc, print. Imports from Obsidian, Notion, Evernote, Bear, Roam, Keep and Zotero.'],
-  ['Automate', 'Headless CLI and an MCP server with 55 tools, off by default with per-vault permissions. Git panel, integrated terminal, capability-gated plugin runtime.'],
+  ['Write', 'pen', 'Block editor, live preview, source and reading view. You pick the default. Wikilinks, embeds, callouts, math, Mermaid and SVG diagrams, footnotes, vim mode, multi-cursor, offline spellcheck, zoom to 500%.'],
+  ['Organise', 'layers', 'Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned, stacked and grouped tabs, named workspaces, breadcrumb navigation.'],
+  ['Query and plan', 'board', 'Dataview DQL, Bases, Kanban, Tasks, Calendar and periodic notes, Canvas, Excalidraw-compatible drawings, and .todo board files. Built in, stored in open formats.'],
+  ['Find', 'search', 'Ranked vault search with operators and PDF text, quick switcher over headings and aliases, vault-wide replace with preview, broken-link and orphan reports.'],
+  ['Export', 'file', 'Vector PDF, where text, Mermaid and SVG stay crisp. HTML, static site, DOCX and ODT via pandoc, print. Imports from Obsidian, Notion, Evernote, Bear, Roam, Keep and Zotero.'],
+  ['Automate', 'terminal', 'Headless CLI and an MCP server with 55 tools, off by default with per-vault permissions. Git panel, integrated terminal, capability-gated plugin runtime.'],
 ];
 const themes = [
   ['theme-dbdelve-dark', 'DBDelve Dark'],
@@ -41,14 +44,14 @@ const compare = [
     </div>
     <figure>
       <div class="stock hero-sheet">
-        <img src={`${IMG}/theme-dbdelve-dark.webp`} alt="MindVault editor in a dark theme, showing a welcome note with wikilinks, a callout, checklist and table" width="1600" height="1000" fetchpriority="high" />
+        <ThemeCompare name="hero" eager alt="MindVault editor showing a welcome note with wikilinks, a callout, checklist and table" caption="MindVault editor, DBDelve Light and Dark. Drag the divider." />
         <div class="stock index-card" aria-hidden="true">
           <p>One vault, on disk</p>
           <ul><li>welcome.md</li><li>projects/</li><li>daily/2026-12-26.md</li></ul>
         </div>
         <span class="pressed" aria-hidden="true">Yours</span>
       </div>
-      <figcaption>The real app, v0.0.8, dark theme, demo vault. Every screenshot on this page was captured from the app. No mockups.</figcaption>
+      <figcaption>The real app, v0.0.8, demo vault. Drag the divider between the default light and dark themes. Every screenshot was captured from the app. No mockups.</figcaption>
     </figure>
   </div>
 </div>
@@ -71,7 +74,7 @@ const compare = [
     <h2>What is in it</h2>
     <p class="sub">The tools people usually add to Obsidian as community plugins are part of the app here, reimplemented in Rust. Existing vault formats open as they are: <code>.canvas</code>, <code>.base</code> and <code>.excalidraw.md</code> included.</p>
     <div class="ledger" data-reveal>
-      {groups.map(([t, d]) => <article><h3>{t}</h3><p>{d}</p></article>)}
+      {groups.map(([t, icon, d]) => <article><h3><Icon name={icon} size={19} /> {t}</h3><p>{d}</p></article>)}
     </div>
     <p class="ledger-note">The long version, with screenshots and limits, is on the <a href="/features/">features page</a>.</p>
     <p class="ledger-note">Data safety is not a feature row. Atomic saves, recovery snapshots, delete to trash, file-watcher conflict handling, and frontmatter preserved byte for byte.</p>
@@ -120,8 +123,7 @@ const compare = [
 
 
 </main>
-
-
+<CompareLightbox />
 
 <script define:vars={{ IMG }}>
   const initHome = () => {

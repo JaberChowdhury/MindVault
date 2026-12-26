@@ -1,0 +1,78 @@
+/* Download files + releases history, Coral material.
+   Cotton sheets, ruled rows, coral spent on the recommended file and
+   the Latest tag only. No new colours: tokens from global.css. */
+
+/* OS picker reuses the groove choice control from global.css */
+.os-picker{display:flex;align-items:center;gap:var(--space-md);flex-wrap:wrap}
+.os-picker .groove{margin:0}
+.os-note{color:var(--color-muted);font-size:15px;margin:0}
+
+.asset-groups{display:grid;gap:var(--space-xl);margin-top:var(--space-xl)}
+.asset-group{padding:var(--space-lg) var(--space-xl)}
+#asset-groups .asset-group{background-color:var(--color-cotton);
+  background-image:linear-gradient(100deg,var(--color-cotton),transparent 45%),var(--tex-cotton);
+  color:var(--color-print);box-shadow:var(--edge-stock),var(--cast-stock);border-radius:var(--radius-stock)}
+.asset-group h3{margin-bottom:var(--space-sm)}
+.asset-group[data-os-group="linux"] h3::after,
+.asset-group[data-os-group="windows"] h3::after,
+.asset-group[data-os-group="macos"] h3::after{content:""}
+.asset-group.is-detected{outline:2px solid var(--color-accent);outline-offset:3px}
+.asset-group.is-dimmed{opacity:.62}
+.assets{list-style:none;margin:0;padding:0}
+.asset{display:flex;justify-content:space-between;align-items:center;gap:var(--space-lg);
+  padding:var(--space-md) 0;border-top:1px solid var(--color-rule)}
+.asset:first-child{border-top:0}
+.asset-main{display:grid;gap:2px;min-width:0}
+.asset-kind{font-weight:600;letter-spacing:var(--tracking-display)}
+.asset-tag{display:inline-block;margin-left:var(--space-xs);padding:1px 8px;border-radius:999px;
+  background:var(--color-accent);color:var(--color-accent-ink);font-size:12.5px;font-weight:600;
+  letter-spacing:0;vertical-align:2px}
+.asset-name{color:var(--color-muted);font-size:13px;overflow-wrap:anywhere}
+.asset-note{color:var(--color-muted);font-size:14.5px}
+.asset-side{display:flex;align-items:center;gap:var(--space-md);flex:none}
+.asset-size{color:var(--color-ink-2);font-size:14.5px}
+.asset-dl{color:var(--color-muted);font-size:13px}
+
+/* releases history */
+.release{padding:var(--space-xl);margin-top:var(--space-xl)}
+.rel-head h2{display:flex;align-items:center;gap:var(--space-md);flex-wrap:wrap;margin:0}
+.rel-tag{display:inline-block;padding:1px 10px;border-radius:999px;border:1px solid var(--color-rule-2);
+  color:var(--color-muted);font-size:13px;font-weight:600;letter-spacing:0}
+.rel-tag--latest{background:var(--color-accent);border-color:transparent;color:var(--color-accent-ink)}
+.rel-meta{color:var(--color-muted);font-size:14.5px;margin:var(--space-xs) 0 0}
+.rel-notes{margin-top:var(--space-lg);color:var(--color-ink-2);max-width:72ch}
+.rel-notes h3,.rel-notes h4,.rel-notes h5{margin:var(--space-lg) 0 var(--space-sm)}
+.rel-notes h3{font-size:var(--text-title)}
+.rel-notes h4,.rel-notes h5{font-size:16.5px}
+.rel-notes p{margin:var(--space-sm) 0}
+.rel-notes ul{margin:var(--space-sm) 0;padding-left:var(--space-lg)}
+.rel-notes li{margin:var(--space-2xs) 0}
+.rel-notes pre{background:var(--color-paper-2);border-radius:var(--radius-card);
+  padding:var(--space-md);overflow-x:auto;font-size:13.5px}
+.rel-notes hr{border:0;border-top:1px solid var(--color-rule);margin:var(--space-lg) 0}
+.rel-files{margin-top:var(--space-xl);border-top:1px solid var(--color-rule);padding-top:var(--space-lg)}
+.rel-files-title{font-size:16.5px;color:var(--color-muted);font-weight:600}
+.rel-files .asset-groups{gap:var(--space-lg);margin-top:var(--space-md)}
+.rel-files .asset-group{padding:0;box-shadow:none;background:none}
+.rel-files .asset-group h3{font-size:16.5px}
+.rel-status{color:var(--color-muted);font-size:15px;margin-top:var(--space-lg);max-width:72ch}
+
+/* cotton skeleton while the browser checks for newer release data */
+.skeleton{display:grid;gap:var(--space-sm);margin-top:var(--space-lg);max-width:560px}
+.skeleton span{display:block;height:18px;border-radius:4px;
+  background-color:var(--color-paper-2);
+  background-image:linear-gradient(100deg,var(--color-paper-2) 40%,var(--color-cotton) 55%,var(--color-paper-2) 70%);
+  background-size:220% 100%;animation:skeleton-sweep 1.4s var(--ease-out) infinite}
+.skeleton span:nth-child(2){width:72%}
+.skeleton span:nth-child(3){width:48%}
+@keyframes skeleton-sweep{from{background-position:120% 0}to{background-position:-80% 0}}
+
+@media(max-width:640px){
+  .asset{flex-direction:column;align-items:flex-start;gap:var(--space-sm)}
+  .asset-side{width:100%;justify-content:space-between}
+  .release{padding:var(--space-lg) var(--space-md)}
+  .asset-group{padding:var(--space-md)}
+}
+@media(prefers-reduced-motion:reduce){
+  .skeleton span{animation:none}
+}

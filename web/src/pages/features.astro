@@ -1,12 +1,15 @@
 ---
 import Base from '../layouts/Base.astro';
 import { gh, IMG } from '../data';
+import ThemeCompare from '../components/ThemeCompare.astro';
+import CompareLightbox from '../components/CompareLightbox.astro';
+import Icon from '../components/Icon.astro';
 const views = [
   ['editor', 'Editor', 'Live preview, with a table, callout and checklist in the note.'],
   ['source-mode', 'Source', 'Source mode, left aligned like a code editor.'],
   ['reading-mode', 'Reading', 'Reading view, the finished page.'],
   ['graph', 'Graph', 'The vault graph. Every wikilink, drawn live.'],
-  ['todo', '.todo board', 'A kanban board stored as a plain .todo file.'],
+  ['todo-board', '.todo board', 'A kanban board stored as a plain .todo file.'],
   ['dataview', 'Dataview', 'A Dataview query table rendered in the note.'],
   ['canvas', 'Canvas', 'An infinite canvas, compatible with Obsidian .canvas files.'],
   ['mermaid', 'Mermaid', 'Diagrams render in the note and zoom to 500%.'],
@@ -31,7 +34,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="editors">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2>Four editors, one file</h2>
+        <h2><Icon name="pen" size={22} /> Four editors, one file</h2>
         <p><strong>Block</strong> edits the note as blocks. <strong>Live preview</strong> renders markdown as you type, Obsidian style. <strong>Source</strong> is left aligned like a code editor, with line numbers if you want them. <strong>Reading</strong> is the finished page. Pick a default, switch per note, and the file on disk stays plain markdown either way.</p>
         <ul>
           <li>Wikilinks, embeds, callouts, math, Mermaid and SVG, footnotes, tables.</li>
@@ -42,7 +45,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
         <div class="limit"><p>Honest limit: editor depth is where years of papercuts live. IME, accessibility labels and clipboard edge cases are improved and still being hardened.</p></div>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><img src={`${IMG}/editor.webp`} alt="MindVault live preview editor with a table, callout and checklist" width="1600" height="1000" fetchpriority="high" /></div>
+        <div class="stock sheet-img"><ThemeCompare name="editor" alt="MindVault live preview editor with a table, callout and checklist" caption="MindVault live preview editor with a table, callout and checklist. Drag the divider between light and dark." /></div>
         <figcaption>Live preview in v0.0.8. The same note opens in block, source or reading view.</figcaption>
       </figure>
     </div>
@@ -51,13 +54,13 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="core-plugins">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2>Core plugins, not a plugin hunt</h2>
+        <h2><Icon name="plug" size={22} /> Core plugins, not a plugin hunt</h2>
         <p>Every ribbon tool is a core plugin with its own settings page. Off means gone: icon removed, commands leave the palette, open panels close, nothing deleted. On restores it in its saved place. Drag to reorder the ribbon.</p>
         <p>{corePlugins}</p>
         <div class="limit"><p>Honest limit: community plugins exist too, sandboxed JavaScript with permission gates, commands, ribbon icons and an editor API. They cannot draw custom panels yet, and the ecosystem is small beside Obsidian.</p></div>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><img src={`${IMG}/core-plugins.webp`} alt="MindVault settings, core plugins list with toggles" width="1600" height="1000" loading="lazy" /></div>
+        <div class="stock sheet-img"><ThemeCompare name="core-plugins" alt="MindVault settings, core plugins list with toggles" caption="MindVault settings, core plugins list with toggles. Drag the divider between light and dark." /></div>
         <figcaption>Settings, core plugins. Each row opens that plugin’s own page.</figcaption>
       </figure>
     </div>
@@ -66,7 +69,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="mcp">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2>Agents get a door, with a lock and a log</h2>
+        <h2><Icon name="terminal" size={22} /> Agents get a door, with a lock and a log</h2>
         <p>The <code>mindvault-mcp</code> server gives MCP clients such as Claude Code 55 tools over your vault: search, read, write, tasks, boards, canvas, settings, git. It is off by default, per vault, and tools above the tier you granted are not even listed. Turning a tier off revokes it on the next request. No client can widen its own access.</p>
         <table class="tiers">
           <tbody>
@@ -79,7 +82,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
         <p>Every call lands in a live log inside the app: tool, client, tier, duration, status, redacted arguments. Filter it, pause it, export it. An optional token gates the server, stored only as a hash.</p>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><img src={`${IMG}/mcp-log.webp`} alt="MindVault MCP log modal listing tool calls with tiers and durations" width="1600" height="1000" loading="lazy" /></div>
+        <div class="stock sheet-img"><ThemeCompare name="mcp-log" alt="MindVault MCP log modal listing tool calls with tiers and durations" caption="MindVault MCP log modal listing tool calls with tiers and durations. Drag the divider between light and dark." /></div>
         <figcaption>The MCP log, live. A refused call is shown as refused.</figcaption>
       </figure>
     </div>
@@ -88,13 +91,13 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="pdf">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2>PDF in, PDF out, vectors kept</h2>
+        <h2><Icon name="file" size={22} /> PDF in, PDF out, vectors kept</h2>
         <p>Export renders text, Mermaid and SVG as vectors, so diagrams stay crisp at any zoom. Presets for academic, compact, book and presentation layouts, page size, margins, fonts, table of contents, page numbers and metadata. Batch export a folder or the whole vault, one PDF per note or one bound book.</p>
         <p>PDFs also open inside the app: page thumbnails, zoom, search over the text layer, copy page text, and <code>![[file.pdf#page=3]]</code> embeds. Region highlights and comments are in the next release, held for testing.</p>
         <div class="limit"><p>Honest limit: search hits are listed, not highlighted on the rendered page, and there is no drag-select over the page image yet. A decorative margin generator is in development and not in v0.0.8.</p></div>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><img src={`${IMG}/pdf-export.webp`} alt="MindVault PDF export dialog with style presets" width="1600" height="1000" loading="lazy" /></div>
+        <div class="stock sheet-img"><ThemeCompare name="pdf-export" alt="MindVault PDF export dialog with style presets" caption="MindVault PDF export dialog with style presets. Drag the divider between light and dark." /></div>
         <figcaption>The PDF export dialog. What you set is what the file gets.</figcaption>
       </figure>
     </div>
@@ -103,13 +106,13 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="history">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2>Version history and a safety net</h2>
+        <h2><Icon name="history" size={22} /> Version history and a safety net</h2>
         <p>Version history reads the vault’s git history: pick a commit, read the split or unified diff, preview that state, blame a line, or restore it. Recovery snapshots guard every note between commits. Saves are atomic, deletes go to the trash, external edits are watched and conflicts surfaced instead of silently overwritten, and frontmatter is preserved byte for byte.</p>
         <p>The Git panel sits beside it: status, history, commit, without leaving the app. No repository yet? The history view says so and points at the Git panel to start one.</p>
         <div class="limit"><p>Honest limit: snapshots are local recovery, not a backup service. Keep your own backup of anything that matters.</p></div>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><img src={`${IMG}/version-history.webp`} alt="MindVault version history with a diff of an earlier note state" width="1600" height="1000" loading="lazy" /></div>
+        <div class="stock sheet-img"><ThemeCompare name="version-history" alt="MindVault version history with a diff of an earlier note state" caption="MindVault version history with a diff of an earlier note state. Drag the divider between light and dark." /></div>
         <figcaption>Version history. Read the diff first, then decide.</figcaption>
       </figure>
     </div>
@@ -118,18 +121,18 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="terminal">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2>A terminal and a CLI, in the vault</h2>
+        <h2><Icon name="terminal" size={22} /> A terminal and a CLI, in the vault</h2>
         <p>A real PTY terminal panel with tabs, opened in the vault folder. The headless <code>mindvault</code> CLI works on the same files for scripts: quick capture into a heading, search, export, stats. Updates arrive as one small pill in the status bar. Available, progress, restart when you say so. Never an auto-restart.</p>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><img src={`${IMG}/terminal.webp`} alt="MindVault with the integrated terminal panel open under a note" width="1600" height="1000" loading="lazy" /></div>
+        <div class="stock sheet-img"><ThemeCompare name="terminal" alt="MindVault with the integrated terminal panel open under a note" caption="MindVault with the integrated terminal panel open under a note. Drag the divider between light and dark." /></div>
         <figcaption>The terminal panel under the note it belongs to.</figcaption>
       </figure>
     </div>
   </section>
 
   <section id="sync">
-    <h2>Sync over your own Wi-Fi</h2>
+    <h2><Icon name="sync" size={22} /> Sync over your own Wi-Fi</h2>
     <p class="sub">Pair two devices on the same network with a one-time code and the vault syncs directly between them, encrypted, with no account and no server in the middle. Edits push live while both sides are open. Large files transfer in chunks behind your typing, so a big attachment never blocks a sentence. It is off by default, per vault.</p>
     <p class="sub">Prefer your own sync? That still works. Git, Syncthing, iCloud, Dropbox, a USB stick. MindVault watches the folder and handles external edits.</p>
     <div class="limit" data-reveal><p>Honest limit: LAN only. There is no cloud sync, no publish-to-web, and no shipping mobile app to sync to. The mobile port is parked.</p></div>
@@ -137,13 +140,13 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
 
   <section id="screens">
     <h2>The rest of the app</h2>
-    <p class="sub">Graph, boards, queries, canvas, calendar, search. Captured from v0.0.8. Click a sheet to enlarge it.</p>
+    <p class="sub">Graph, boards, queries, canvas, calendar, search. Captured from v0.0.8. Drag the divider between light and dark, or enlarge a sheet.</p>
     <div class="groove" role="tablist" aria-label="Screenshot">
       {views.map(([id, label], i) => <button role="tab" data-view={id} aria-selected={i === 0 ? 'true' : 'false'}>{label}</button>)}
     </div>
     <figure class="screen" data-reveal>
       <div class="stock sheet-img">
-        <img id="view-img" src={`${IMG}/editor.webp`} alt="MindVault screenshot, live preview editor" width="1600" height="1000" loading="lazy" />
+        <ThemeCompare name="editor" alt="MindVault screenshot, live preview editor" caption="Live preview editor. Drag the divider between light and dark." />
       </div>
       <figcaption id="view-cap">{views[0][2]}</figcaption>
     </figure>
@@ -162,25 +165,30 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   </section>
 </main>
 
-<dialog id="lightbox"><img alt="MindVault screenshot, enlarged" /></dialog>
+<CompareLightbox />
 
 <script define:vars={{ IMG, views }}>
   const bindGallery = () => {
-    const img = document.getElementById('view-img'), cap = document.getElementById('view-cap');
-    if (!img || img.dataset.bound) return;
-    img.dataset.bound = '1';
+    const root = document.querySelector('#screens [data-compare]'), cap = document.getElementById('view-cap');
+    if (!root || root.dataset.galleryBound) return;
+    root.dataset.galleryBound = '1';
+    const imgDark = root.querySelector('.layer-dark'), imgLight = root.querySelector('.layer-light');
     const caps = Object.fromEntries(views.map(([id, , c]) => [id, c]));
     document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
       document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-selected', 'false'));
       b.setAttribute('aria-selected', 'true');
-      const pre = new Image();
-      pre.onload = () => { img.src = pre.src; img.alt = `MindVault screenshot, ${b.textContent.trim()}`;
-        cap.textContent = caps[b.dataset.view]; };
-      pre.src = `${IMG}/${b.dataset.view}.webp`;
+      root.classList.remove('is-loaded');
+      let pending = 2;
+      const settle = () => { pending -= 1; if (!pending) root.classList.add('is-loaded'); };
+      [['dark', imgDark], ['light', imgLight]].forEach(([side, img]) => {
+        const pre = new Image();
+        pre.onload = () => { img.src = pre.src; img.alt = `MindVault screenshot, ${b.textContent.trim()}, ${side} theme`; settle(); };
+        pre.onerror = settle;
+        pre.src = `${IMG}/${b.dataset.view}-${side}.webp`;
+      });
+      root.dataset.caption = `${b.textContent.trim()}. Drag the divider between light and dark.`;
+      cap.textContent = caps[b.dataset.view];
     }));
-    const dlg = document.getElementById('lightbox');
-    img.addEventListener('click', () => { dlg.querySelector('img').src = img.src; dlg.showModal(); });
-    dlg.addEventListener('click', () => dlg.close());
   };
   document.addEventListener('astro:page-load', bindGallery);
   bindGallery();
