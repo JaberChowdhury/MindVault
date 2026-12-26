@@ -3625,6 +3625,19 @@ impl NotesApp {
                                         this.explorer_drop(entry_kind, drop.sources.clone(), cx);
                                     },
                                 ))
+                                .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
+                                    style.bg(drop_hover)
+                                })
+                                .on_drop(cx.listener(
+                                    move |this, paths: &gpui::ExternalPaths, _, cx| {
+                                        cx.stop_propagation();
+                                        this.explorer_drop_external(
+                                            entry_kind,
+                                            paths.paths().to_vec(),
+                                            cx,
+                                        );
+                                    },
+                                ))
                                 .child(
                                     theme
                                         .icon(icon)
@@ -3728,6 +3741,7 @@ impl NotesApp {
 
         let selected_count = self.explorer_selected.len();
         let vault_root = self.vault_path.clone();
+        let vault_root_external = vault_root.clone();
         let mut column =
             stack::column()
                 .flex_1()
@@ -3828,6 +3842,14 @@ impl NotesApp {
                             this.move_paths_to_dir(drop.sources.clone(), root, cx);
                         }
                     }))
+                    // Files from outside copy into the vault root.
+                    .on_drop(
+                        cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
+                            if let Some(root) = vault_root_external.clone() {
+                                this.copy_external_to_dir(paths.paths().to_vec(), root, cx);
+                            }
+                        }),
+                    )
                     .child(list),
             )
             .into_any_element()

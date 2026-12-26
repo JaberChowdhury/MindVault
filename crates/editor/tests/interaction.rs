@@ -1162,6 +1162,7 @@ fn a_store_decides_for_itself_what_a_picture_is(cx: &mut TestAppContext) {
         cx.set_image_store(ImageStore {
             keep,
             accepts: |path| path.extension().is_some_and(|ext| ext == "heic"),
+            ..ImageStore::default()
         })
     });
     copy_file("/My Notes/shot.heic", &mut cx);
@@ -1178,6 +1179,7 @@ fn a_file_the_store_refuses_pastes_as_its_path(cx: &mut TestAppContext) {
         cx.set_image_store(ImageStore {
             keep,
             accepts: |path| path.extension().is_some_and(|ext| ext == "heic"),
+            ..ImageStore::default()
         })
     });
     copy_file("/My Notes/shot.png", &mut cx);
