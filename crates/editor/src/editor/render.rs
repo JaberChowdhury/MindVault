@@ -93,6 +93,17 @@ impl Render for Editor {
             // what tells the gutter handle to stop pointing at a block the
             // pointer left behind.
             .id("bezel-editor")
+            // The surface names itself in the accessibility tree: a
+            // screen reader landing here hears a multiline text input,
+            // not an anonymous box. The document text itself is not
+            // published as a value — it is custom-painted blocks, and
+            // AccessKit text runs for it are a project, not a label.
+            .role(gpui::Role::MultilineTextInput)
+            .aria_label(match self.mode {
+                Mode::Blocks => "Note editor",
+                Mode::LivePreview => "Note editor, live preview",
+                Mode::Source => "Note editor, source",
+            })
             // The mark is what keeps `tab`: without it traversal answers the
             // key first and the caret never sees it.
             .key_context(key_context())
