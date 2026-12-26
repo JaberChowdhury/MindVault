@@ -872,6 +872,137 @@ impl Painter<'_> {
         }
     }
 
+
+    /// Math figure (upstream florilegium-figures.lua): Maurer rose,
+    /// hypotrochoid, Lissajous, polyhedron, knot, Apollonian
+    /// gasket, Koch, Hilbert, Vogel, chords. No plant.
+    pub(crate) fn math_figure(&mut self, c: Pt, r: f32, rng: &mut Rng) {
+        let navy = self.navy();
+        let line = |p:&mut Self, pts:&[Pt], col:Paint, w:f32| {
+            if pts.len()>1 { p.out.push(Shape::stroked(curve_path(pts), col, w)); }
+        };
+        match rng.usize(10) {
+            0 => { // Maurer rose r=sin(k theta), d-degree steps
+                let k = *rng.pick(&[2.0f32,3.0,4.0,5.0,6.0]);
+                let d = *rng.pick(&[29.0f32,47.0,71.0,97.0,121.0]) * PI/180.0;
+                let pts:Vec<Pt>=(0..=180).map(|i|{let t=i as f32*d;let rr=r*(k*t).sin();Pt::new(c.x+rr*t.cos(),c.y+rr*t.sin())}).collect();
+                line(self,&pts,navy.alpha(0.8),0.7);
+            }
+            1 => { // hypotrochoid
+                let (a,b,h)=(rng.range(3.0,7.0),rng.range(1.0,3.0),rng.range(0.4,0.9));
+                let pts:Vec<Pt>=(0..=220).map(|i|{let t=i as f32/220.0*TAU*4.0;
+                    Pt::new(c.x+r*0.85*((1.0-b/a)*t.cos()+h*b/a*((a-b)/b*t).cos()),
+                            c.y+r*0.85*((1.0-b/a)*t.sin()-h*b/a*((a-b)/b*t).sin()))}).collect();
+                line(self,&pts,self.pal.tone(0.3).alpha(0.85),0.7);
+            }
+            2 => { // Lissajous
+                let (a,b)=(rng.range(2.0,5.0).round(),rng.range(2.0,5.0).round());
+                let ph=rng.range(0.0,PI);
+                let pts:Vec<Pt>=(0..=180).map(|i|{let t=i as f32/180.0*TAU;
+                    Pt::new(c.x+r*0.9*(a*t+ph).sin(),c.y+r*0.9*(b*t).sin())}).collect();
+                line(self,&pts,navy.alpha(0.8),0.8);
+            }
+            3 => self.crystal(c, r*0.9, rng), // polyhedron
+            4 => { // torus knot projection
+                let (a,b)=(rng.range(2.0,4.0).round(),rng.range(3.0,7.0).round());
+                let pts:Vec<Pt>=(0..=200).map(|i|{let t=i as f32/200.0*TAU;
+                    let rr=r*(0.62+0.3*(b*t).cos());
+                    Pt::new(c.x+rr*(a*t).cos(),c.y+rr*(a*t).sin())}).collect();
+                line(self,&pts,self.pal.tone(0.22).alpha(0.9),1.1);
+            }
+            5 => { // Apollonian gasket: tangent circles
+                fn pack(p:&mut Painter,c:Pt,r:f32,depth:i32,rng:&mut Rng){
+                    if depth==0||r<2.5{return;}
+                    p.out.push(Shape::stroked(circle_path(c,r),p.navy().alpha(0.75),0.7));
+                    let a=rng.range(0.0,TAU);
+                    for k in 0..3{let ang=a+k as f32*TAU/3.0;
+                        pack(p,Pt::new(c.x+r*0.52*ang.cos(),c.y+r*0.52*ang.sin()),r*0.46,depth-1,rng);}
+                }
+                pack(self,c,r*0.95,3,rng);
+            }
+            6 => { // Koch snowflake level 3
+                fn koch(pts:&mut Vec<Pt>,a:Pt,b:Pt,depth:i32){
+                    if depth==0{pts.push(b);return;}
+                    let d=b.sub(a);let p1=a.add(d.scale(1.0/3.0));let p2=a.add(d.scale(2.0/3.0));
+                    let mid=p1.add(Pt::new(d.x*0.5-d.y*0.2887,d.y*0.5+d.x*0.2887).scale(1.0/3.0));
+                    // apex: rotate (p2-p1) by -60deg about p1 (outward for CCW tri)
+                    let v=p2.sub(p1);let apex=Pt::new(p1.x+v.x*0.5+v.y*0.866,p1.y+v.y*0.5-v.x*0.866);
+                    let _=mid; koch(pts,a,p1,depth-1);koch(pts,p1,apex,depth-1);koch(pts,apex,p2,depth-1);koch(pts,p2,b,depth-1);
+                }
+                let tri:Vec<Pt>=(0..3).map(|i|polar(c,r*0.95,i as f32*TAU/3.0)).collect();
+                let mut pts=vec![tri[0]];
+                for i in 0..3{koch(&mut pts,tri[i],tri[(i+1)%3],3);}
+                let mut path=vec![Seg::Move(pts[0])];path.extend(pts[1..].iter().map(|q|Seg::Line(*q)));path.push(Seg::Close);
+                self.out.push(Shape::stroked(path,navy.alpha(0.85),0.8));
+            }
+            7 => { // Hilbert curve order 4
+                fn hilb(n:i32,mut x:f32,mut y:f32,xi:f32,xj:f32,yi:f32,yj:f32,pts:&mut Vec<Pt>){
+                    if n==0{pts.push(Pt::new(x+(xi+yi)/2.0,y+(xj+yj)/2.0));return;}
+                    hilb(n-1,x,y,yi/2.0,yj/2.0,xi/2.0,xj/2.0,pts);
+                    hilb(n-1,x+xi/2.0,y+xj/2.0,xi/2.0,xj/2.0,yi/2.0,yj/2.0,pts);
+                    hilb(n-1,x+xi/2.0+yi/2.0,y+xj/2.0+yj/2.0,xi/2.0,xj/2.0,yi/2.0,yj/2.0,pts);
+                    hilb(n-1,x+xi/2.0+yi,y+xj/2.0+yj,-yi/2.0,-yj/2.0,-xi/2.0,-xj/2.0,pts);
+                    let _=(&mut x,&mut y);
+                }
+                let mut pts=Vec::new();
+                hilb(4,c.x-r*0.9,c.y-r*0.9,r*1.8,0.0,0.0,r*1.8,&mut pts);
+                let mut path=vec![Seg::Move(pts[0])];path.extend(pts[1..].iter().map(|q|Seg::Line(*q)));
+                self.out.push(Shape::stroked(path,self.pal.tone(0.28).alpha(0.9),0.9));
+            }
+            8 => { // Vogel sunflower: golden-angle dots
+                let n=90;let mut dots=Vec::new();
+                for i in 0..n{let t=i as f32;let a=t*2.39996;let rr=r*0.95*(t/n as f32).sqrt();
+                    dots.push(dot_path(Pt::new(c.x+rr*a.cos(),c.y+rr*a.sin()),(r*0.045).max(0.8)));}
+                batch(&mut self.out,dots,Some(self.pal.tone(0.3)),None,0.0);
+            }
+            _ => { // modular chords k -> m k mod n
+                let n=36;let m=*rng.pick(&[2.0f32,3.0,4.0,5.0]);
+                let mut chords=Vec::new();
+                for k in 0..n{let a=k as f32/n as f32*TAU;let b=(k as f32*m)%n as f32/n as f32*TAU;
+                    chords.push(vec![Seg::Move(Pt::new(c.x+r*0.95*a.cos(),c.y+r*0.95*a.sin())),
+                                     Seg::Line(Pt::new(c.x+r*0.95*b.cos(),c.y+r*0.95*b.sin()))]);}
+                batch(&mut self.out,chords,None,Some(navy.alpha(0.55)),0.55);
+                self.out.push(Shape::stroked(circle_path(c,r*0.95),navy.alpha(0.8),0.8));
+            }
+        }
+    }
+
+    /// Math glyph drawn as strokes (upstream TeX glyphs: integral,
+    /// sum, pi, infinity, sqrt, delta, phi, partial, approx...).
+    pub(crate) fn math_glyph(&mut self, c: Pt, r: f32, rng: &mut Rng) {
+        let col = if rng.chance(0.15) { self.pal.accent.shade(-0.05) }
+                  else { self.pal.tone(*rng.pick(&[0.06f32,0.1,0.22,0.35,0.5])) };
+        let w=(r*0.14).clamp(0.7,2.2);
+        let seg=|pts:&[(f32,f32)]| -> Vec<Seg> {
+            let mut v=vec![Seg::Move(Pt::new(c.x+pts[0].0*r,c.y+pts[0].1*r))];
+            v.extend(pts[1..].iter().map(|q|Seg::Line(Pt::new(c.x+q.0*r,c.y+q.1*r)))); v
+        };
+        let paths:Vec<Vec<Seg>>=match rng.usize(12){
+            0=>vec![curve_path(&[(0.35,-0.9),( -0.3,-0.5),(0.3,0.0),(-0.3,0.5),(-0.35,0.9)].iter().map(|q|Pt::new(c.x+q.0*r,c.y+q.1*r)).collect::<Vec<_>>())], // integral
+            1=>vec![seg(&[(0.6,-0.8),(-0.5,-0.8),(0.1,0.0),(-0.5,0.8),(0.6,0.8)])], // sum
+            2=>vec![seg(&[(-0.7,-0.55),(0.7,-0.55)]),seg(&[(-0.4,-0.55),(-0.45,0.8)]),seg(&[(0.4,-0.55),(0.45,0.8)])], // pi
+            3=>vec![ellipse_path(Pt::new(c.x-r*0.38,c.y),r*0.42,r*0.3,0.5),ellipse_path(Pt::new(c.x+r*0.38,c.y),r*0.42,r*0.3,-0.5)], // infinity
+            4=>vec![seg(&[(-0.8,0.2),(-0.45,0.2),(-0.2,0.8),(0.25,-0.85),(0.85,-0.85)])], // sqrt
+            5=>vec![seg(&[(0.0,-0.85),(-0.75,0.75),(0.75,0.75),(0.0,-0.85)])], // delta
+            6=>vec![ellipse_path(c,r*0.5,r*0.75,0.0),seg(&[(0.0,-0.95),(0.0,0.95)])], // phi
+            7=>vec![curve_path(&[(0.45,0.85),(-0.5,0.6),(-0.55,-0.3),(0.1,-0.8),(0.55,-0.35),(0.0,0.05),(-0.45,0.05)].iter().map(|q|Pt::new(c.x+q.0*r,c.y+q.1*r)).collect::<Vec<_>>())], // partial
+            8=>vec![curve_path(&[(-0.8,-0.3),(-0.3,-0.65),(0.3,-0.0),(0.8,-0.35)].iter().map(|q|Pt::new(c.x+q.0*r,c.y+q.1*r)).collect::<Vec<_>>()),
+                    curve_path(&[(-0.8,0.35),(-0.3,0.0),(0.3,0.65),(0.8,0.3)].iter().map(|q|Pt::new(c.x+q.0*r,c.y+q.1*r)).collect::<Vec<_>>())], // approx
+            9=>vec![seg(&[(-0.65,0.8),(-0.65,-0.8),(0.65,0.8),(0.65,-0.8)])], // N-ish / prod legs
+            10=>vec![seg(&[(-0.7,-0.8),(0.7,-0.8)]),seg(&[(0.0,-0.8),(0.0,0.8)]),seg(&[(-0.7,0.8),(0.7,0.8)])], // I / aleph-ish
+            _=>vec![seg(&[(-0.6,0.8),(0.0,-0.8),(0.6,0.8)]),seg(&[(-0.35,0.15),(0.35,0.15)])], // lambda/A
+        };
+        batch(&mut self.out,paths,None,Some(col.alpha(0.92)),w);
+    }
+
+    /// Rising bubbles (chemistry filler).
+    pub(crate) fn bubbles(&mut self, c: Pt, r: f32, rng: &mut Rng) {
+        let n=rng.int(1,3); let mut rings=Vec::new(); let mut y=c.y+r;
+        for i in 0..n { let br=r*(0.35+0.22*i as f32); y-=br*1.7;
+            rings.push(circle_path(Pt::new(c.x+rng.sym(r*0.3),y),br)); }
+        let navy=self.navy(); batch(&mut self.out,rings,None,Some(navy.alpha(0.7)),0.7);
+    }
+
     // ---------------------------------------------------------- crystal
 
     /// Geometric crystal: a Platonic solid cut from flat facets,

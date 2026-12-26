@@ -44,6 +44,16 @@ impl<'a> Painter<'a> {
         } else {
             pts.to_vec()
         };
+        if self.theme == Theme::Glass {
+            // Glass tubing (upstream theme-glass stem): navy walls,
+            // pale bore, liquid thread — bore runs through branches.
+            let path = curve_path(&smooth);
+            let w = (w0 * 2.4).max(3.2);
+            self.out.push(Shape::stroked(path.clone(), self.tone(0.07).alpha(0.9), w));
+            self.out.push(Shape::stroked(path.clone(), self.tone(0.90), w * 0.62));
+            self.out.push(Shape::stroked(path, self.tone(0.42).alpha(0.55), w * 0.28));
+            return;
+        }
         let c = self.tone(0.07);
         self.fill(ribbon_path(&smooth, w0, w1), c);
     }
@@ -243,8 +253,11 @@ impl<'a> Painter<'a> {
         self.heart(c, r, np, sp, rng);
     }
 
+    pub(crate) fn is_glass(&self) -> bool { self.theme == Theme::Glass }
+
     /// Small round-petalled blossom (upstream M.blossom).
     pub(crate) fn blossom(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { return self.molecule(c, r, rng); } // small molecule
         let t0 = (rng.range(0.30, 0.45) + sp.hue_shift).clamp(0.1, 0.8);
         let spin = rng.range(0.0, TAU / 5.0);
         for k in 0..5 {
@@ -258,6 +271,12 @@ impl<'a> Painter<'a> {
 
     /// Tiny floret (upstream M.floret): merged fill + white centre.
     pub(crate) fn floret(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { // bubble
+            self.fill(circle_path(c, r), self.tone(0.86).alpha(0.5));
+            self.out.push(Shape::stroked(circle_path(c, r), self.tone(0.16).alpha(0.85), 0.5));
+            self.fill(circle_path(Pt::new(c.x-r*0.32,c.y-r*0.32), r*0.24), WHITE.alpha(0.9));
+            return;
+        }
         let star = rng.chance(0.5);
         let t0 = (rng.range(0.22, 0.42) + sp.hue_shift).clamp(0.1, 0.8);
         let ph = rng.range(0.0, TAU);
@@ -278,6 +297,10 @@ impl<'a> Painter<'a> {
 
     /// One flower (or bud / fruit, by season) centred at `c`, radius r.
     pub(crate) fn flower(&mut self, c: Pt, r: f32, sp: &Species, season: f32, rng: &mut Rng) {
+        if self.is_glass() { // flask upright wherever tube arrives; salt in autumn
+            if season > 0.82 { return self.crystal(c, r*0.8, rng); }
+            return self.glass_shard(c, r, rng);
+        }
         let season = (season + sp.trait_num("phenology", 0.0)).clamp(0.0, 1.0);
         if season < 0.18 {
             return self.bud(c, r, sp, rng);
@@ -415,6 +438,15 @@ impl<'a> Painter<'a> {
 
     /// Star lily at a tilt (upstream M.lily).
     pub(crate) fn lily(&mut self, c: Pt, r: f32, t0: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { // funnel opening upward
+            let _ = (t0, sp);
+            let top=c.y-r*0.9; let stem_b=c.y+r*0.95;
+            let outline=vec![Seg::Move(Pt::new(c.x-r*0.85,top)),Seg::Line(Pt::new(c.x+r*0.85,top)),Seg::Line(Pt::new(c.x+r*0.14,c.y+r*0.25)),Seg::Line(Pt::new(c.x+r*0.14,stem_b)),Seg::Line(Pt::new(c.x-r*0.14,stem_b)),Seg::Line(Pt::new(c.x-r*0.14,c.y+r*0.25)),Seg::Close];
+            self.fill(outline.clone(), self.tone(0.93).alpha(0.55));
+            self.fill(vec![Seg::Move(Pt::new(c.x-r*0.5,top+r*0.35)),Seg::Line(Pt::new(c.x+r*0.5,top+r*0.35)),Seg::Line(Pt::new(c.x+r*0.14,c.y+r*0.25)),Seg::Line(Pt::new(c.x-r*0.14,c.y+r*0.25)),Seg::Close], self.tone(0.44).alpha(0.9));
+            self.out.push(Shape::stroked(outline, self.tone(0.07).alpha(0.9), 0.85));
+            return;
+        }
         let reflex = sp.trait_num("reflex", 0.0);
         let spin = rng.range(0.0, PI / 3.0);
         let mut order: Vec<f32> =
@@ -462,6 +494,9 @@ impl<'a> Painter<'a> {
 
     /// Hanging bell (upstream M.bell).
     pub(crate) fn bell(&mut self, top: Pt, r: f32, t0: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { // receiver hanging from its mouth
+            let _=(t0,sp); return self.glass_shard(Pt::new(top.x, top.y+r*0.8), r*0.85, rng);
+        }
         let t0 = t0.clamp(0.30, 0.44);
         let urn = sp.trait_choice("form") == "urceolate";
         let mouth = if urn { 0.21 } else { 0.30 };
@@ -518,6 +553,7 @@ impl<'a> Painter<'a> {
     }
 
     pub(crate) fn bud(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { let _=sp; return self.glass_shard(c, r, rng); } // ampoule
         let t0 = (rng.range(0.30, 0.42) + sp.hue_shift).clamp(0.1, 0.8);
         let base = Pt::new(c.x, c.y + r * 0.55);
         let outline = blade2(base, Pt::new(c.x, c.y - r * 0.95),
@@ -567,6 +603,14 @@ impl<'a> Painter<'a> {
                     stroke: Some(self.tone(0.06).alpha(0.35)), width: 0.8,
                 });
                 self.fill(streak_path(base, mid, mid, tip, 1.0, 0.1), WHITE.alpha(0.7));
+            }
+            Theme::Glass => {
+                // Test tube mouth-up where leaf would be, delivery
+                // tube from stem turning over into its mouth.
+                let tip = polar(base, len*0.82, angle);
+                let c = Pt::new(tip.x, tip.y - len*0.18);
+                self.stem(&[base, Pt::new(base.x+(tip.x-base.x)*0.3, base.y-len*0.35), Pt::new(c.x, c.y-len*0.55)], 1.1, 0.8);
+                self.glass_shard(c, (len*0.42).clamp(9.0, 30.0), rng);
             }
             Theme::Math => {
                 let tip = polar(base, len, angle);
@@ -738,6 +782,10 @@ impl<'a> Painter<'a> {
 
     /// Small entire leaflet (upstream M.leaflet).
     pub(crate) fn leaflet(&mut self, base: Pt, angle: f32, len: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { // ampoule on short tube
+            let tip=polar(base,len*0.7,angle); self.stem(&[base,tip],0.9,0.6);
+            return self.glass_shard(tip,(len*0.4).clamp(7.0,22.0),rng);
+        }
         let mut sp2 = sp.clone();
         sp2.leaflets = 1;
         // A leaflet bears no stipules of its own (recursion guard).
@@ -818,6 +866,12 @@ impl<'a> Painter<'a> {
 
     /// Forget-me-not cyme (upstream M.cyme).
     pub(crate) fn cyme(&mut self, from: Pt, angle: f32, len: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { // serpentine coil + ampoule at end
+            let _=sp; let side=if rng.chance(0.5){1.0}else{-1.0};
+            let pts:Vec<Pt>=(0..=36).map(|i|{let t=i as f32/36.0;let a=angle+side*(t*3.0*TAU).sin()*0.55;polar(from,len*0.85*t,a)}).collect();
+            self.stem(&pts,1.3,0.8); let end=*pts.last().unwrap();
+            return self.glass_shard(end,(len*0.16).clamp(7.0,18.0),rng);
+        }
         let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
         self.cyme_curl(from, angle, len, side, sp, rng, 0.75);
         if rng.chance(0.45) {
@@ -869,6 +923,15 @@ impl<'a> Painter<'a> {
 
     /// Wiry sprig (upstream M.sprig).
     pub(crate) fn sprig(&mut self, from: Pt, angle: f32, len: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { // tube with ampoules both sides + end
+            let _=sp; let end=polar(from,len*0.85,angle);
+            self.stem(&[from,from.add(end).scale(0.5),end],1.2,0.7);
+            let mut side=1.0;
+            for t in [0.3,0.55,0.8] { side=-side; let at=polar(from,len*0.85*t,angle);
+                let q=polar(at,len*0.22,angle+side*1.0); self.stem(&[at,q],0.8,0.5);
+                self.glass_shard(q,(len*0.13).clamp(6.0,16.0),rng); }
+            return self.glass_shard(end,(len*0.15).clamp(7.0,18.0),rng);
+        }
         fn branch(p: &mut Painter, at: Pt, a: f32, len: f32, depth: i32, w: f32,
                   sp: &Species, rng: &mut Rng) {
             let bend = rng.sym(0.35);
@@ -907,6 +970,14 @@ impl<'a> Painter<'a> {
 
     /// Queen Anne's lace umbel (upstream M.umbel).
     pub(crate) fn umbel(&mut self, c: Pt, r: f32, sp: &Species, rng: &mut Rng) {
+        if self.is_glass() { // fan of tubes ending in bulbs
+            let _=sp; let n=rng.int(4,6);
+            for k in 0..n { let a=(k as f32-(n-1)as f32/2.0)*(1.8/n as f32);
+                let end=polar(c,r*0.82,a); self.stem(&[c,polar(c,r*0.45,a*0.7),end],1.0,0.6);
+                self.fill(circle_path(end,(r*0.16).clamp(4.0,12.0)),self.tone(0.88).alpha(0.7));
+                self.out.push(Shape::stroked(circle_path(end,(r*0.16).clamp(4.0,12.0)),self.tone(0.07).alpha(0.85),0.7)); }
+            return;
+        }
         let rays_n = sp.trait_int("rays", 0);
         let nr = if rays_n > 0 { rays_n.clamp(6, 11) } else { rng.int(8, 11) };
         let mut rays = Vec::new();

@@ -11,16 +11,13 @@
 //! - Geometric: flat-facet leaves/flowers in `flora.rs`, crystals
 //!   (`Painter::crystal`) in `tracery.rs`. Upstream is flat tones
 //!   with white seams and no wash anywhere; flora still washes.
-//! - Math: sine-lens leaves in `flora.rs`, golden-spiral ornament
-//!   in `grow.rs`. Upstream is mostly drawn glyphs/figures
-//!   (integrals, matrices, fractals) with no plant at all.
-//! - Shells: `shells.rs` (own layout in `grow.rs`).
-//! - Glass: glassware ornaments (`Painter::glass_shard` — vessels,
-//!   ampoules, capillary coils) in `tracery.rs`; upstream grows the
-//!   whole plant as glass tubing/vessels, flora stems still plant.
-//! - Chemistry: glassware/molecules/atoms (`Painter::molecule`) in
-//!   `tracery.rs`; upstream is separate figures with paper around
-//!   them and no plant, grow still mixes in flowers.
+//! - Math: no plant — figures/glyphs only (`grow_figures` +
+//!   `Painter::math_figure`/`math_glyph`): corner figure, family
+//!   down the column with copper arrows, glyph row, largest-hole fill.
+//! - Shells: `shells.rs` + wrack strands/cabinet in `grow.rs`.
+//! - Glass: whole plant as glass tubing (`flora.rs` dispatch).
+//! - Chemistry: no plant — separate figures (`grow_figures`):
+//!   corner, series, shelf row, largest-hole figures/bubbles.
 use crate::Theme;
 
 pub struct ThemeDef {
@@ -53,7 +50,7 @@ pub const REGISTRY: &[ThemeDef] = &[
         label: "Math",
         id: "math",
         blurb: "Mathematical figures scattered largest-hole-first",
-        ornament: "golden spirals",
+        ornament: "Maurer roses, Koch, gasket, glyphs",
     },
     ThemeDef {
         theme: Theme::Shells,

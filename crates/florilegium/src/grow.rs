@@ -188,6 +188,8 @@ pub fn grow_page(opts: &Options, page: &PageCtx, margin: Rect, text: Rect) -> Ve
 
     if opts.theme == Theme::Shells {
         grow_shells(&mut p, &mut field, opts, garden_top, &mut rng);
+    } else if matches!(opts.theme, Theme::Chemistry | Theme::Math) {
+        grow_figures(&mut p, &mut field, opts, garden_top, &mut rng);
     } else {
         grow_plants(
             &mut p,
@@ -204,7 +206,7 @@ pub fn grow_page(opts: &Options, page: &PageCtx, margin: Rect, text: Rect) -> Ve
 
 
     // Shells on the ground at the foot of the plants.
-    if opts.shells && opts.theme != Theme::Shells && page.page % 3 == 2 {
+    if opts.shells && !matches!(opts.theme, Theme::Shells|Theme::Chemistry|Theme::Math) && page.page % 3 == 2 {
         let n = 2 + rng.usize(2);
         for i in 0..n {
             let cx = margin.x + margin.w * (0.22 + 0.28 * i as f32) + rng.range(-6.0, 6.0);
@@ -219,7 +221,12 @@ pub fn grow_page(opts: &Options, page: &PageCtx, margin: Rect, text: Rect) -> Ve
             let sp = page_species[i % page_species.len()];
             let c = Pt::new(margin.right() - 13.0, *y);
             let mut copper = Painter::new(&pal, opts.theme);
-            copper.flower(c, 10.0, sp, 0.45, &mut rng);
+            match opts.theme {
+                Theme::Chemistry => copper.molecule(c, 11.0, &mut rng),
+                Theme::Math => copper.math_glyph(c, 11.0, &mut rng),
+                Theme::Shells => copper.shell(i % 6, c, 11.0, &mut rng),
+                _ => copper.flower(c, 10.0, sp, 0.45, &mut rng),
+            }
             // Recolour toward copper: the way headings were once
             // picked out in red.
             for shape in &mut copper.out {
@@ -263,10 +270,12 @@ pub fn grow_fill(opts: &Options, page: &PageCtx, rect: Rect) -> Vec<Shape> {
     let mut field = Field::new(rect.inset(3.0));
     if opts.theme == Theme::Shells {
         grow_shells(&mut p, &mut field, opts, rect.y, &mut rng);
+    } else if matches!(opts.theme, Theme::Chemistry | Theme::Math) {
+        grow_figures(&mut p, &mut field, opts, rect.y, &mut rng);
     } else {
         grow_plants(&mut p, &mut field, opts, &page_species, season, rect.y, true, if opts.visitors { (4.0 * opts.density).round() as usize } else { 0 }, &mut rng);
     }
-    if opts.shells && opts.theme != Theme::Shells {
+    if opts.shells && !matches!(opts.theme, Theme::Shells|Theme::Chemistry|Theme::Math) {
         let n = 3 + rng.usize(3);
         for i in 0..n {
             let cx = rect.x + rect.w * (i as f32 + 0.5) / n as f32 + rng.range(-14.0, 14.0);
@@ -566,7 +575,13 @@ pub(crate) fn grow_plants(
             ])
         };
         let flip = if rng.chance(0.5) { 1.0 } else { -1.0 };
-        p.visitor(kind, c, (r * 0.72).min(30.0), flip, rng);
+        if opts.theme == Theme::Glass {
+            // butterfly=benzene, bee=water, snail=tap, bird=retort
+            p.molecule(c, (r * 0.72).min(30.0), rng);
+        } else {
+            p.visitor(kind, c, (r * 0.72).min(30.0), flip, rng);
+        }
+        let _ = flip;
         field.occupy(c, r * 0.9);
     }
 
@@ -789,25 +804,8 @@ fn draw_motif(
         Theme::Geometric if matches!(name, "flower" | "lily") && rng.chance(0.5) => {
             return p.crystal(centre, s * 0.8, rng);
         }
-        Theme::Glass if matches!(name, "flower" | "leaf" | "blossoms") => {
-            return p.glass_shard(centre, s * 0.8, rng);
-        }
-        Theme::Chemistry if matches!(name, "flower" | "blossoms" | "umbel")
-            && rng.chance(0.6) =>
-        {
-            return p.molecule(centre, s * 0.8, rng);
-        }
-        Theme::Math if name == "umbel" => {
-            let mut pts = Vec::new();
-            for i in 0..=48 {
-                let t = i as f32 / 48.0;
-                let a = t * 4.5 * TAU;
-                pts.push(Pt::new(centre.x + s * t * a.cos(), centre.y + s * t * a.sin()));
-            }
-            p.out.push(Shape::stroked(curve_path(&pts), p.tone(0.30).alpha(0.7), 1.0));
-            let t0 = p.pal.flower_t(sp, Some(rng));
-            return p.simple_flower(centre, s * 0.4, 5, t0, sp, rng);
-        }
+        Theme::Math => return p.math_figure(centre, s * 0.8, rng),
+        Theme::Chemistry => return p.molecule(centre, s * 0.8, rng),
         _ => {}
     }
     match name {
@@ -846,32 +844,170 @@ fn draw_motif(
     }
 }
 
+/// Chemistry/Math: separate figures, no plant (upstream
+/// theme-chemistry / theme-math page layout): one large corner
+/// figure, a series/family down the column growing toward the
+/// corner (copper arrows for math, none for chemistry), a shelf
+/// row / equation row along the foot, then largest-hole-first
+/// figures + glyphs/bubbles with paper around them.
+pub(crate) fn grow_figures(p: &mut Painter, field: &mut Field, opts: &Options, garden_top: f32, rng: &mut Rng) {
+    let rect = field.rect;
+    let density = opts.density.clamp(0.2, 1.6);
+    let chem = opts.theme == Theme::Chemistry;
+    let h = rect.bottom() - garden_top;
+    // Corner figure, low where column meets foot.
+    let cr = (rect.w * 0.36).min(64.0) * (0.7 + 0.3 * density);
+    let corner = Pt::new(rect.x + cr + 4.0, rect.bottom() - cr - 4.0);
+    if chem { p.molecule(corner, cr, rng); } else { p.math_figure(corner, cr, rng); }
+    field.occupy(corner, cr * 0.95);
+    // Series down the column, growing toward the corner.
+    let n_series = ((h / 150.0).round() as usize).clamp(3, 6);
+    let mut prev: Option<Pt> = None;
+    for i in 0..n_series {
+        let t = i as f32 / (n_series - 1).max(1) as f32;
+        let r = (rect.w * (0.16 + 0.17 * t)).min(52.0);
+        let c = Pt::new(
+            rect.x + rect.w * (0.5 + 0.22 * (t * 5.0).sin()),
+            garden_top + h * (0.08 + 0.62 * t),
+        );
+        if field.free_radius(c) < r * 0.75 { continue; }
+        if chem {
+            // atoms in order / vessel filling: molecule figures
+            p.molecule(c, r, rng);
+        } else {
+            p.math_figure(c, r, rng);
+            if let Some(q) = prev {
+                // small copper arrow joining the family
+                let mid = q.add(c).scale(0.5);
+                p.out.push(Shape::stroked(
+                    vec![Seg::Move(Pt::new(mid.x - 4.0, mid.y - 7.0)),
+                         Seg::Line(Pt::new(mid.x, mid.y + 2.0)),
+                         Seg::Line(Pt::new(mid.x + 4.0, mid.y - 7.0))],
+                    p.pal.accent.shade(-0.05).alpha(0.9), 1.1));
+            }
+        }
+        prev = Some(c);
+        field.occupy(c, r * 0.95);
+    }
+    // Shelf (chemistry) / equation row (math) along the foot.
+    let shelf_y = rect.bottom() - 6.0;
+    if chem {
+        p.out.push(Shape::stroked(
+            vec![Seg::Move(Pt::new(rect.x + 4.0, shelf_y)),
+                 Seg::Line(Pt::new(rect.right() - 4.0, shelf_y))],
+            p.pal.accent.shade(-0.05).alpha(0.85), 0.9));
+    }
+    let n_row = ((rect.w / 74.0).round() as usize).clamp(1, 7);
+    for i in 0..n_row {
+        let r = (rect.w / n_row as f32 * 0.34).clamp(13.0, 34.0);
+        let c = Pt::new(rect.x + rect.w * (i as f32 + 0.5) / n_row as f32,
+                        shelf_y - r - 2.0);
+        if field.free_radius(c) < r * 0.7 { continue; }
+        if chem { p.glass_shard(c, r, rng); } else { p.math_glyph(c, r * 0.8, rng); }
+        field.occupy(c, r * 0.92);
+    }
+    // Largest hole first: more figures, glyphs/bubbles, dots.
+    let min_r = (11.0 / density).max(6.5);
+    let max_figs = (44.0 * density * (rect.w * h / (170.0 * 780.0)).max(0.35)) as usize + 6;
+    let mut placed = 0usize;
+    for _ in 0..300 {
+        if placed >= max_figs { break; }
+        let Some((c, free)) = field.largest_free(rng) else { break };
+        if free < min_r { break; }
+        let r = (free * 0.85).min(40.0);
+        match rng.f32() {
+            x if x < 0.62 => if chem { p.molecule(c, r, rng) } else { p.math_figure(c, r, rng) },
+            x if x < 0.88 => if chem { p.bubbles(c, r * 0.6, rng) } else { p.math_glyph(c, r * 0.85, rng) },
+            _ => {
+                // dot / ring
+                if rng.chance(0.4) {
+                    p.out.push(Shape::stroked(circle_path(c, r * 0.4),
+                        if rng.chance(0.3) { p.pal.accent.shade(-0.05) } else { p.tone(0.4) }, 0.8));
+                } else {
+                    p.out.push(Shape::filled(circle_path(c, r * 0.32), p.tone(0.35).alpha(0.85)));
+                }
+            }
+        }
+        placed += 1;
+        field.occupy(c, free * 0.94);
+    }
+}
+
+/// Shells theme (upstream theme-shells): strands of wrack — flat
+/// strap with midrib that forks, paired air bladders, swollen
+/// tips — from a pebble in the corner up the column and along the
+/// foot, cabinet of four shells low in the corner (largest
+/// nearest), then shells packed largest-hole-first among wrack.
 pub(crate) fn grow_shells(p: &mut Painter, field: &mut Field, opts: &Options, garden_top: f32, rng: &mut Rng) {
     let density = opts.density.clamp(0.2, 1.6);
-    // Strands of wrack first.
-    for _ in 0..5 {
-        let x = field.rect.x + rng.range(0.1, 0.9) * field.rect.w;
-        let pts: Vec<Pt> = (0..=6)
-            .map(|i| {
-                let t = i as f32 / 6.0;
-                Pt::new(
-                    x + (t * PI * 2.2).sin() * 12.0,
-                    garden_top + t * (field.rect.bottom() - garden_top),
-                )
-            })
-            .collect();
-        p.stem(&pts, 1.0, 0.4);
-    }
-    let min_r = (17.0 / density).max(9.0);
-    let mut guard = 0;
-    while guard < 120 {
-        guard += 1;
-        let Some((c, r)) = field.largest_free(rng) else {
-            break;
-        };
-        if r < min_r {
-            break;
+    let rect = field.rect;
+    let h = rect.bottom() - garden_top;
+    // Pebble in the corner.
+    let pebble = Pt::new(rect.x + rect.w * 0.24, rect.bottom() - 16.0);
+    p.out.push(Shape::filled(ellipse_path(pebble, 17.0, 10.0, 0.2), p.tone(0.55).alpha(0.9)));
+    p.out.push(Shape::stroked(ellipse_path(pebble, 17.0, 10.0, 0.2), p.tone(0.08).alpha(0.7), 0.8));
+    // Wrack strands: 2-4 up the column, 1-2 along the foot.
+    let n_strands = if density < 0.35 { 1 } else { 2 + rng.usize(3) };
+    for s_idx in 0..n_strands {
+        let along_foot = s_idx >= 2 && rect.w > 220.0;
+        let mut pts: Vec<Pt> = Vec::new();
+        let steps = 26;
+        let x0 = rect.x + rect.w * rng.range(0.18, 0.82);
+        let ph = rng.range(0.0, 9.0);
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let pt = if along_foot {
+                Pt::new(rect.x + 8.0 + t * (rect.w - 16.0),
+                        rect.bottom() - 22.0 - 26.0 * (t * 5.0 + ph).sin().abs())
+            } else {
+                Pt::new((x0 + (t * 6.0 + ph).sin() * rect.w * 0.16)
+                            .clamp(rect.x + 10.0, rect.right() - 10.0),
+                        rect.bottom() - 14.0 - t * (h - 24.0))
+            };
+            pts.push(pt);
         }
+        // Flat strap (ribbon) + midrib.
+        p.out.push(Shape::filled(ribbon_path(&pts, 5.5, 2.2), p.tone(0.38).alpha(0.85)));
+        p.out.push(Shape::stroked(curve_path(&pts), p.tone(0.10).alpha(0.8), 0.8));
+        // Forks, paired bladders, swollen tip.
+        for (i, at) in pts.iter().enumerate().step_by(4).skip(1) {
+            let side = if i % 8 == 0 { 1.0 } else { -1.0 };
+            if rng.chance(0.55) {
+                let end = Pt::new(at.x + side * rng.range(22.0, 42.0), at.y - rng.range(8.0, 30.0));
+                let fork = vec![*at, at.add(end).scale(0.5), end];
+                p.out.push(Shape::filled(ribbon_path(&fork, 3.4, 1.4), p.tone(0.42).alpha(0.85)));
+                p.out.push(Shape::filled(circle_path(end, 4.2), p.tone(0.30).alpha(0.9)));
+            }
+            if rng.chance(0.7) {
+                for k in [-1.0f32, 1.0] {
+                    let bc = Pt::new(at.x + k * 6.5, at.y + rng.sym(3.0));
+                    p.out.push(Shape::filled(ellipse_path(bc, 4.6, 6.2, k * 0.4), p.tone(0.30).alpha(0.92)));
+                    p.out.push(Shape::filled(circle_path(Pt::new(bc.x - 1.4, bc.y - 2.0), 1.3),
+                        Paint::rgb(1.0, 1.0, 1.0).alpha(0.75)));
+                }
+            }
+            field.occupy(*at, 7.0);
+        }
+        let tip = *pts.last().unwrap();
+        p.out.push(Shape::filled(ellipse_path(tip, 5.0, 7.5, 0.3), p.tone(0.28).alpha(0.92)));
+    }
+    // Cabinet of four, low in the corner, largest nearest it.
+    let cab = [34.0f32, 27.0, 21.0, 16.0];
+    for (i, r) in cab.iter().enumerate() {
+        let c = Pt::new(
+            (rect.x + rect.w * (0.30 + 0.19 * i as f32)).min(rect.right() - r - 2.0),
+            rect.bottom() - r - 8.0 - (i as f32) * 13.0,
+        );
+        p.shell((opts.seed as usize + i) % 6, c, *r, rng);
+        field.occupy(c, r * 0.95);
+    }
+    // Packed among the wrack, largest hole first.
+    let min_r = (16.0 / density).max(9.0);
+    let mut guard = 0;
+    while guard < 140 {
+        guard += 1;
+        let Some((c, r)) = field.largest_free(rng) else { break };
+        if r < min_r { break; }
         p.shell(rng.usize(6), c, (r * 0.9).min(38.0), rng);
         field.occupy(c, r * 0.94);
     }
@@ -1019,7 +1155,11 @@ mod tests {
         for theme in Theme::ALL {
             opts.theme = theme;
             let shapes = grow_page(&opts, &page, margin, text);
-            assert!(shapes.len() > 80, "{theme:?} too sparse: {}", shapes.len());
+            let min = if matches!(theme, Theme::Chemistry|Theme::Math) { 40 } else { 80 };
+            assert!(shapes.len() > min, "{theme:?} too sparse: {}", shapes.len());
+            if matches!(theme, Theme::Chemistry|Theme::Math) {
+                assert!(shapes.len() < 400, "{theme:?} bloated: {}", shapes.len());
+            }
         }
         opts.theme = Theme::Species;
         opts.visitors = false;
@@ -1062,7 +1202,8 @@ mod tests {
         for theme in Theme::ALL {
             opts.theme = theme;
             let shapes = grow_fill(&opts, &page, rect);
-            assert!(shapes.len() > 150, "{theme:?} fill too sparse: {}", shapes.len());
+            let min = if matches!(theme, Theme::Chemistry|Theme::Math) { 55 } else { 150 };
+            assert!(shapes.len() > min, "{theme:?} fill too sparse: {}", shapes.len());
             // Deterministic.
             assert_eq!(shapes, grow_fill(&opts, &page, rect));
             // Reaches across the width and down to the foot, and
