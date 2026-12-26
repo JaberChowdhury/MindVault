@@ -99,6 +99,7 @@ mod terminal_panel;
 pub mod themes;
 mod toast;
 mod todo_board;
+pub mod todo_v2;
 pub mod todo_format;
 mod trash;
 mod ui_tokens;

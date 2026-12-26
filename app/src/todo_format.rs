@@ -110,6 +110,17 @@ pub struct TodoBoard {
     pub columns: Vec<TodoColumn>,
     #[serde(default)]
     pub cards: Vec<TodoCard>,
+    /// Saved filter/view presets (additive, v2 UI; older builds
+    /// preserve via `extra`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_views: Vec<SavedView>,
+    /// Board background: preset id (`tint-coral`, `gradient-dusk`,
+    /// …) or `#hex`; theme-safe rendering in the UI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Card density preference: `"compact"` | `"comfortable"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density: Option<String>,
     /// Unknown top-level fields, preserved verbatim (flattened).
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -136,6 +147,10 @@ pub struct TodoColumn {
     /// leaving one clears it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub done: bool,
+    /// On-enter automation (labels/priority applied when a card
+    /// lands in this column).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<ColumnAutomation>,
     /// Unknown column fields, preserved verbatim (flattened).
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -173,6 +188,33 @@ pub struct TodoCard {
     pub completed: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub archived: bool,
+    /// Assignee display name (avatar initials in UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    /// Cover: `#hex` colour strip or vault-relative image path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtasks: Vec<Subtask>,
+    /// Recurrence rule: `daily`|`weekly`|`monthly`|`every:Nd`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence: Option<String>,
+    /// Card ids this card is blocked by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub tracked_seconds: u64,
+    /// RFC3339 timer start while time tracking runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer_started: Option<String>,
+    /// Timeline start `YYYY-MM-DD` (due is the end).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<String>,
+    /// Linked note: vault-relative path or wikilink target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_link: Option<String>,
     /// Unknown card fields, preserved verbatim (flattened).
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -180,6 +222,54 @@ pub struct TodoCard {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+/// One subtask on a card (structured, unlike description
+/// checklists; progress combines both).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Subtask {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub done: bool,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A saved board view: filter + grouping + sort preset.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedView {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// `overdue`|`today`|`week`|`none`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_filter: Option<String>,
+    /// `label`|`priority`|`assignee`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swimlane: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Column on-enter automation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ColumnAutomation {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_priority: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 /// Card priority. Serialised as `"low" | "medium" | "high" |
@@ -268,6 +358,7 @@ impl TodoBoard {
             wip_limit: None,
             collapsed: false,
             done,
+            automation: None,
             extra: Map::new(),
         };
         Self {
@@ -279,6 +370,9 @@ impl TodoBoard {
                 column("Finished", true),
             ],
             cards: Vec::new(),
+            saved_views: Vec::new(),
+            background: None,
+            density: None,
             extra: Map::new(),
         }
     }
@@ -648,6 +742,7 @@ impl TodoBoard {
             wip_limit: None,
             collapsed: false,
             done: false,
+            automation: None,
             extra: Map::new(),
         });
         id
@@ -768,6 +863,16 @@ impl TodoBoard {
             updated: now_rfc3339.to_string(),
             completed: done.then(|| now_rfc3339.to_string()),
             archived: false,
+            assignee: None,
+            cover: None,
+            subtasks: Vec::new(),
+            recurrence: None,
+            blocked_by: Vec::new(),
+            estimate_minutes: None,
+            tracked_seconds: 0,
+            timer_started: None,
+            start_date: None,
+            note_link: None,
             extra: Map::new(),
         });
         Some(id)
