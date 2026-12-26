@@ -17,6 +17,9 @@ impl Render for Editor {
         let theme = Theme::of(cx).clone();
         let layout = cx.editor_layout();
         let focused = self.focus_handle.is_focused(window);
+        // Ghost text (host provider; see ghost.rs). Cached on
+        // revision+selection, so this is free on blink frames.
+        self.refresh_ghost(focused);
         // Vim's block caret in normal/visual, the bar in insert; with
         // vim off the app-wide shape stands.
         let caret_shape = self.vim.enabled.then_some(match self.vim.mode {
@@ -721,6 +724,7 @@ impl Render for Editor {
             .children(self.image_target(cx))
             .children(self.resize_preview())
             .children(self.fold_chevrons(focused, &theme, cx))
+            .children(self.ghost_element(focused, &theme, cx))
             .children(self.extra_carets(focused, &theme))
             .children(self.handle(focused, &theme, cx))
             .children(self.resize_handle(&theme, cx))

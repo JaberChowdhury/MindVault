@@ -154,6 +154,7 @@ impl NotesApp {
         });
         self.register_editor_target(note, editor.entity_id(), cx);
         self.wire_editor_vim(&editor, cx);
+        self.install_ghost_provider(&editor, cx);
         // Fold settings from Settings, and this note's folds from the
         // last session, restored against the note as it stands.
         let fold_settings = self.fold_settings();
@@ -198,6 +199,7 @@ impl NotesApp {
                 this.on_note_edited(note, cx);
                 this.find_note_edited(note, cx);
                 this.refresh_spellcheck(note, cx);
+                this.suggest_note_edited(note);
                 // A checkbox flip stamps (or un-stamps) the Tasks done
                 // date. Deferred: applying inside the document's own
                 // event would re-enter it, and the recompute against the

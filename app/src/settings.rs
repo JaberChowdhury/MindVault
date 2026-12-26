@@ -554,6 +554,16 @@ pub struct SettingsState {
     pub spellcheck_enabled: bool,
     /// Bundled dictionary spellcheck uses (global, write-through).
     pub spellcheck_dictionary: crate::spellcheck::DictionaryKind,
+    /// Ghost-text suggestions (built-in plugin `suggestions`;
+    /// global, write-through; see `suggest.rs`). The on/off
+    /// switch is the plugin itself; these are its tweaks.
+    pub suggest_min_chars: u8,
+    /// Ghost opacity percent of the muted text token.
+    pub suggest_opacity: u8,
+    pub suggest_source_vault: bool,
+    pub suggest_source_dictionary: bool,
+    pub suggest_source_next_word: bool,
+    pub suggest_source_spell: bool,
     /// Typewriter/focus mode (global, write-through; off by
     /// default). Applied to every open editor on toggle.
     pub focus_mode: bool,
@@ -763,6 +773,12 @@ impl Default for SettingsState {
             vim_enabled: false,
             spellcheck_enabled: true,
             spellcheck_dictionary: crate::spellcheck::DictionaryKind::default(),
+            suggest_min_chars: 3,
+            suggest_opacity: 45,
+            suggest_source_vault: true,
+            suggest_source_dictionary: true,
+            suggest_source_next_word: true,
+            suggest_source_spell: true,
             focus_mode: false,
             editor_alignment: EditorAlignment::default(),
             line_numbers: false,
@@ -7115,6 +7131,7 @@ fn core_plugin_page(
         "quick-capture" | "voice-to-text" | "backup-health" => {
             col = col.child(crate::system_features::settings_section(app, theme, id, cx))
         }
+        "suggestions" => col = col.child(crate::suggest::settings_section(app, theme, cx)),
         "linter" => col = col.child(crate::linter::settings_section(app, theme, cx)),
         "canvas" => col = col.child(canvas_tab(app, theme, cx)),
         "templates" | "daily-notes" | "calendar" => col = col.child(templates_tab(app, theme, cx)),
@@ -7776,6 +7793,20 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Dictionary",
         "spellcheck language dictionary",
     ),
+    SettingEntry {
+        tab: SettingsTab::CorePlugins,
+        group: "Ghost suggestions",
+        title: "Minimum characters",
+        keywords: "ghost suggestion autocomplete completion tab min chars length",
+        plugin: Some("suggestions"),
+    },
+    SettingEntry {
+        tab: SettingsTab::CorePlugins,
+        group: "Ghost suggestions",
+        title: "Ghost opacity",
+        keywords: "ghost suggestion autocomplete faint opacity visibility",
+        plugin: Some("suggestions"),
+    },
     // Files & links
     entry(
         SettingsTab::FilesLinks,

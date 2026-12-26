@@ -2929,20 +2929,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "feat-citation"
+name = "feat-suggest"
 version = "0.1.0"
 dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "feat-clipper"
-version = "0.1.0"
-
-[[package]]
-name = "feat-share"
-version = "0.1.0"
-dependencies = [
+ "serde",
  "serde_json",
 ]
 
@@ -4676,9 +4666,7 @@ dependencies = [
  "chrono",
  "diff-view",
  "excalidraw-render",
- "feat-citation",
- "feat-clipper",
- "feat-share",
+ "feat-suggest",
  "flate2",
  "font-kit",
  "hayro",

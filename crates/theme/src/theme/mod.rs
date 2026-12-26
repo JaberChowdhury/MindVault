@@ -431,6 +431,15 @@ impl Theme {
         }
     }
 
+    /// Ghost-text suggestion colour: the muted text token at the
+    /// user's ghost opacity (0.0–1.0 of muted's own alpha), so a
+    /// suggestion always reads as fainter than real prose in
+    /// every theme, dark or light.
+    pub fn ghost_text(&self, opacity: f32) -> Hsla {
+        self.text_muted
+            .alpha(self.text_muted.a * opacity.clamp(0.0, 1.0))
+    }
+
     /// Overlay ink at `alpha` — see [`ink`](crate::paint::ink).
     pub fn ink(&self, alpha: f32) -> Hsla {
         paint::ink_for(self.appearance, alpha)
