@@ -1206,11 +1206,9 @@ impl NotesApp {
             }
             crate::organise::StatsTab::Writing => {
                 let tasks_total = stats.tasks_open + stats.tasks_done;
-                let pct = if tasks_total == 0 {
-                    0
-                } else {
-                    stats.tasks_done * 100 / tasks_total
-                };
+                let pct = (stats.tasks_done * 100)
+                    .checked_div(tasks_total)
+                    .unwrap_or(0);
                 body = body.child(cards(vec![
                     ("Active days (30d)", fmt_num(stats.active_days_30)),
                     ("Active days (90d)", fmt_num(stats.active_days_90)),

@@ -1025,7 +1025,7 @@ pub(crate) fn vault_stats(
             )
         })
         .collect();
-    largest_attachments.sort_by(|a, b| b.2.cmp(&a.2));
+    largest_attachments.sort_by_key(|a| std::cmp::Reverse(a.2));
     largest_attachments.truncate(8);
 
     // Tags.
@@ -1164,7 +1164,7 @@ pub(crate) fn vault_stats(
                 .map(|t| (t, n.title.clone(), n.path.clone()))
         })
         .collect();
-    recent.sort_by(|a, b| b.0.cmp(&a.0));
+    recent.sort_by_key(|a| std::cmp::Reverse(a.0));
     let recently_modified: Vec<NoteRow> = recent
         .into_iter()
         .take(8)
@@ -2065,7 +2065,7 @@ mod tests {
 
     #[test]
     fn analytics_distributions_heatmap_tasks_health() {
-        let notes = vec![
+        let notes = [
             indexed(
                 "/vault/A.md",
                 "A",
