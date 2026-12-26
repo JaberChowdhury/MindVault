@@ -460,6 +460,42 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         "ribbon-vault-stats",
         "show-vault-statistics",
     ),
+    ribbon(
+        settings(
+            plugin(
+                "flashcards",
+                "Flashcards",
+                "Spaced-repetition review of Q::/A::, #flashcard and cloze cards in your notes (SM-2).",
+                glyph::Layers,
+                &["open-flashcards", "export-flashcards-anki"],
+            ),
+            &[setting(
+                "flashcards_include_cloze",
+                "Include cloze cards",
+                "Review {{c1::…}} cloze deletions alongside Q/A cards.",
+            )],
+        ),
+        "ribbon-flashcards",
+        "open-flashcards",
+    ),
+    ribbon(
+        settings(
+            plugin(
+                "study-mode",
+                "Study mode",
+                "Exam countdowns, syllabus checklist progress, revision due and a pomodoro timer.",
+                glyph::BookOpen,
+                &["open-study-mode", "toggle-pomodoro"],
+            ),
+            &[setting(
+                "study_auto_break",
+                "Auto-start break",
+                "Start the pomodoro break automatically when focus ends.",
+            )],
+        ),
+        "ribbon-study",
+        "open-study-mode",
+    ),
     // Bottom cluster.
     ribbon(
         plugin(
@@ -620,6 +656,27 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
             "edit-task",
             "insert-tasks-query",
             "show-tasks",
+        ],
+    ),
+    settings(
+        plugin(
+            "task-reminders",
+            "Task reminders",
+            "Remind about 📅 / due:: task dates and .todo card dues, with lead time, quiet hours and snooze. Fires only while MindVault runs.",
+            glyph::Clock,
+            &["check-task-reminders"],
+        ),
+        &[
+            setting(
+                "reminders_system_notifications",
+                "System notifications",
+                "Also send an OS notification when a reminder fires (the in-app toast always shows).",
+            ),
+            setting(
+                "reminders_quiet_hours",
+                "Quiet hours",
+                "Hold reminders between 22:00 and 07:00; they fire after, never dropped.",
+            ),
         ],
     ),
     plugin(
@@ -967,6 +1024,8 @@ mod tests {
             "ribbon-reports",
             "ribbon-ai",
             "ribbon-vault-stats",
+            "ribbon-flashcards",
+            "ribbon-study",
             "ribbon-workspaces",
             "ribbon-vaults",
             "ribbon-settings",
@@ -974,7 +1033,7 @@ mod tests {
         ] {
             assert!(registered.contains(element_id), "{element_id} unregistered");
         }
-        assert_eq!(registered.len(), 25);
+        assert_eq!(registered.len(), 27);
     }
 
     #[test]

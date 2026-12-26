@@ -21,6 +21,9 @@ members = [
     "crates/feat-capture",
     "crates/feat-voice",
     "crates/feat-backup",
+    "crates/feat-flashcards",
+    "crates/feat-study",
+    "crates/feat-reminders",
     "app",
 ]
 

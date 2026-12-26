@@ -1578,7 +1578,8 @@ impl NotesApp {
             let note = self.note_index(id);
             let is_stats = self.is_stats_tab(id);
             let is_todo = self.is_todo_tab(id);
-            if note.is_none() && !is_stats && !is_todo {
+            let feat_kind = self.feat_tab_kind(id);
+            if note.is_none() && !is_stats && !is_todo && feat_kind.is_none() {
                 continue;
             }
             let key = SharedString::from(format!("note-{pane}-{id}"));
@@ -1591,6 +1592,8 @@ impl NotesApp {
             let group = pane_state.group_of(id).cloned();
             let title = if is_stats {
                 "Vault statistics".to_string()
+            } else if let Some(kind) = feat_kind {
+                kind.title().to_string()
             } else if is_todo {
                 self.todo_tab_title(id)
             } else if let Some(note) = note
@@ -1607,6 +1610,12 @@ impl NotesApp {
             }
             if is_todo {
                 label = label.with_icon(glyph::ListTodo);
+            }
+            if let Some(kind) = feat_kind {
+                label = label.with_icon(match kind {
+                    super::study_features::FeatTab::Flashcards => glyph::Layers,
+                    super::study_features::FeatTab::Study => glyph::BookOpen,
+                });
             }
             if pinned {
                 // Pin indicator, and no close button: a pinned tab
@@ -1638,6 +1647,8 @@ impl NotesApp {
                     this.focus_pane(visual_second, cx);
                     if is_stats {
                         this.close_stats_tab(cx);
+                    } else if let Some(kind) = feat_kind {
+                        this.close_feat_tab(kind, cx);
                     } else if is_todo {
                         this.close_todo_tab(id, cx);
                     } else if let Some(note) = note {
@@ -1660,6 +1671,8 @@ impl NotesApp {
                     this.focus_pane(visual_second, cx);
                     if is_stats {
                         this.open_stats_tab(cx);
+                    } else if let Some(kind) = feat_kind {
+                        this.open_feat_tab(kind, cx);
                     } else if is_todo {
                         this.open_todo_tab(id, cx);
                     } else if let Some(note) = note {
@@ -2301,6 +2314,36 @@ impl NotesApp {
                     cx,
                     |this, _window, cx| this.open_stats_tab(cx),
                 )),
+                "flashcards" => Some(self.tab_press(
+                    theme,
+                    "ribbon-flashcards",
+                    item(
+                        "ribbon-flashcards",
+                        glyph::Layers,
+                        self.feat_tab_active(super::study_features::FeatTab::Flashcards),
+                        "Flashcards".to_string(),
+                        Some("open-flashcards"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        this.open_feat_tab(super::study_features::FeatTab::Flashcards, cx)
+                    },
+                )),
+                "study-mode" => Some(self.tab_press(
+                    theme,
+                    "ribbon-study",
+                    item(
+                        "ribbon-study",
+                        glyph::BookOpen,
+                        self.feat_tab_active(super::study_features::FeatTab::Study),
+                        "Study mode".to_string(),
+                        Some("open-study-mode"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        this.open_feat_tab(super::study_features::FeatTab::Study, cx)
+                    },
+                )),
                 "workspaces" => Some(self.tab_press(
                     theme,
                     "ribbon-workspaces",
@@ -2550,6 +2593,8 @@ impl NotesApp {
                 }
             }
             titles.insert(self.stats_tab_id, "Vault statistics".to_string());
+            titles.insert(self.feat.flashcards_tab_id, "Flashcards".to_string());
+            titles.insert(self.feat.study_tab_id, "Study mode".to_string());
             for (id, _) in &self.todo_tabs {
                 titles.insert(*id, self.todo_tab_title(*id));
             }
@@ -4307,7 +4352,12 @@ impl NotesApp {
             .then(|| crate::find_replace::render_bar(self, theme, cx));
         let Some(split) = &self.split else {
             let stats_active = self.stats_tab_active() && !self.tab_state.stacked;
-            let banner = if stats_active {
+            let feat_active = self
+                .tabs
+                .active()
+                .and_then(|id| self.feat_tab_kind(*id))
+                .filter(|_| !self.tab_state.stacked);
+            let banner = if stats_active || feat_active.is_some() {
                 None
             } else {
                 self.active_note()
@@ -4317,6 +4367,11 @@ impl NotesApp {
                 self.stacked_area(theme, window, cx, &self.tabs.clone(), true, false)
             } else if stats_active {
                 self.stats_tab_panel(theme, cx)
+            } else if let Some(kind) = feat_active {
+                match kind {
+                    super::study_features::FeatTab::Flashcards => self.flashcards_panel(theme, cx),
+                    super::study_features::FeatTab::Study => self.study_panel(theme, cx),
+                }
             } else {
                 self.document(theme, window, self.active_note(), false, cx)
             };
@@ -4332,7 +4387,7 @@ impl NotesApp {
                             page.child(self.editor_nav(theme, window, cx))
                         })
                         .when_some(
-                            if stats_active {
+                            if stats_active || feat_active.is_some() {
                                 None
                             } else {
                                 self.formatting_bar(theme, cx)
@@ -4444,6 +4499,10 @@ impl NotesApp {
         let todo_active = strip.active().is_some_and(|id| self.is_todo_tab(*id))
             && self.todo_pane.is_some()
             && !self.tab_state_for(visual_second).stacked;
+        let feat_active = strip
+            .active()
+            .and_then(|id| self.feat_tab_kind(*id))
+            .filter(|_| !self.tab_state_for(visual_second).stacked);
         let banner = if focused && !stats_active {
             note.and_then(|note| self.conflict_banner(theme, note, cx))
         } else {
@@ -4483,6 +4542,11 @@ impl NotesApp {
                 self.stacked_area(theme, window, cx, strip, focused, visual_second)
             } else if stats_active {
                 self.stats_tab_panel(theme, cx)
+            } else if let Some(kind) = feat_active {
+                match kind {
+                    super::study_features::FeatTab::Flashcards => self.flashcards_panel(theme, cx),
+                    super::study_features::FeatTab::Study => self.study_panel(theme, cx),
+                }
             } else if todo_active {
                 crate::todo_board::render(self, theme, window, cx)
             } else {
@@ -4978,11 +5042,14 @@ impl NotesApp {
             let note = self.note_index(id);
             let is_stats = self.is_stats_tab(id);
             let is_todo = self.is_todo_tab(id);
-            if note.is_none() && !is_stats && !is_todo {
+            let feat_kind = self.feat_tab_kind(id);
+            if note.is_none() && !is_stats && !is_todo && feat_kind.is_none() {
                 continue;
             }
             let tab_title = if is_stats {
                 "Vault statistics".to_string()
+            } else if let Some(kind) = feat_kind {
+                kind.title().to_string()
             } else if is_todo {
                 self.todo_tab_title(id)
             } else {
@@ -5023,6 +5090,8 @@ impl NotesApp {
                     this.focus_pane(visual_second, cx);
                     if is_stats {
                         this.open_stats_tab(cx);
+                    } else if let Some(kind) = feat_kind {
+                        this.open_feat_tab(kind, cx);
                     } else if is_todo {
                         this.open_todo_tab(id, cx);
                     } else if let Some(note) = note {
@@ -5123,6 +5192,8 @@ impl NotesApp {
                         this.focus_pane(visual_second, cx);
                         if is_stats {
                             this.close_stats_tab(cx);
+                        } else if let Some(kind) = feat_kind {
+                            this.close_feat_tab(kind, cx);
                         } else if is_todo {
                             this.close_todo_tab(id, cx);
                         } else if let Some(note) = note {
@@ -5148,6 +5219,15 @@ impl NotesApp {
                         .child(header)
                         .child(if is_stats {
                             self.stats_tab_panel(theme, cx)
+                        } else if let Some(kind) = feat_kind {
+                            match kind {
+                                super::study_features::FeatTab::Flashcards => {
+                                    self.flashcards_panel(theme, cx)
+                                }
+                                super::study_features::FeatTab::Study => {
+                                    self.study_panel(theme, cx)
+                                }
+                            }
                         } else if is_todo
                             && self.todo_pane.as_ref().is_some_and(|pane| {
                                 self.todo_tab_path(id).as_ref() == Some(&pane.path)

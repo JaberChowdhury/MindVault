@@ -1,0 +1,31 @@
+[package]
+name = "feat-flashcards"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "MindVault flashcards: parse Q/A, #flashcard and cloze cards from notes, SM-2 scheduling, Anki CSV export"
+
+[lib]
+name = "feat_flashcards"
+path = "src/lib.rs"
+
+# Only serde (already in the workspace lockfile); dates are plain
+# day numbers so the crate needs no clock/calendar dependency.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "allow", priority = -1 }
+dbg_macro = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

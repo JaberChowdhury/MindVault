@@ -1179,6 +1179,9 @@ impl NotesApp {
             self.settings.core_disabled.insert(id.to_string());
             self.close_plugin_surfaces(id, cx);
         }
+        if turning_on && matches!(id, "task-reminders" | "study-mode") {
+            self.arm_feat_timers(cx);
+        }
         match id {
             "page-preview" => self.settings.page_preview_enabled = turning_on,
             "git" => {
@@ -1245,6 +1248,19 @@ impl NotesApp {
                     self.close_stats_tab(cx);
                 }
             }
+            "flashcards" => {
+                if self.feat_tab_active(super::study_features::FeatTab::Flashcards) {
+                    self.close_feat_tab(super::study_features::FeatTab::Flashcards, cx);
+                }
+            }
+            "study-mode" => {
+                if self.feat_tab_active(super::study_features::FeatTab::Study) {
+                    self.close_feat_tab(super::study_features::FeatTab::Study, cx);
+                }
+            }
+            // task-reminders: no surface; its timer loop sees the
+            // switch off on the next tick and stops without
+            // re-arming (arm_feat_timers).
             _ => {}
         }
     }
@@ -1324,7 +1340,9 @@ impl NotesApp {
             "link_previews_enabled" => settings.link_previews_enabled,
             "local_ai_enabled" => settings.local_ai_enabled,
             "diff_show_commits" => settings.diff_show_commits,
-            _ => false,
+            // Study features keep their toggles in their own
+            // .mindvault/*.json state (study_features.rs).
+            key => self.feat_plugin_setting(key).unwrap_or(false),
         }
     }
 
@@ -1334,6 +1352,10 @@ impl NotesApp {
         key: &'static str,
         cx: &mut Context<Self>,
     ) {
+        // Study-feature toggles live in their own state files.
+        if self.toggle_feat_plugin_setting(key, cx) {
+            return;
+        }
         let settings = &mut self.settings;
         match key {
             "search_show_context" => settings.search_show_context = !settings.search_show_context,

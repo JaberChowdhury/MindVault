@@ -2929,26 +2929,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "feat-backup"
+name = "feat-flashcards"
 version = "0.1.0"
 dependencies = [
- "chacha20",
- "flate2",
- "hkdf",
- "hmac",
- "rand 0.9.5",
- "sha2 0.11.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
-name = "feat-capture"
-version = "0.1.0"
-
-[[package]]
-name = "feat-voice"
+name = "feat-reminders"
 version = "0.1.0"
 dependencies = [
- "sha2 0.10.9",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-study"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4681,9 +4682,9 @@ dependencies = [
  "chrono",
  "diff-view",
  "excalidraw-render",
- "feat-backup",
- "feat-capture",
- "feat-voice",
+ "feat-flashcards",
+ "feat-reminders",
+ "feat-study",
  "flate2",
  "font-kit",
  "hayro",
@@ -4692,6 +4693,7 @@ dependencies = [
  "lopdf 0.48.0",
  "markdown2pdf",
  "notify",
+ "notify-rust",
  "portable-pty",
  "pulldown-cmark",
  "regex",
