@@ -37,7 +37,13 @@ pub fn initials(name: &str) -> String {
 
 /// Filter predicate: free text (title/desc/labels/assignee),
 /// label, due window relative to `today` (YYYY-MM-DD).
-pub fn card_matches(card: &TodoCard, query: &str, label: Option<&str>, due: Option<&str>, today: &str) -> bool {
+pub fn card_matches(
+    card: &TodoCard,
+    query: &str,
+    label: Option<&str>,
+    due: Option<&str>,
+    today: &str,
+) -> bool {
     if let Some(label) = label
         && !card.labels.iter().any(|l| l.eq_ignore_ascii_case(label))
     {
@@ -71,7 +77,10 @@ pub fn card_matches(card: &TodoCard, query: &str, label: Option<&str>, due: Opti
     q.is_empty()
         || card.title.to_ascii_lowercase().contains(&q)
         || card.description.to_ascii_lowercase().contains(&q)
-        || card.labels.iter().any(|l| l.to_ascii_lowercase().contains(&q))
+        || card
+            .labels
+            .iter()
+            .any(|l| l.to_ascii_lowercase().contains(&q))
         || card
             .assignee
             .as_deref()
@@ -79,7 +88,13 @@ pub fn card_matches(card: &TodoCard, query: &str, label: Option<&str>, due: Opti
 }
 
 pub fn view_matches(card: &TodoCard, view: &SavedView, today: &str) -> bool {
-    card_matches(card, &view.query, view.label.as_deref(), view.due_filter.as_deref(), today)
+    card_matches(
+        card,
+        &view.query,
+        view.label.as_deref(),
+        view.due_filter.as_deref(),
+        today,
+    )
 }
 
 /// Swimlane key for a card under `by` (label = first label).
@@ -124,7 +139,11 @@ pub fn swimlanes<'a>(cards: &[&'a TodoCard], by: &str) -> Vec<String> {
 /// Add `days` to a YYYY-MM-DD date (invalid input returned as-is).
 pub fn add_days(date: &str, days: i64) -> String {
     chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .map(|d| (d + chrono::Duration::days(days)).format("%Y-%m-%d").to_string())
+        .map(|d| {
+            (d + chrono::Duration::days(days))
+                .format("%Y-%m-%d")
+                .to_string()
+        })
         .unwrap_or_else(|_| date.to_string())
 }
 
@@ -150,7 +169,11 @@ pub fn next_due(due: &str, rule: &str) -> Option<String> {
                 .find_map(|d| chrono::NaiveDate::from_ymd_opt(y, m, d))?
         }
         other => {
-            let n: i64 = other.strip_prefix("every:")?.strip_suffix('d')?.parse().ok()?;
+            let n: i64 = other
+                .strip_prefix("every:")?
+                .strip_suffix('d')?
+                .parse()
+                .ok()?;
             if n <= 0 {
                 return None;
             }
@@ -167,7 +190,13 @@ pub fn spawn_recurrence(board: &mut TodoBoard, card_id: &str, now: &str) -> Opti
     let rule = card.recurrence.as_ref()?;
     let due = card.due.as_ref()?;
     let next = next_due(due, rule)?;
-    let id = board.add_card(&card.column_id, card.title.clone(), now)?;
+    let target = board
+        .columns
+        .iter()
+        .find(|c| !c.done)
+        .map(|c| c.id.clone())
+        .unwrap_or_else(|| card.column_id.clone());
+    let id = board.add_card(&target, card.title.clone(), now)?;
     board.update_card(&id, now, |copy| {
         copy.description = card.description.clone();
         copy.priority = card.priority;
@@ -178,7 +207,11 @@ pub fn spawn_recurrence(board: &mut TodoBoard, card_id: &str, now: &str) -> Opti
         copy.subtasks = card
             .subtasks
             .iter()
-            .map(|s| crate::todo_format::Subtask { title: s.title.clone(), done: false, extra: Default::default() })
+            .map(|s| crate::todo_format::Subtask {
+                title: s.title.clone(),
+                done: false,
+                extra: Default::default(),
+            })
             .collect();
         copy.recurrence = card.recurrence.clone();
         copy.estimate_minutes = card.estimate_minutes;
@@ -254,7 +287,9 @@ pub fn calendar_month(board: &TodoBoard, year: i32, month: u32) -> Vec<(u32, Vec
     let mut days: Vec<(u32, Vec<String>)> = Vec::new();
     for card in board.cards.iter().filter(|c| !c.archived) {
         if let Some(due) = &card.due
-            && let Some(day) = due.strip_prefix(&prefix).and_then(|d| d.parse::<u32>().ok())
+            && let Some(day) = due
+                .strip_prefix(&prefix)
+                .and_then(|d| d.parse::<u32>().ok())
         {
             match days.iter_mut().find(|(d, _)| *d == day) {
                 Some((_, ids)) => ids.push(card.id.clone()),
@@ -274,9 +309,17 @@ pub fn timeline(board: &TodoBoard) -> Vec<(String, String, String)> {
         .iter()
         .filter(|c| !c.archived && (c.start_date.is_some() || c.due.is_some()))
         .map(|c| {
-            let start = c.start_date.clone().or_else(|| c.due.clone()).unwrap_or_default();
+            let start = c
+                .start_date
+                .clone()
+                .or_else(|| c.due.clone())
+                .unwrap_or_default();
             let end = c.due.clone().unwrap_or_else(|| start.clone());
-            (c.id.clone(), start, end.max(c.start_date.clone().unwrap_or_default()))
+            (
+                c.id.clone(),
+                start,
+                end.max(c.start_date.clone().unwrap_or_default()),
+            )
         })
         .collect();
     bars.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)));
@@ -296,7 +339,10 @@ pub fn format_duration(seconds: u64) -> String {
 /// Board templates: `(name, description, builder)`.
 pub fn template_names() -> &'static [(&'static str, &'static str)] {
     &[
-        ("Sprint", "Backlog → In Progress → Review → Done, WIP limits"),
+        (
+            "Sprint",
+            "Backlog → In Progress → Review → Done, WIP limits",
+        ),
         ("Personal", "Today / This Week / Someday"),
         ("Content", "Ideas → Drafting → Editing → Published"),
         ("Study", "To Learn → Practising → Revision → Mastered"),
@@ -307,23 +353,48 @@ pub fn template_names() -> &'static [(&'static str, &'static str)] {
 pub fn template_board(name: &str, title: &str, now: &str) -> TodoBoard {
     let (columns, cards): (Vec<(&str, bool, Option<usize>)>, Vec<(&str, &str)>) = match name {
         "Personal" => (
-            vec![("Today", false, Some(5)), ("This Week", false, None), ("Someday", false, None), ("Done", true, None)],
+            vec![
+                ("Today", false, Some(5)),
+                ("This Week", false, None),
+                ("Someday", false, None),
+                ("Done", true, None),
+            ],
             vec![("Today", "Pick three priorities")],
         ),
         "Content" => (
-            vec![("Ideas", false, None), ("Drafting", false, Some(3)), ("Editing", false, Some(2)), ("Published", true, None)],
+            vec![
+                ("Ideas", false, None),
+                ("Drafting", false, Some(3)),
+                ("Editing", false, Some(2)),
+                ("Published", true, None),
+            ],
             vec![("Ideas", "First post idea")],
         ),
         "Study" => (
-            vec![("To Learn", false, None), ("Practising", false, Some(4)), ("Revision", false, None), ("Mastered", true, None)],
+            vec![
+                ("To Learn", false, None),
+                ("Practising", false, Some(4)),
+                ("Revision", false, None),
+                ("Mastered", true, None),
+            ],
             vec![("To Learn", "First topic")],
         ),
         "Bug triage" => (
-            vec![("Reported", false, None), ("Triaged", false, None), ("Fixing", false, Some(3)), ("Verified", true, None)],
+            vec![
+                ("Reported", false, None),
+                ("Triaged", false, None),
+                ("Fixing", false, Some(3)),
+                ("Verified", true, None),
+            ],
             vec![("Reported", "Example bug report")],
         ),
         _ => (
-            vec![("Backlog", false, None), ("In Progress", false, Some(3)), ("Review", false, Some(2)), ("Done", true, None)],
+            vec![
+                ("Backlog", false, None),
+                ("In Progress", false, Some(3)),
+                ("Review", false, Some(2)),
+                ("Done", true, None),
+            ],
             vec![("Backlog", "First story"), ("In Progress", "Kickoff")],
         ),
     };
@@ -337,7 +408,12 @@ pub fn template_board(name: &str, title: &str, now: &str) -> TodoBoard {
         }
     }
     for (column, card_title) in cards {
-        if let Some(id) = board.columns.iter().find(|c| c.title == column).map(|c| c.id.clone()) {
+        if let Some(id) = board
+            .columns
+            .iter()
+            .find(|c| c.title == column)
+            .map(|c| c.id.clone())
+        {
             board.add_card(&id, card_title, now);
         }
     }
@@ -370,16 +446,26 @@ pub fn import_trello(json: &str, now: &str) -> Result<TodoBoard, String> {
         .cloned()
         .unwrap_or_default()
         .iter()
-        .filter_map(|m| Some((m["id"].as_str()?.to_string(), m["fullName"].as_str().unwrap_or("").to_string())))
+        .filter_map(|m| {
+            Some((
+                m["id"].as_str()?.to_string(),
+                m["fullName"].as_str().unwrap_or("").to_string(),
+            ))
+        })
         .collect();
     for card in value["cards"].as_array().cloned().unwrap_or_default() {
         if card["closed"].as_bool() == Some(true) {
             continue;
         }
-        let Some(column_id) = card["idList"].as_str().and_then(|id| list_ids.get(id)).cloned() else {
+        let Some(column_id) = card["idList"]
+            .as_str()
+            .and_then(|id| list_ids.get(id))
+            .cloned()
+        else {
             continue;
         };
-        let Some(id) = board.add_card(&column_id, card["name"].as_str().unwrap_or("Card"), now) else {
+        let Some(id) = board.add_card(&column_id, card["name"].as_str().unwrap_or("Card"), now)
+        else {
             continue;
         };
         board.update_card(&id, now, |copy| {
@@ -390,7 +476,12 @@ pub fn import_trello(json: &str, now: &str) -> Result<TodoBoard, String> {
                 .cloned()
                 .unwrap_or_default()
                 .iter()
-                .filter_map(|l| l["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string))
+                .filter_map(|l| {
+                    l["name"]
+                        .as_str()
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_string)
+                })
                 .collect();
             copy.assignee = card["idMembers"]
                 .as_array()
@@ -415,7 +506,9 @@ pub fn import_obsidian_kanban(markdown: &str, title: &str, now: &str) -> Result<
     for line in markdown.lines() {
         let line = line.trim_end();
         if let Some(heading) = line.strip_prefix("## ") {
-            let heading = heading.trim().trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
+            let heading = heading
+                .trim()
+                .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
             if heading.eq_ignore_ascii_case("archive") {
                 current = None;
                 continue;
@@ -429,7 +522,10 @@ pub fn import_obsidian_kanban(markdown: &str, title: &str, now: &str) -> Result<
             current = Some(id);
         } else if let Some(column_id) = &current {
             let item = line.trim_start();
-            let (done, rest) = if let Some(rest) = item.strip_prefix("- [x] ").or_else(|| item.strip_prefix("- [X] ")) {
+            let (done, rest) = if let Some(rest) = item
+                .strip_prefix("- [x] ")
+                .or_else(|| item.strip_prefix("- [X] "))
+            {
                 (true, rest)
             } else if let Some(rest) = item.strip_prefix("- [ ] ") {
                 (false, rest)
@@ -491,7 +587,11 @@ pub fn card_to_note(card: &TodoCard, board_title: &str) -> String {
     if !card.subtasks.is_empty() {
         out.push_str("## Subtasks\n\n");
         for sub in &card.subtasks {
-            out.push_str(&format!("- [{}] {}\n", if sub.done { "x" } else { " " }, sub.title));
+            out.push_str(&format!(
+                "- [{}] {}\n",
+                if sub.done { "x" } else { " " },
+                sub.title
+            ));
         }
         out.push('\n');
     }
@@ -540,8 +640,16 @@ mod tests {
         board.update_card(&id, NOW, |c| {
             c.description = "- [x] a\n- [ ] b".into();
             c.subtasks = vec![
-                crate::todo_format::Subtask { title: "s1".into(), done: true, extra: Default::default() },
-                crate::todo_format::Subtask { title: "s2".into(), done: false, extra: Default::default() },
+                crate::todo_format::Subtask {
+                    title: "s1".into(),
+                    done: true,
+                    extra: Default::default(),
+                },
+                crate::todo_format::Subtask {
+                    title: "s2".into(),
+                    done: false,
+                    extra: Default::default(),
+                },
             ];
         });
         assert_eq!(card_progress(board.card(&id).unwrap()), Some((2, 4)));
@@ -557,7 +665,13 @@ mod tests {
             c.priority = Priority::High;
         });
         let card = board.card(&id).unwrap();
-        assert!(card_matches(card, "ship", Some("release"), Some("overdue"), "2026-12-27"));
+        assert!(card_matches(
+            card,
+            "ship",
+            Some("release"),
+            Some("overdue"),
+            "2026-12-27"
+        ));
         assert!(!card_matches(card, "", None, Some("today"), "2026-12-27"));
         assert_eq!(swimlane_key(card, "label"), "#release");
         assert_eq!(swimlane_key(card, "assignee"), "MD Rahman");
@@ -566,15 +680,24 @@ mod tests {
 
     #[test]
     fn recurrence_next_and_spawn() {
-        assert_eq!(next_due("2026-01-31", "monthly").as_deref(), Some("2026-02-28"));
-        assert_eq!(next_due("2026-12-27", "every:3d").as_deref(), Some("2026-12-30"));
+        assert_eq!(
+            next_due("2026-01-31", "monthly").as_deref(),
+            Some("2026-02-28")
+        );
+        assert_eq!(
+            next_due("2026-12-27", "every:3d").as_deref(),
+            Some("2026-12-30")
+        );
         let (mut board, _, id) = board_with_card();
         board.update_card(&id, NOW, |c| {
             c.due = Some("2026-12-27".into());
             c.recurrence = Some("weekly".into());
         });
         let next = spawn_recurrence(&mut board, &id, NOW).unwrap();
-        assert_eq!(board.card(&next).unwrap().due.as_deref(), Some("2027-01-03"));
+        assert_eq!(
+            board.card(&next).unwrap().due.as_deref(),
+            Some("2027-01-03")
+        );
     }
 
     #[test]

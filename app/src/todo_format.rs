@@ -189,7 +189,11 @@ pub struct TodoCard {
     #[serde(default, skip_serializing_if = "is_false")]
     pub archived: bool,
     /// Assignee display name (avatar initials in UI).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_assignee"
+    )]
     pub assignee: Option<String>,
     /// Cover: `#hex` colour strip or vault-relative image path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,6 +226,19 @@ pub struct TodoCard {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+/// Assignee accepts `"MD"` or a future `{"name": "MD"}` object.
+fn de_assignee<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(Value::String(text)) => Some(text),
+        Some(Value::Object(map)) => map.get("name").and_then(Value::as_str).map(str::to_string),
+        _ => None,
+    })
 }
 
 fn is_zero_u64(value: &u64) -> bool {
@@ -1243,7 +1260,7 @@ mod tests {
         // Every unknown field survived, byte-stable second save.
         assert_eq!(reparsed.extra["future_board_field"]["nested"][1], 2.5);
         assert_eq!(reparsed.columns[0].extra["future_col"], "kept");
-        assert_eq!(reparsed.cards[0].extra["assignee"]["name"], "MD");
+        assert_eq!(reparsed.cards[0].assignee.as_deref(), Some("MD"));
         assert_eq!(board.to_bytes(), reparsed.to_bytes());
         // Setting a known priority drops the stale unknown marker.
         let mut edited = board;

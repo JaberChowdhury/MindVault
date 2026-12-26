@@ -36,7 +36,7 @@
 //! 1000-card board paints a bounded number of cards.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -55,7 +55,8 @@ use ui::tooltip::Tooltip;
 use crate::app::NotesApp;
 use crate::note_id::NoteId;
 use crate::shell;
-use crate::todo_format::{self, Priority, TodoBoard, TodoCard, TodoColumn};
+use crate::todo_format::{self, Priority, SavedView, TodoBoard, TodoCard, TodoColumn};
+use crate::todo_v2;
 
 actions!(mindvault_todo, [CommitTodoEdit, CancelTodoEdit]);
 
@@ -126,9 +127,22 @@ enum Menu {
     None,
     Sort,
     Export,
+    Views,
+    BoardStyle,
+    Templates,
     Column(String),
     Card(String),
     DeleteColumn(String),
+}
+
+/// Board-level view (v2): kanban, calendar, timeline, archive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BoardView {
+    #[default]
+    Board,
+    Calendar,
+    Timeline,
+    Archive,
 }
 
 /// Inline text edit (shared field entity, kanban pattern).
@@ -137,6 +151,9 @@ enum Inline {
     NewColumn,
     RenameColumn(String),
     RenameBoard,
+    QuickAdd(String),
+    SaveView,
+    ImportPath(String),
 }
 
 /// Create/edit card modal state. One shape for both: `card_id`
@@ -154,6 +171,13 @@ pub(crate) struct CardModal {
     color_open: bool,
     priority: Priority,
     color: Option<String>,
+    assignee: Entity<TextField>,
+    cover: Entity<TextField>,
+    subtasks: Entity<TextField>,
+    recurrence: Entity<TextField>,
+    estimate: Entity<TextField>,
+    note_link: Entity<TextField>,
+    start_text: Entity<TextField>,
     preview: bool,
     /// Description opened in the big reading/editing modal.
     big_desc: bool,
@@ -264,6 +288,16 @@ pub(crate) struct TodoPane {
     menu: Menu,
     sort: Sort,
     show_archived: bool,
+    view: BoardView,
+    swimlane: Option<String>,
+    collapsed_lanes: HashSet<String>,
+    label_filter: Option<String>,
+    due_filter: Option<String>,
+    selected: HashSet<String>,
+    undo_stack: Vec<TodoBoard>,
+    last_saved: Option<TodoBoard>,
+    cal_month: (i32, u32),
+    drag_column: Option<String>,
     modal: Option<CardModal>,
     /// External-change / refused-write banner copy, when raised.
     conflict: Option<String>,
@@ -346,6 +380,7 @@ impl TodoPane {
         })
         .detach();
         let ghost_cards: GhostCards = Rc::new(RefCell::new(HashMap::new()));
+        let last_saved = board.clone();
         Self {
             path,
             name,
@@ -382,6 +417,19 @@ impl TodoPane {
             menu: Menu::None,
             sort: Sort::Manual,
             show_archived: false,
+            view: BoardView::Board,
+            swimlane: None,
+            collapsed_lanes: HashSet::new(),
+            label_filter: None,
+            due_filter: None,
+            selected: HashSet::new(),
+            undo_stack: Vec::new(),
+            last_saved,
+            cal_month: {
+                let now = chrono::Local::now();
+                use chrono::Datelike as _;
+                (now.year(), now.month())
+            },
             modal: None,
             conflict: init_conflict,
             board_scroll: ScrollHandle::new(),
@@ -391,6 +439,7 @@ impl TodoPane {
             md_cache: RefCell::new(HashMap::new()),
             ghost_cards,
             shot_ghost: None,
+            drag_column: None,
         }
     }
 
@@ -683,6 +732,16 @@ impl NotesApp {
                 if let Some(pane) = &mut self.todo_pane
                     && pane.path == path
                 {
+                    // Undo: previous saved board (cap 30).
+                    if let Some(prev) = pane.last_saved.take()
+                        && pane.board.as_ref() != Some(&prev)
+                    {
+                        pane.undo_stack.push(prev);
+                        if pane.undo_stack.len() > 30 {
+                            pane.undo_stack.remove(0);
+                        }
+                    }
+                    pane.last_saved = pane.board.clone();
                     pane.disk_hash = Some(hash);
                     pane.conflict = None;
                 }
@@ -747,7 +806,17 @@ impl NotesApp {
         let moved = match &mut self.todo_pane {
             Some(pane) => match &mut pane.board {
                 Some(board) => {
-                    board.move_card(&drop.item, &drop.region, drop.before.as_deref(), &now)
+                    let moved =
+                        board.move_card(&drop.item, &drop.region, drop.before.as_deref(), &now);
+                    if moved {
+                        todo_v2::apply_automation(board, &drop.item, &drop.region);
+                        // Landing in a done column completes a
+                        // recurring card: spawn next occurrence.
+                        if board.column(&drop.region).is_some_and(|c| c.done) {
+                            todo_v2::spawn_recurrence(board, &drop.item, &now);
+                        }
+                    }
+                    moved
                 }
                 None => false,
             },
@@ -785,6 +854,12 @@ impl NotesApp {
             return;
         };
         let text = pane.field.read(cx).content().trim().to_string();
+        let view_snapshot = (
+            pane.filter.read(cx).content().trim().to_string(),
+            pane.label_filter.clone(),
+            pane.due_filter.clone(),
+            pane.swimlane.clone(),
+        );
         if text.is_empty() {
             cx.notify();
             return;
@@ -798,6 +873,45 @@ impl NotesApp {
             (Some(board), Inline::RenameBoard) => {
                 board.title = text;
                 true
+            }
+            (Some(board), Inline::QuickAdd(column_id)) => {
+                let now = todo_format::now_rfc3339();
+                board.add_card(column_id, text, &now).is_some()
+            }
+            (Some(board), Inline::SaveView) => {
+                let (query, label, due, swimlane) = view_snapshot;
+                board.saved_views.retain(|v| v.name != text);
+                board.saved_views.push(SavedView {
+                    name: text,
+                    query,
+                    label,
+                    due_filter: due,
+                    swimlane,
+                    extra: Default::default(),
+                });
+                true
+            }
+            (Some(board), Inline::ImportPath(kind)) => {
+                let path = std::path::PathBuf::from(&text);
+                let now = todo_format::now_rfc3339();
+                match std::fs::read_to_string(&path) {
+                    Ok(content) => {
+                        let imported = if kind == "trello" {
+                            todo_v2::import_trello(&content, &now)
+                        } else {
+                            todo_v2::import_obsidian_kanban(&content, "Imported", &now)
+                        };
+                        match imported {
+                            Ok(mut fresh) => {
+                                fresh.title = board.title.clone();
+                                *board = fresh;
+                                true
+                            }
+                            Err(_) => false,
+                        }
+                    }
+                    Err(_) => false,
+                }
             }
             (None, _) => false,
         };
@@ -937,6 +1051,54 @@ impl NotesApp {
             cx.notify();
         })
         .detach();
+        let mk = |cx: &mut Context<Self>, placeholder: &str, label: &str, value: String| {
+            let field = cx.new(|cx| {
+                TextField::new(cx)
+                    .with_placeholder(placeholder.to_string())
+                    .with_label(label.to_string())
+            });
+            field.update(cx, |field, cx| field.set_content(value, cx));
+            field
+        };
+        let (assignee_v, cover_v, subtasks_v, recurrence_v, estimate_v, note_v, start_v) =
+            match &card {
+                Some(card) => (
+                    card.assignee.clone().unwrap_or_default(),
+                    card.cover.clone().unwrap_or_default(),
+                    card.subtasks
+                        .iter()
+                        .map(|sub| {
+                            format!("{} {}", if sub.done { "[x]" } else { "[ ]" }, sub.title)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    card.recurrence.clone().unwrap_or_default(),
+                    card.estimate_minutes
+                        .map(|m| m.to_string())
+                        .unwrap_or_default(),
+                    card.note_link.clone().unwrap_or_default(),
+                    card.start_date.clone().unwrap_or_default(),
+                ),
+                None => Default::default(),
+            };
+        let assignee_f = mk(cx, "Assignee name", "Assignee", assignee_v);
+        let cover_f = mk(cx, "Cover #hex or image path", "Cover", cover_v);
+        let subtasks_f = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("[ ] Subtask per line")
+                .with_label("Subtasks")
+                .with_shape(Shape::Rows(3))
+        });
+        subtasks_f.update(cx, |field, cx| field.set_content(subtasks_v, cx));
+        let recurrence_f = mk(
+            cx,
+            "daily | weekly | monthly | every:3d",
+            "Recurrence",
+            recurrence_v,
+        );
+        let estimate_f = mk(cx, "Estimate minutes", "Estimate", estimate_v);
+        let note_f = mk(cx, "Linked note path / title", "Linked note", note_v);
+        let start_f = mk(cx, "Start YYYY-MM-DD", "Start date", start_v);
         if let Some(pane) = &mut self.todo_pane {
             pane.menu = Menu::None;
             pane.modal = Some(CardModal {
@@ -952,6 +1114,13 @@ impl NotesApp {
                 color_open: false,
                 priority,
                 color,
+                assignee: assignee_f,
+                cover: cover_f,
+                subtasks: subtasks_f,
+                recurrence: recurrence_f,
+                estimate: estimate_f,
+                note_link: note_f,
+                start_text: start_f,
                 preview: false,
                 big_desc: false,
                 error: None,
@@ -1005,6 +1174,43 @@ impl NotesApp {
             return;
         }
         let due = (!due_raw.is_empty()).then_some(due_raw);
+        let opt_field = |field: &Entity<TextField>| {
+            let text = field.read(cx).content().trim().to_string();
+            (!text.is_empty()).then_some(text)
+        };
+        let assignee = opt_field(&modal.assignee);
+        let cover = opt_field(&modal.cover);
+        let recurrence = opt_field(&modal.recurrence);
+        let note_link = opt_field(&modal.note_link);
+        let start_date = opt_field(&modal.start_text);
+        let estimate_minutes = modal.estimate.read(cx).content().trim().parse::<u32>().ok();
+        let subtasks: Vec<todo_format::Subtask> = modal
+            .subtasks
+            .read(cx)
+            .content()
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.is_empty() {
+                    return None;
+                }
+                let (done, title) = if let Some(rest) = line
+                    .strip_prefix("[x]")
+                    .or_else(|| line.strip_prefix("[X]"))
+                {
+                    (true, rest.trim())
+                } else if let Some(rest) = line.strip_prefix("[ ]") {
+                    (false, rest.trim())
+                } else {
+                    (false, line)
+                };
+                (!title.is_empty()).then(|| todo_format::Subtask {
+                    title: title.to_string(),
+                    done,
+                    extra: Default::default(),
+                })
+            })
+            .collect();
         let color = if hex_raw.is_empty() {
             modal.color.clone()
         } else {
@@ -1047,6 +1253,13 @@ impl NotesApp {
             card.due = due;
             card.labels = labels;
             card.color = color;
+            card.assignee = assignee;
+            card.cover = cover;
+            card.subtasks = subtasks;
+            card.recurrence = recurrence;
+            card.estimate_minutes = estimate_minutes;
+            card.note_link = note_link;
+            card.start_date = start_date;
         });
         if self.todo_write(cx)
             && let Some(pane) = &mut self.todo_pane
@@ -1120,6 +1333,52 @@ impl NotesApp {
                 self.show_notice(format!("Exported {name} beside the board"), cx);
             }
             Err(error) => self.show_notice(format!("Export failed: {error}"), cx),
+        }
+    }
+
+    fn todo_card_to_note(&mut self, card_id: &str, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.todo_pane else {
+            return;
+        };
+        let Some(board) = &mut pane.board else { return };
+        let Some(card) = board.card(card_id).cloned() else {
+            return;
+        };
+        let dir = pane
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let stem: String = card
+            .title
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == ' ' || c == '-' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let path = crate::attachments::unique_path(&dir, &format!("{}.md", stem.trim()));
+        let text = todo_v2::card_to_note(&card, &board.title.clone());
+        match crate::save::atomic_write(&path, &text) {
+            Ok(()) => {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("note.md")
+                    .to_string();
+                if let Some(card) = board.card_mut(card_id) {
+                    card.note_link = Some(name.clone());
+                }
+                if let Some(pane) = &mut self.todo_pane {
+                    pane.menu = Menu::None;
+                }
+                self.todo_write(cx);
+                self.show_notice(format!("Created note {name}"), cx);
+            }
+            Err(error) => self.show_notice(format!("Convert failed: {error}"), cx),
         }
     }
 
@@ -1449,6 +1708,684 @@ fn description_preview(
 }
 
 // ---------------------------------------------------------------------
+// v2 strips + alternate views
+// ---------------------------------------------------------------------
+
+fn strip_shell(theme: &Theme) -> gpui::Div {
+    stack::row()
+        .flex_none()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(16.0))
+        .py(px(8.0))
+        .border_b_1()
+        .border_color(theme.border_faint)
+}
+
+fn views_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> AnyElement {
+    let mut strip = strip_shell(theme).child(shell::text(
+        TextStyle::Callout,
+        theme.text_muted,
+        "Swimlanes:",
+    ));
+    for (label, value) in [
+        ("None", None),
+        ("Label", Some("label")),
+        ("Priority", Some("priority")),
+        ("Assignee", Some("assignee")),
+    ] {
+        let active = pane.swimlane.as_deref() == value;
+        strip = strip.child(
+            chip(
+                theme,
+                SharedString::from(format!("todo-lane-{label}")),
+                label.into(),
+                active,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.swimlane = value.map(str::to_string);
+                    pane.view = BoardView::Board;
+                }
+                cx.notify();
+            })),
+        );
+    }
+    strip = strip.child(shell::text(TextStyle::Callout, theme.text_muted, "Due:"));
+    for (label, value) in [
+        ("All", None),
+        ("Overdue", Some("overdue")),
+        ("Today", Some("today")),
+        ("This week", Some("week")),
+        ("No date", Some("none")),
+    ] {
+        let active = pane.due_filter.as_deref() == value;
+        strip = strip.child(
+            chip(
+                theme,
+                SharedString::from(format!("todo-due-{label}")),
+                label.into(),
+                active,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.due_filter = value.map(str::to_string);
+                }
+                cx.notify();
+            })),
+        );
+    }
+    // Label filter chips from board labels.
+    if let Some(board) = &pane.board {
+        let mut labels: Vec<String> = Vec::new();
+        for card in &board.cards {
+            for label in &card.labels {
+                if !labels.contains(label) {
+                    labels.push(label.clone());
+                }
+            }
+        }
+        labels.sort();
+        for label in labels.into_iter().take(12) {
+            let active = pane.label_filter.as_deref() == Some(label.as_str());
+            let value = label.clone();
+            strip = strip.child(
+                chip(
+                    theme,
+                    SharedString::from(format!("todo-label-{label}")),
+                    format!("#{label}"),
+                    active,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(pane) = &mut this.todo_pane {
+                        pane.label_filter = if pane.label_filter.as_deref() == Some(value.as_str())
+                        {
+                            None
+                        } else {
+                            Some(value.clone())
+                        };
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        strip = strip.child(shell::text(TextStyle::Callout, theme.text_muted, "Saved:"));
+        for view in &board.saved_views {
+            let view = view.clone();
+            strip = strip.child(
+                chip(
+                    theme,
+                    SharedString::from(format!("todo-saved-{}", view.name)),
+                    view.name.clone(),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(pane) = &mut this.todo_pane {
+                        pane.label_filter = view.label.clone();
+                        pane.due_filter = view.due_filter.clone();
+                        pane.swimlane = view.swimlane.clone();
+                        pane.view = BoardView::Board;
+                        let query = view.query.clone();
+                        let filter = pane.filter.clone();
+                        filter.update(cx, |field, cx| field.set_content(query, cx));
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+    }
+    if pane.inline == Some(Inline::SaveView) {
+        strip = strip
+            .child(div().w(px(180.0)).child(pane.field.clone()))
+            .child(
+                chip(theme, "todo-save-view-go".into(), "Save view".into(), true)
+                    .on_click(cx.listener(|this, _, _, cx| this.todo_commit_inline(cx))),
+            );
+    } else {
+        strip = strip.child(
+            chip(
+                theme,
+                "todo-save-view".into(),
+                "+ Save current view".into(),
+                false,
+            )
+            .on_click(
+                cx.listener(|this, _, _, cx| this.todo_begin_inline(Inline::SaveView, "", cx)),
+            ),
+        );
+    }
+    strip.into_any_element()
+}
+
+fn style_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> AnyElement {
+    let density = pane
+        .board
+        .as_ref()
+        .and_then(|b| b.density.clone())
+        .unwrap_or_else(|| "comfortable".into());
+    let background = pane.board.as_ref().and_then(|b| b.background.clone());
+    let mut strip = strip_shell(theme).child(shell::text(
+        TextStyle::Callout,
+        theme.text_muted,
+        "Density:",
+    ));
+    for value in ["compact", "comfortable"] {
+        strip = strip.child(
+            chip(
+                theme,
+                SharedString::from(format!("todo-density-{value}")),
+                value.into(),
+                density == value,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(board) = &mut pane.board
+                {
+                    board.density = Some(value.to_string());
+                }
+                this.todo_write(cx);
+            })),
+        );
+    }
+    strip = strip.child(shell::text(
+        TextStyle::Callout,
+        theme.text_muted,
+        "Background:",
+    ));
+    for (label, value) in [
+        ("None", None),
+        ("Coral tint", Some("tint-coral")),
+        ("Dusk gradient", Some("gradient-dusk")),
+        ("Sage tint", Some("tint-sage")),
+        ("Slate gradient", Some("gradient-slate")),
+    ] {
+        strip = strip.child(
+            chip(
+                theme,
+                SharedString::from(format!("todo-bg-{label}")),
+                label.into(),
+                background.as_deref() == value,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(board) = &mut pane.board
+                {
+                    board.background = value.map(str::to_string);
+                }
+                this.todo_write(cx);
+            })),
+        );
+    }
+    strip.into_any_element()
+}
+
+fn templates_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> AnyElement {
+    let mut strip = strip_shell(theme).child(shell::text(
+        TextStyle::Callout,
+        theme.text_muted,
+        "Replace board with template (undoable):",
+    ));
+    for (name, desc) in todo_v2::template_names() {
+        strip = strip.child(
+            chip(
+                theme,
+                SharedString::from(format!("todo-template-{name}")),
+                (*name).into(),
+                false,
+            )
+            .tooltip({
+                let desc = (*desc).to_string();
+                move |window, cx| Tooltip::text(desc.clone(), window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let now = todo_format::now_rfc3339();
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(board) = &mut pane.board
+                {
+                    let title = board.title.clone();
+                    *board = todo_v2::template_board(name, &title, &now);
+                    pane.menu = Menu::None;
+                }
+                this.todo_write(cx);
+            })),
+        );
+    }
+    strip = strip.child(shell::text(
+        TextStyle::Callout,
+        theme.text_muted,
+        "Import file path:",
+    ));
+    match &pane.inline {
+        Some(Inline::ImportPath(kind)) => {
+            let kind = kind.clone();
+            strip = strip
+                .child(div().w(px(320.0)).child(pane.field.clone()))
+                .child(
+                    chip(
+                        theme,
+                        "todo-import-go".into(),
+                        format!("Import {kind}"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.todo_commit_inline(cx))),
+                );
+        }
+        _ => {
+            strip = strip
+                .child(
+                    chip(
+                        theme,
+                        "todo-import-trello".into(),
+                        "Trello JSON…".into(),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.todo_begin_inline(Inline::ImportPath("trello".into()), "", cx)
+                    })),
+                )
+                .child(
+                    chip(
+                        theme,
+                        "todo-import-obsidian".into(),
+                        "Obsidian Kanban .md…".into(),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.todo_begin_inline(Inline::ImportPath("obsidian".into()), "", cx)
+                    })),
+                );
+        }
+    }
+    strip.into_any_element()
+}
+
+fn bulk_bar(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> AnyElement {
+    let count = pane.selected.len();
+    let mut bar = strip_shell(theme)
+        .bg(theme.accent.opacity(0.10))
+        .child(shell::text(
+            TextStyle::Callout,
+            theme.text,
+            format!("{count} selected"),
+        ));
+    if let Some(board) = &pane.board {
+        for column in &board.columns {
+            let target = column.id.clone();
+            bar = bar.child(
+                chip(
+                    theme,
+                    SharedString::from(format!("todo-bulk-move-{}", column.id)),
+                    format!("Move to {}", column.title),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let now = todo_format::now_rfc3339();
+                    if let Some(pane) = &mut this.todo_pane
+                        && let Some(board) = &mut pane.board
+                    {
+                        let ids: Vec<String> = pane.selected.iter().cloned().collect();
+                        for id in &ids {
+                            board.move_card(id, &target, None, &now);
+                            todo_v2::apply_automation(board, id, &target);
+                        }
+                        pane.selected.clear();
+                    }
+                    this.todo_write(cx);
+                })),
+            );
+        }
+    }
+    bar.child(
+        chip(theme, "todo-bulk-archive".into(), "Archive".into(), false).on_click(cx.listener(
+            |this, _, _, cx| {
+                let now = todo_format::now_rfc3339();
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(board) = &mut pane.board
+                {
+                    let ids: Vec<String> = pane.selected.iter().cloned().collect();
+                    for id in &ids {
+                        board.set_archived(id, true, &now);
+                    }
+                    pane.selected.clear();
+                }
+                this.todo_write(cx);
+            },
+        )),
+    )
+    .child(
+        chip(theme, "todo-bulk-delete".into(), "Delete".into(), false).on_click(cx.listener(
+            |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(board) = &mut pane.board
+                {
+                    let ids: Vec<String> = pane.selected.iter().cloned().collect();
+                    for id in &ids {
+                        board.delete_card(id);
+                    }
+                    pane.selected.clear();
+                }
+                this.todo_write(cx);
+            },
+        )),
+    )
+    .child(
+        chip(theme, "todo-bulk-clear".into(), "Clear".into(), false).on_click(cx.listener(
+            |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.selected.clear();
+                }
+                cx.notify();
+            },
+        )),
+    )
+    .into_any_element()
+}
+
+/// Board background wash (theme-safe: low-alpha tints/gradients
+/// over the pane surface, never opaque paint).
+fn board_background(theme: &Theme, board: &TodoBoard) -> Option<gpui::Hsla> {
+    let value = board.background.as_deref()?;
+    let hex = match value {
+        "tint-coral" | "gradient-dusk" => "#f76b15",
+        "tint-sage" => "#30a46c",
+        "gradient-slate" => "#0090ff",
+        other => other,
+    };
+    strong(theme, hex).map(|c| {
+        c.opacity(match theme.appearance {
+            Appearance::Dark => 0.10,
+            Appearance::Light => 0.07,
+        })
+    })
+}
+
+fn render_calendar(
+    theme: &Theme,
+    pane: &TodoPane,
+    board: &TodoBoard,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let (year, month) = pane.cal_month;
+    let buckets = todo_v2::calendar_month(board, year, month);
+    let first = chrono::NaiveDate::from_ymd_opt(year, month, 1).unwrap_or_default();
+    let days_in_month = {
+        let (ny, nm) = if month == 12 {
+            (year + 1, 1)
+        } else {
+            (year, month + 1)
+        };
+        (chrono::NaiveDate::from_ymd_opt(ny, nm, 1).unwrap_or_default() - first).num_days() as u32
+    };
+    let mut grid = stack::column().gap(px(6.0)).p(px(16.0));
+    grid = grid.child(
+        stack::row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                chip(theme, "todo-cal-prev".into(), "‹".into(), false).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane {
+                            let (y, m) = pane.cal_month;
+                            pane.cal_month = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+                        }
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(shell::text(
+                TextStyle::Title3,
+                theme.text,
+                first.format("%B %Y").to_string(),
+            ))
+            .child(
+                chip(theme, "todo-cal-next".into(), "›".into(), false).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane {
+                            let (y, m) = pane.cal_month;
+                            pane.cal_month = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+                        }
+                        cx.notify();
+                    },
+                )),
+            ),
+    );
+    let today = todo_format::today();
+    for week_start in (1..=days_in_month).step_by(7) {
+        let mut row = stack::row().gap(px(6.0));
+        for day in week_start..=(week_start + 6).min(days_in_month) {
+            let date = format!("{year:04}-{month:02}-{day:02}");
+            let ids = buckets
+                .iter()
+                .find(|(d, _)| *d == day)
+                .map(|(_, ids)| ids.clone())
+                .unwrap_or_default();
+            let mut cell = stack::column()
+                .flex_1()
+                .min_h(px(84.0))
+                .gap(px(3.0))
+                .p(px(6.0))
+                .rounded(px(Theme::panel_radius()))
+                .border_1()
+                .border_color(if date == today {
+                    theme.accent
+                } else {
+                    theme.border_faint
+                })
+                .bg(card_bg(theme))
+                .child(
+                    div()
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(if date < today && !ids.is_empty() {
+                            theme.danger
+                        } else {
+                            theme.text_muted
+                        })
+                        .child(format!("{day}")),
+                );
+            for id in ids.into_iter().take(4) {
+                if let Some(card) = board.card(&id) {
+                    let (cid, col) = (card.id.clone(), card.column_id.clone());
+                    cell = cell.child(
+                        div()
+                            .id(SharedString::from(format!("todo-cal-{id}")))
+                            .px(px(5.0))
+                            .py(px(2.0))
+                            .rounded(px(Theme::control_radius()))
+                            .bg(theme.element_hover)
+                            .text_size(crate::ui_tokens::TEXT_CAPTION_PLUS)
+                            .text_color(theme.text)
+                            .truncate()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.todo_open_modal(Some(cid.clone()), col.clone(), cx)
+                            }))
+                            .child(card.title.clone()),
+                    );
+                }
+            }
+            row = row.child(cell);
+        }
+        grid = grid.child(row);
+    }
+    scroll::pane("todo-cal-scroll", Axes::Vertical)
+        .flex_1()
+        .min_h_0()
+        .child(grid)
+        .into_any_element()
+}
+
+fn render_timeline(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>) -> AnyElement {
+    let bars = todo_v2::timeline(board);
+    let mut list = stack::column().gap(px(6.0)).p(px(16.0));
+    if bars.is_empty() {
+        list = list.child(shell::text(
+            TextStyle::Callout,
+            theme.text_muted,
+            "No dated cards — set a start or due date to see the timeline.",
+        ));
+    }
+    let min = bars.first().map(|b| b.1.clone()).unwrap_or_default();
+    let max = bars.iter().map(|b| b.2.clone()).max().unwrap_or_default();
+    let span = (chrono::NaiveDate::parse_from_str(&max, "%Y-%m-%d").unwrap_or_default()
+        - chrono::NaiveDate::parse_from_str(&min, "%Y-%m-%d").unwrap_or_default())
+    .num_days()
+    .max(1) as f32;
+    for (id, start, end) in bars {
+        let Some(card) = board.card(&id) else {
+            continue;
+        };
+        let offset = (chrono::NaiveDate::parse_from_str(&start, "%Y-%m-%d").unwrap_or_default()
+            - chrono::NaiveDate::parse_from_str(&min, "%Y-%m-%d").unwrap_or_default())
+        .num_days() as f32
+            / span;
+        let width = ((chrono::NaiveDate::parse_from_str(&end, "%Y-%m-%d").unwrap_or_default()
+            - chrono::NaiveDate::parse_from_str(&start, "%Y-%m-%d").unwrap_or_default())
+        .num_days() as f32
+            + 1.0)
+            / span;
+        let (cid, col) = (card.id.clone(), card.column_id.clone());
+        let color = card
+            .color
+            .as_deref()
+            .and_then(|hex| strong(theme, hex))
+            .unwrap_or(theme.accent);
+        list = list.child(
+            stack::row()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .w(px(220.0))
+                        .flex_none()
+                        .truncate()
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.text)
+                        .child(card.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(18.0))
+                        .rounded(px(999.0))
+                        .bg(theme.element_hover)
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("todo-tl-{id}")))
+                                .ml(gpui::relative(offset.clamp(0.0, 0.95)))
+                                .w(gpui::relative(width.clamp(0.03, 1.0)))
+                                .h_full()
+                                .rounded(px(999.0))
+                                .bg(color.opacity(0.75))
+                                .cursor_pointer()
+                                .tooltip({
+                                    let label = format!("{start} → {end}");
+                                    move |window, cx| Tooltip::text(label.clone(), window, cx)
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.todo_open_modal(Some(cid.clone()), col.clone(), cx)
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(150.0))
+                        .flex_none()
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
+                        .text_color(theme.text_muted)
+                        .child(format!("{start} → {end}")),
+                ),
+        );
+    }
+    scroll::pane("todo-tl-scroll", Axes::Vertical)
+        .flex_1()
+        .min_h_0()
+        .child(list)
+        .into_any_element()
+}
+
+fn render_archive(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>) -> AnyElement {
+    let mut list = stack::column().gap(px(6.0)).p(px(16.0));
+    let archived: Vec<&TodoCard> = board.cards.iter().filter(|c| c.archived).collect();
+    if archived.is_empty() {
+        list = list.child(shell::text(
+            TextStyle::Callout,
+            theme.text_muted,
+            "Nothing archived.",
+        ));
+    }
+    for card in archived {
+        let id = card.id.clone();
+        let column = board
+            .column(&card.column_id)
+            .map(|c| c.title.clone())
+            .unwrap_or_default();
+        list = list.child(
+            stack::row()
+                .items_center()
+                .gap(px(10.0))
+                .p(px(10.0))
+                .rounded(px(Theme::panel_radius()))
+                .border_1()
+                .border_color(theme.border_faint)
+                .bg(card_bg(theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.text)
+                        .child(card.title.clone()),
+                )
+                .child(pill(theme, column, None))
+                .child(
+                    chip(
+                        theme,
+                        SharedString::from(format!("todo-unarchive-{id}")),
+                        "Restore".into(),
+                        false,
+                    )
+                    .on_click(cx.listener({
+                        let id = id.clone();
+                        move |this, _, _, cx| {
+                            let now = todo_format::now_rfc3339();
+                            if let Some(pane) = &mut this.todo_pane
+                                && let Some(board) = &mut pane.board
+                            {
+                                board.set_archived(&id, false, &now);
+                            }
+                            this.todo_write(cx);
+                        }
+                    })),
+                )
+                .child(
+                    chip(
+                        theme,
+                        SharedString::from(format!("todo-archive-del-{id}")),
+                        "Delete".into(),
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane
+                            && let Some(board) = &mut pane.board
+                        {
+                            board.delete_card(&id);
+                        }
+                        this.todo_write(cx);
+                    })),
+                ),
+        );
+    }
+    scroll::pane("todo-archive-scroll", Axes::Vertical)
+        .flex_1()
+        .min_h_0()
+        .child(list)
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------------
 // Rendering: board
 // ---------------------------------------------------------------------
 
@@ -1565,6 +2502,133 @@ pub(crate) fn render(
         .child(
             chip(
                 theme,
+                "todo-view-board".into(),
+                "Board".into(),
+                pane.view == BoardView::Board,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.view = BoardView::Board;
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            chip(
+                theme,
+                "todo-view-cal".into(),
+                "Calendar".into(),
+                pane.view == BoardView::Calendar,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.view = BoardView::Calendar;
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            chip(
+                theme,
+                "todo-view-timeline".into(),
+                "Timeline".into(),
+                pane.view == BoardView::Timeline,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.view = BoardView::Timeline;
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            chip(
+                theme,
+                "todo-view-archive".into(),
+                format!("Archive ({archived_count})"),
+                pane.view == BoardView::Archive,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.view = BoardView::Archive;
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            chip(
+                theme,
+                "todo-views".into(),
+                "Views".into(),
+                pane.menu == Menu::Views,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.menu = if pane.menu == Menu::Views {
+                        Menu::None
+                    } else {
+                        Menu::Views
+                    };
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            chip(
+                theme,
+                "todo-style".into(),
+                "Style".into(),
+                pane.menu == Menu::BoardStyle,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.menu = if pane.menu == Menu::BoardStyle {
+                        Menu::None
+                    } else {
+                        Menu::BoardStyle
+                    };
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            chip(
+                theme,
+                "todo-templates".into(),
+                "Templates".into(),
+                pane.menu == Menu::Templates,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane {
+                    pane.menu = if pane.menu == Menu::Templates {
+                        Menu::None
+                    } else {
+                        Menu::Templates
+                    };
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            chip(
+                theme,
+                "todo-undo".into(),
+                format!("Undo ({})", pane.undo_stack.len()),
+                false,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(prev) = pane.undo_stack.pop()
+                {
+                    pane.board = Some(prev);
+                    pane.last_saved = None;
+                    this.todo_write(cx);
+                }
+            })),
+        )
+        .child(
+            chip(
+                theme,
                 "todo-export".into(),
                 "Export".to_string(),
                 pane.menu == Menu::Export,
@@ -1600,6 +2664,21 @@ pub(crate) fn render(
 
     let mut page = shell::page(theme)
         .key_context(TODO_CONTEXT)
+        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            // `n` quick-adds to the first column (not while typing
+            // in a field/modal — those own their key context).
+            if event.keystroke.key == "n"
+                && !event.keystroke.modifiers.control
+                && !event.keystroke.modifiers.platform
+                && let Some(pane) = &this.todo_pane
+                && pane.modal.is_none()
+                && pane.inline.is_none()
+                && let Some(first) = pane.board.as_ref().and_then(|b| b.columns.first())
+            {
+                let column_id = first.id.clone();
+                this.todo_begin_inline(Inline::QuickAdd(column_id), "", cx);
+            }
+        }))
         .on_action(cx.listener(|this, _: &CommitTodoEdit, _, cx| this.todo_commit_inline(cx)))
         .on_action(cx.listener(|this, _: &CancelTodoEdit, _, cx| this.todo_cancel_inline(cx)))
         .child(header);
@@ -1677,6 +2756,9 @@ pub(crate) fn render(
                     ),
             );
         }
+        Menu::Views => page = page.child(views_strip(theme, pane, cx)),
+        Menu::BoardStyle => page = page.child(style_strip(theme, pane, cx)),
+        Menu::Templates => page = page.child(templates_strip(theme, pane, cx)),
         Menu::None | Menu::Column(_) | Menu::Card(_) | Menu::DeleteColumn(_) => {}
     }
 
@@ -1711,6 +2793,9 @@ pub(crate) fn render(
         );
     }
 
+    if !pane.selected.is_empty() {
+        page = page.child(bulk_bar(theme, pane, cx));
+    }
     // ---- error view ----
     if let Some(error) = &pane.parse_error {
         let body = stack::column()
@@ -1815,6 +2900,25 @@ pub(crate) fn render(
         return page.child(body).into_any_element();
     }
 
+    // ---- alternate views ----
+    match pane.view {
+        BoardView::Calendar => {
+            return page
+                .child(render_calendar(theme, pane, board, cx))
+                .into_any_element();
+        }
+        BoardView::Timeline => {
+            return page
+                .child(render_timeline(theme, board, cx))
+                .into_any_element();
+        }
+        BoardView::Archive => {
+            return page
+                .child(render_archive(theme, board, cx))
+                .into_any_element();
+        }
+        BoardView::Board => {}
+    }
     // ---- columns ----
     // Compact windows: narrower column floor so all three
     // default columns fit side by side at 800px instead of the
@@ -1826,18 +2930,62 @@ pub(crate) fn render(
         COLUMN_MIN_W
     };
     let filter = pane.filter.read(cx).content().trim().to_ascii_lowercase();
-    let mut row = stack::row()
-        .items_start()
-        .gap(px(14.0))
-        .p(px(14.0))
-        .w_full()
-        .min_w_full()
-        .h_full();
-    for column in &board.columns {
-        row = row.child(render_column(
-            app, theme, pane, board, column, &filter, window, cx,
-        ));
+    let columns_row =
+        |lane: Option<(&str, &str)>, window: &mut Window, cx: &mut Context<NotesApp>| {
+            let mut row = stack::row()
+                .items_start()
+                .gap(px(14.0))
+                .p(px(14.0))
+                .w_full()
+                .min_w_full();
+            for column in &board.columns {
+                row = row.child(render_column(
+                    app, theme, pane, board, column, &filter, lane, window, cx,
+                ));
+            }
+            row
+        };
+    let mut row = stack::column().w_full().min_w_full();
+    if let Some(by) = pane.swimlane.clone() {
+        let all_cards: Vec<&TodoCard> = board.cards.iter().filter(|c| !c.archived).collect();
+        for key in todo_v2::swimlanes(&all_cards, &by) {
+            let collapsed = pane.collapsed_lanes.contains(&key);
+            let count = all_cards
+                .iter()
+                .filter(|c| todo_v2::swimlane_key(c, &by) == key)
+                .count();
+            let lane_key = key.clone();
+            row = row.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(16.0))
+                    .pt(px(10.0))
+                    .child(
+                        chip(
+                            theme,
+                            SharedString::from(format!("todo-lane-toggle-{key}")),
+                            format!("{} {key} ({count})", if collapsed { "▸" } else { "▾" }),
+                            !collapsed,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(pane) = &mut this.todo_pane
+                                && !pane.collapsed_lanes.remove(&lane_key)
+                            {
+                                pane.collapsed_lanes.insert(lane_key.clone());
+                            }
+                            cx.notify();
+                        })),
+                    ),
+            );
+            if !collapsed {
+                row = row.child(columns_row(Some((&by, &key)), window, cx));
+            }
+        }
+    } else {
+        row = row.child(columns_row(None, window, cx).h_full());
     }
+    let mut row = row;
     if pane.inline == Some(Inline::NewColumn) {
         row = row.child(
             stack::column()
@@ -1878,7 +3026,11 @@ pub(crate) fn render(
         .min_h_0()
         .track_scroll(&pane.board_scroll)
         .child(row);
-    let mut page = page.relative().child(body);
+    let mut page = page.relative();
+    if let Some(wash) = board_background(theme, board) {
+        page = page.child(div().absolute().inset_0().bg(wash));
+    }
+    let mut page = page.child(body);
     // Screenshot seed only: the drag ghost mid-flight over the
     // board, source card faded as placeholder (real drags paint
     // the same replica through the domain ghost closure).
@@ -1904,24 +3056,29 @@ fn render_column(
     board: &TodoBoard,
     column: &TodoColumn,
     filter: &str,
+    lane: Option<(&str, &str)>,
     window: &mut Window,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let painter = app.painter();
     let all = board.cards_in(&column.id);
+    let today = todo_format::today();
     let visible: Vec<&TodoCard> = all
         .iter()
         .copied()
         .filter(|card| pane.show_archived || !card.archived)
         .filter(|card| {
-            filter.is_empty()
-                || card.title.to_ascii_lowercase().contains(filter)
-                || card.description.to_ascii_lowercase().contains(filter)
-                || card
-                    .labels
-                    .iter()
-                    .any(|label| label.to_ascii_lowercase().contains(filter))
-                || card.priority.label().to_ascii_lowercase().contains(filter)
+            todo_v2::card_matches(
+                card,
+                filter,
+                pane.label_filter.as_deref(),
+                pane.due_filter.as_deref(),
+                &today,
+            ) || card.priority.label().to_ascii_lowercase() == filter
+        })
+        .filter(|card| match lane {
+            Some((by, key)) => todo_v2::swimlane_key(card, by) == key,
+            None => true,
         })
         .collect();
     let mut sorted = visible.clone();
@@ -2001,11 +3158,47 @@ fn render_column(
     }
 
     let column_id = column.id.clone();
+    let drag_id = column.id.clone();
+    let drop_id = column.id.clone();
     let mut head = stack::row()
         .flex_none()
         .items_center()
         .gap(px(7.0))
         .px(px(2.0))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(dragged) = pane.drag_column.take()
+                    && dragged != drop_id
+                    && let Some(board) = &mut pane.board
+                    && let Some(index) = board.columns.iter().position(|c| c.id == drop_id)
+                {
+                    board.move_column(&dragged, index);
+                    this.todo_write(cx);
+                }
+            }),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("todo-col-drag-{}", column.id)))
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .tooltip(|window, cx| {
+                    Tooltip::text("Drag column onto another header to reorder", window, cx)
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane {
+                            pane.drag_column = Some(drag_id.clone());
+                        }
+                        cx.notify();
+                    }),
+                )
+                .child("⠿"),
+        )
         .child(div().flex_none().size(px(8.0)).rounded(px(999.0)).bg(dot));
     if pane.inline == Some(Inline::RenameColumn(column.id.clone())) {
         head = head.child(div().flex_1().min_w_0().child(pane.field.clone()));
@@ -2104,7 +3297,17 @@ fn render_column(
         .rounded(px(Theme::panel_radius()))
         .border_1()
         .border_color(theme.border_faint)
-        .bg(column_bg(theme))
+        .bg(column
+            .color
+            .as_deref()
+            .and_then(|hex| strong(theme, hex))
+            .map(|c| {
+                c.opacity(match theme.appearance {
+                    Appearance::Dark => 0.08,
+                    Appearance::Light => 0.06,
+                })
+            })
+            .unwrap_or_else(|| column_bg(theme)))
         .p(px(8.0))
         .gap(px(8.0))
         .child(head);
@@ -2133,11 +3336,22 @@ fn render_column(
                 .border_color(theme.border_faint)
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
-                .child(if filter.is_empty() {
-                    "No cards — drop one here, or add the first."
-                } else {
-                    "No cards match the filter."
-                }),
+                .child(
+                    stack::column()
+                        .items_center()
+                        .gap(px(6.0))
+                        .py(px(8.0))
+                        .child(
+                            ui::icons::icon(glyph::ListTodo)
+                                .size(px(28.0))
+                                .text_color(theme.text_faint),
+                        )
+                        .child(if filter.is_empty() {
+                            "No cards — drop one here, or add the first."
+                        } else {
+                            "No cards match the filter."
+                        }),
+                ),
         );
     }
     if sorted.len() > cap {
@@ -2188,24 +3402,58 @@ fn render_column(
         });
     col = col.child(region);
 
+    if pane.inline == Some(Inline::QuickAdd(column.id.clone())) {
+        col = col.child(
+            stack::row()
+                .gap(px(6.0))
+                .items_center()
+                .child(div().flex_1().min_w_0().child(pane.field.clone()))
+                .child(
+                    chip(
+                        theme,
+                        SharedString::from(format!("todo-quick-add-go-{}", column.id)),
+                        "Add".into(),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.todo_commit_inline(cx))),
+                ),
+        );
+    }
     let add_id = column.id.clone();
+    let quick_id = column.id.clone();
     col = col.child(
-        div()
-            .id(SharedString::from(format!("todo-add-card-{}", column.id)))
-            .role(gpui::Role::Button)
-            .aria_label(format!("Add card to {}", column.title))
-            .w_full()
-            .px(px(10.0))
-            .py(px(7.0))
-            .rounded(px(Theme::control_radius()))
-            .text_size(crate::ui_tokens::TEXT_SMALL)
-            .text_color(theme.text_muted)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.element_hover))
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.todo_open_modal(None, add_id.clone(), cx)),
+        stack::row()
+            .gap(px(6.0))
+            .child(
+                chip(
+                    theme,
+                    SharedString::from(format!("todo-quick-add-{}", column.id)),
+                    "Quick add".into(),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.todo_begin_inline(Inline::QuickAdd(quick_id.clone()), "", cx)
+                })),
             )
-            .child("+  Add card"),
+            .child(
+                div()
+                    .id(SharedString::from(format!("todo-add-card-{}", column.id)))
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("Add card to {}", column.title))
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(Theme::control_radius()))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                    .text_color(theme.text_muted)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.element_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.todo_open_modal(None, add_id.clone(), cx)
+                    }))
+                    .flex_1()
+                    .child("+  Add card"),
+            ),
     );
     col.into_any_element()
 }
@@ -2390,6 +3638,36 @@ fn column_menu(
             ),
     );
 
+    // Automation: on-enter label/priority presets.
+    for (label, add_label, priority) in [
+        ("Automation: +doing, high", Some("doing"), Some("high")),
+        ("Automation: +review", Some("review"), None),
+        ("Automation: clear", None, None),
+    ] {
+        let id = id.clone();
+        menu = menu.child(
+            menu_row(
+                theme,
+                SharedString::from(format!("todo-col-auto-{label}-{}", column.id)),
+                label.into(),
+                false,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(board) = &mut pane.board
+                    && let Some(column) = board.column_mut(&id)
+                {
+                    column.automation = add_label.map(|label| todo_format::ColumnAutomation {
+                        add_labels: vec![label.to_string()],
+                        remove_labels: Vec::new(),
+                        set_priority: priority.map(str::to_string),
+                        extra: Default::default(),
+                    });
+                }
+                this.todo_write(cx);
+            })),
+        );
+    }
     // Colour swatches.
     let mut swatches = stack::row()
         .flex_wrap()
@@ -2563,7 +3841,11 @@ fn render_card(
     // Custom colour is the card's own only — the column colour
     // already shows as the header dot, so falling back to it put
     // a bright stripe on every card. It paints as one 3px bar.
-    let accent = card.color.as_deref().and_then(|hex| strong(theme, hex));
+    let accent = card
+        .color
+        .as_deref()
+        .and_then(|hex| strong(theme, hex))
+        .or_else(|| priority_tint(theme, card.priority));
     // Keep the drag-ghost snapshot current (see GhostCard).
     // Width: pane estimate from the viewport minus open
     // sidebars, split across columns, clamped to the column
@@ -2600,7 +3882,33 @@ fn render_card(
     let bg = card_bg(theme);
     let border = theme.border_faint;
 
-    let mut body = stack::column().gap(px(5.0));
+    let compact = board.density.as_deref() == Some("compact");
+    let mut body = stack::column().gap(px(if compact { 3.0 } else { 5.0 }));
+    // Cover: colour strip (6px) or image (72px, vault-relative).
+    if let Some(cover) = &card.cover {
+        if cover.starts_with('#') {
+            if let Some(color) = strong(theme, cover) {
+                body = body.child(
+                    div()
+                        .h(px(6.0))
+                        .w_full()
+                        .rounded(px(999.0))
+                        .bg(color.opacity(0.85)),
+                );
+            }
+        } else if let Some(vault) = &app.vault_path {
+            let path = vault.join(cover);
+            if path.exists() {
+                body = body.child(
+                    gpui::img(path)
+                        .h(px(72.0))
+                        .w_full()
+                        .rounded(px(Theme::control_radius()))
+                        .object_fit(gpui::ObjectFit::Cover),
+                );
+            }
+        }
+    }
     body = body.child(
         div()
             .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -2616,7 +3924,7 @@ fn render_card(
     if let Some(preview) = description_preview(pane, theme, card, window, cx) {
         body = body.child(preview);
     }
-    if let Some((done, total)) = todo_format::checklist_progress(&card.description) {
+    if let Some((done, total)) = todo_v2::card_progress(card) {
         let fraction = if total == 0 {
             0.0
         } else {
@@ -2639,6 +3947,24 @@ fn render_card(
                                 .rounded(px(999.0))
                                 .bg(theme.accent),
                         ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(18.0))
+                        .rounded(px(999.0))
+                        .border_2()
+                        .border_color(if done == total {
+                            theme.success
+                        } else {
+                            theme.accent
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(8.0))
+                        .text_color(theme.text_muted)
+                        .child(format!("{}", (fraction * 100.0) as u32)),
                 )
                 .child(
                     div()
@@ -2666,7 +3992,10 @@ fn render_card(
         let (label, color) = if card.completed.is_some() {
             (format!("✓ {}", due_label(due)), Some(theme.success))
         } else if due.as_str() < today.as_str() {
-            (format!("⚠ {}", due_label(due)), Some(theme.danger))
+            (
+                format!("⚠ {}", due_label(due)),
+                strong(theme, "#f76b15").or(Some(theme.danger)),
+            )
         } else if due == &today {
             (format!("Today · {}", due_label(due)), Some(theme.warning))
         } else {
@@ -2677,6 +4006,81 @@ fn render_card(
     for label in &card.labels {
         has_chips = true;
         chips = chips.child(pill(theme, format!("#{label}"), None));
+    }
+    if let Some(assignee) = &card.assignee {
+        has_chips = true;
+        chips = chips.child(
+            div()
+                .id(SharedString::from(format!("todo-avatar-{}", card.id)))
+                .flex_none()
+                .size(px(20.0))
+                .rounded(px(999.0))
+                .bg(theme.accent.opacity(0.18))
+                .border_1()
+                .border_color(theme.accent.opacity(0.4))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(9.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .tooltip({
+                    let name = assignee.clone();
+                    move |window, cx| Tooltip::text(name.clone(), window, cx)
+                })
+                .child(todo_v2::initials(assignee))
+                .into_any_element(),
+        );
+    }
+    let blockers = todo_v2::open_blockers(board, card);
+    if !blockers.is_empty() {
+        has_chips = true;
+        chips = chips.child(pill(
+            theme,
+            format!("⛔ blocked by {}", blockers[0].title),
+            Some(theme.danger),
+        ));
+    }
+    if let Some(rule) = &card.recurrence {
+        has_chips = true;
+        chips = chips.child(pill(theme, format!("↻ {rule}"), None));
+    }
+    if card.tracked_seconds > 0 || card.timer_started.is_some() {
+        has_chips = true;
+        chips = chips.child(pill(
+            theme,
+            format!(
+                "{} {}",
+                if card.timer_started.is_some() {
+                    "⏱ running"
+                } else {
+                    "⏱"
+                },
+                todo_v2::format_duration(card.tracked_seconds)
+            ),
+            None,
+        ));
+    }
+    if let Some(estimate) = card.estimate_minutes {
+        has_chips = true;
+        chips = chips.child(pill(
+            theme,
+            format!("est {}", todo_v2::format_duration(u64::from(estimate) * 60)),
+            None,
+        ));
+    }
+    if let Some(note) = &card.note_link {
+        has_chips = true;
+        chips = chips.child(pill(theme, format!("🔗 {note}"), None));
+    }
+    if !card.subtasks.is_empty() {
+        has_chips = true;
+        let done = card.subtasks.iter().filter(|sub| sub.done).count();
+        chips = chips.child(pill(
+            theme,
+            format!("☑ {done}/{} subtasks", card.subtasks.len()),
+            None,
+        ));
     }
     if card.archived {
         has_chips = true;
@@ -2703,9 +4107,44 @@ fn render_card(
     // card's hover group (tab-close pattern). Buttons stop
     // mouse-down so they never start a drag or a click-to-edit.
     let group = SharedString::from(format!("todo-card-group-{}", card.id));
+    let select_id = id.clone();
+    let selected = pane.selected.contains(&card.id);
     let actions = stack::row()
         .gap(px(2.0))
         .p(px(2.0))
+        .child(
+            div()
+                .id(SharedString::from(format!("todo-card-select-{id}")))
+                .size(px(20.0))
+                .rounded(px(Theme::control_radius()))
+                .border_1()
+                .border_color(if selected { theme.accent } else { theme.border })
+                .bg(if selected {
+                    theme.accent.opacity(0.25)
+                } else {
+                    theme.surface_overlay
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(11.0))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .tooltip(|window, cx| Tooltip::text("Select for bulk actions", window, cx))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(pane) = &mut this.todo_pane
+                            && !pane.selected.remove(&select_id)
+                        {
+                            pane.selected.insert(select_id.clone());
+                        }
+                        cx.notify();
+                    }),
+                )
+                .child(if selected { "✓" } else { "" }),
+        )
         .rounded(px(Theme::control_radius()))
         .border_1()
         .border_color(theme.border_faint)
@@ -2861,10 +4300,13 @@ fn render_card(
         })
         .bg(bg)
         .when(dragging, |el| el.opacity(0.35).border_color(theme.accent))
-        .px(px(12.0))
-        .py(px(10.0))
+        .when(pane.selected.contains(&card.id), |el| {
+            el.border_2().border_color(theme.accent)
+        })
+        .px(px(if compact { 8.0 } else { 12.0 }))
+        .py(px(if compact { 6.0 } else { 10.0 }))
         .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg).border_color(theme.border))
+        .hover(move |style| style.bg(hover_bg).border_color(theme.border).shadow_md())
         .child(body)
         .child(actions)
         .on_mouse_down(
@@ -3002,6 +4444,106 @@ fn card_menu(
                         }
                         this.todo_write(cx);
                     }
+                }),
+            ),
+        );
+    }
+    // Timer start/stop.
+    {
+        let id = id.clone();
+        let running = card.timer_started.is_some();
+        menu = menu.child(
+            menu_row(
+                theme,
+                SharedString::from(format!("todo-card-timer-{}", card.id)),
+                if running {
+                    "⏱ Stop timer".into()
+                } else {
+                    "⏱ Start timer".into()
+                },
+                false,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let now = todo_format::now_rfc3339();
+                    if let Some(pane) = &mut this.todo_pane
+                        && let Some(board) = &mut pane.board
+                        && let Some(card) = board.card_mut(&id)
+                    {
+                        if let Some(started) = card.timer_started.take() {
+                            if let (Ok(start), Ok(end)) = (
+                                chrono::DateTime::parse_from_rfc3339(&started),
+                                chrono::DateTime::parse_from_rfc3339(&now),
+                            ) {
+                                card.tracked_seconds += (end - start).num_seconds().max(0) as u64;
+                            }
+                        } else {
+                            card.timer_started = Some(now.clone());
+                        }
+                        pane.menu = Menu::None;
+                    }
+                    this.todo_write(cx);
+                }),
+            ),
+        );
+    }
+    // Blocked-by toggles (cycle-safe).
+    for other in board
+        .cards
+        .iter()
+        .filter(|o| o.id != card.id && !o.archived)
+        .take(8)
+    {
+        let blocked = card.blocked_by.contains(&other.id);
+        let (id, other_id) = (id.clone(), other.id.clone());
+        menu = menu.child(
+            menu_row(
+                theme,
+                SharedString::from(format!("todo-card-block-{}-{}", card.id, other.id)),
+                format!(
+                    "{} Blocked by {}",
+                    if blocked { "✓" } else { "⛔" },
+                    other.title
+                ),
+                false,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(pane) = &mut this.todo_pane
+                        && let Some(board) = &mut pane.board
+                        && !todo_v2::dependency_cycles(board, &id, &other_id)
+                        && let Some(card) = board.card_mut(&id)
+                    {
+                        if card.blocked_by.contains(&other_id) {
+                            card.blocked_by.retain(|held| held != &other_id);
+                        } else {
+                            card.blocked_by.push(other_id.clone());
+                        }
+                    }
+                    this.todo_write(cx);
+                }),
+            ),
+        );
+    }
+    // Convert to note beside board + link back.
+    {
+        let id = id.clone();
+        menu = menu.child(
+            menu_row(
+                theme,
+                SharedString::from(format!("todo-card-note-{}", card.id)),
+                "Convert to note (link back)".into(),
+                false,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.todo_card_to_note(&id, cx);
                 }),
             ),
         );
@@ -3366,7 +4908,28 @@ pub(crate) fn render_modal(
 
     body = body
         .child(field_label(theme, "Labels"))
-        .child(modal.labels.clone());
+        .child(modal.labels.clone())
+        .child(field_label(theme, "Assignee · Cover (#hex or image path)"))
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .child(div().flex_1().min_w_0().child(modal.assignee.clone()))
+                .child(div().flex_1().min_w_0().child(modal.cover.clone())),
+        )
+        .child(field_label(theme, "Subtasks (one per line, [x] done)"))
+        .child(modal.subtasks.clone())
+        .child(field_label(
+            theme,
+            "Start · Recurrence · Estimate (min) · Linked note",
+        ))
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .child(div().flex_1().min_w_0().child(modal.start_text.clone()))
+                .child(div().flex_1().min_w_0().child(modal.recurrence.clone()))
+                .child(div().w(px(90.0)).flex_none().child(modal.estimate.clone()))
+                .child(div().flex_1().min_w_0().child(modal.note_link.clone())),
+        );
 
     // Colour: palette swatches + custom hex.
     let mut swatches = stack::row().flex_wrap().items_center().gap(px(8.0));
@@ -3638,6 +5201,24 @@ impl NotesApp {
                 modal.preview = true;
             }
         }
+        if let Some(pane) = &mut self.todo_pane {
+            match mode {
+                "calendar" => pane.view = BoardView::Calendar,
+                "timeline" => pane.view = BoardView::Timeline,
+                "archive" => pane.view = BoardView::Archive,
+                "swimlane" => pane.swimlane = Some("label".into()),
+                "views" => pane.menu = Menu::Views,
+                "style" => pane.menu = Menu::BoardStyle,
+                "templates" => pane.menu = Menu::Templates,
+                _ => {}
+            }
+            if mode == "compact"
+                && let Some(board) = &mut pane.board
+            {
+                board.density = Some("compact".into());
+                board.background = Some("gradient-dusk".into());
+            }
+        }
         if mode == "drag-ghost"
             && let Some(pane) = &mut self.todo_pane
             && let Some(card) = pane
@@ -3774,6 +5355,54 @@ fn seed_rich_board(board: &mut TodoBoard, custom: bool) {
         &["release"],
         Some("#30a46c"),
     );
+    // v2 enrichment on first cards.
+    let enrich: Vec<(usize, &str, &str, &str)> = vec![
+        (0, "MD Rahman", "#f76b15", "weekly"),
+        (1, "Ayesha Khan", "#0090ff", ""),
+        (4, "MD Rahman", "", ""),
+    ];
+    for (index, assignee, cover, recurrence) in enrich {
+        if let Some(card) = board.cards.get_mut(index) {
+            card.assignee = Some(assignee.to_string());
+            if !cover.is_empty() {
+                card.cover = Some(cover.to_string());
+            }
+            if !recurrence.is_empty() {
+                card.recurrence = Some(recurrence.to_string());
+            }
+            card.subtasks = vec![
+                todo_format::Subtask {
+                    title: "Draft".into(),
+                    done: true,
+                    extra: Default::default(),
+                },
+                todo_format::Subtask {
+                    title: "Review".into(),
+                    done: false,
+                    extra: Default::default(),
+                },
+            ];
+            card.estimate_minutes = Some(90);
+            card.tracked_seconds = 2700;
+            card.start_date = Some(day(-2));
+        }
+    }
+    if board.cards.len() > 5 {
+        let blocker = board.cards[0].id.clone();
+        board.cards[5].blocked_by = vec![blocker];
+        board.cards[5].note_link = Some("Roadmap.md".into());
+    }
+    if let Some(card) = board.cards.last_mut() {
+        card.archived = true;
+    }
+    board.saved_views.push(SavedView {
+        name: "Overdue release".into(),
+        query: String::new(),
+        label: Some("release".into()),
+        due_filter: Some("overdue".into()),
+        swimlane: Some("assignee".into()),
+        extra: Default::default(),
+    });
     add(
         board,
         2,
