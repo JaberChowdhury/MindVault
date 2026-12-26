@@ -22,7 +22,6 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// User-facing AI configuration. Persisted in the global state file —
@@ -273,7 +272,7 @@ impl ChatTransport for CurlTransport {
             )
             .as_bytes(),
         )?;
-        let output = Command::new("curl")
+        let output = crate::platform::hidden_command("curl")
             .args([
                 "-q",
                 "-sS",

@@ -17,7 +17,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GitFileStatus {
@@ -117,7 +116,7 @@ impl GitStatusMap {
 }
 
 pub fn repo_root(path: &Path) -> Option<PathBuf> {
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(path)
         .output()
@@ -141,7 +140,7 @@ pub fn load_status(vault: &Path) -> GitStatusMap {
     // -z: NUL-separated, unquoted paths. The plain format C-quotes
     // paths with spaces/unicode ("\303\251.md"), which never matched
     // the real file, so those notes silently lost their git badge.
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
         .current_dir(&root)
         .output();
@@ -296,7 +295,7 @@ pub fn file_history_count(path: &Path) -> Option<usize> {
     // `git rev-list` has no --follow (it errors), so the count was
     // always None and the history header never knew the real total.
     // Count `git log --follow` hashes instead, matching file_history.
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args(["log", "--follow", "--format=%H", "HEAD", "--"])
         .arg(path)
         .current_dir(dir)
@@ -323,7 +322,7 @@ pub fn file_history_page(path: &Path, skip: usize, limit: usize) -> Vec<FileComm
         return Vec::new();
     };
     let format = "%H%x1f%h%x1f%an%x1f%ad%x1f%s";
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args([
             "log",
             "--follow",
@@ -362,7 +361,7 @@ pub fn show_commit_file(path: &Path, commit: &str) -> Option<String> {
     let root = repo_root(dir)?;
     let rel = path.strip_prefix(&root).ok()?;
     let spec = format!("{}:{}", commit, rel.to_string_lossy());
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args(["show", &spec])
         .current_dir(&root)
         .output()
@@ -408,7 +407,7 @@ pub fn show_commit_diff_context(path: &Path, commit: &str, context: u32) -> Opti
     let dir = path.parent()?;
     let root = repo_root(dir)?;
     let rel = path.strip_prefix(&root).ok()?;
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args(["show", &unified, "--format=", "--no-color", commit, "--"])
         .arg(rel)
         .current_dir(&root)
@@ -424,7 +423,7 @@ pub fn show_commit_diff_context(path: &Path, commit: &str, context: u32) -> Opti
     if let Some(from) = rename_source(&root, commit, rel) {
         // Re-run with both pathspecs: rename detection then fires and
         // a rename+edit shows the real edit, not the whole file added.
-        if let Ok(out) = Command::new("git")
+        if let Ok(out) = crate::platform::hidden_command("git")
             .args([
                 "show",
                 &unified,
@@ -616,7 +615,7 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn run_git_paths(dir: &Path, args: &[&str], paths: &[String]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args(args)
         .args(paths)
         .current_dir(dir)
@@ -1194,7 +1193,7 @@ pub fn blame(path: &Path) -> Result<Vec<BlameLine>, String> {
     let rel = path
         .strip_prefix(&root)
         .map_err(|_| "This note is outside the repository.".to_string())?;
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args(["blame", "--porcelain", "--"])
         .arg(rel)
         .current_dir(&root)
@@ -1467,7 +1466,7 @@ pub fn working_diff_context(
             ]
         }
     };
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args(&args)
         .current_dir(root)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -1858,7 +1857,7 @@ mod tests {
 /// `diff-tree -M` without a pathspec (a pathspec disables rename
 /// detection for the renamed-away side).
 fn rename_source(root: &Path, commit: &str, rel: &Path) -> Option<String> {
-    let out = Command::new("git")
+    let out = crate::platform::hidden_command("git")
         .args([
             "diff-tree",
             "--no-commit-id",

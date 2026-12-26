@@ -1188,13 +1188,13 @@ impl Evaluator<'_> {
 fn run_shell_command(command: &str) -> EvalResult<String> {
     #[cfg(windows)]
     let mut process = {
-        let mut process = std::process::Command::new("cmd");
+        let mut process = crate::platform::hidden_command("cmd");
         process.args(["/C", command]);
         process
     };
     #[cfg(not(windows))]
     let mut process = {
-        let mut process = std::process::Command::new("sh");
+        let mut process = crate::platform::hidden_command("sh");
         process.args(["-c", command]);
         process
     };

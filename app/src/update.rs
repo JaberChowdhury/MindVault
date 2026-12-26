@@ -899,7 +899,7 @@ fn release_from_tag(tag: &str) -> Release {
 /// Newest release via the `releases/latest` redirect (no API).
 /// `Ok(None)` when no release exists yet (404). Blocking.
 fn fetch_latest_redirect() -> Result<Option<Release>, CheckError> {
-    let output = std::process::Command::new("curl")
+    let output = crate::platform::hidden_command("curl")
         .args([
             "-q",
             "-sS",
@@ -967,7 +967,7 @@ pub(crate) fn fetch_release_cached(
     }
     check_url(feed, allow_local).map_err(CheckError::from)?;
     let protos = if allow_local { "=https,http" } else { "=https" };
-    let mut command = std::process::Command::new("curl");
+    let mut command = crate::platform::hidden_command("curl");
     command.args([
         "-q",
         "-sSL",
@@ -1139,7 +1139,7 @@ fn download(url: &str, path: &Path, allow_local: bool) -> Result<(), String> {
     } else {
         "=https"
     };
-    let output = std::process::Command::new("curl")
+    let output = crate::platform::hidden_command("curl")
         .args([
             "-q",
             "-sSL",
@@ -1202,7 +1202,7 @@ fn entry_is_safe(listing: &str) -> bool {
 /// Extract `archive` into `dest` with the system tar, after
 /// vetting every entry. Blocking.
 fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
-    let listing = std::process::Command::new("tar")
+    let listing = crate::platform::hidden_command("tar")
         .arg("-tvf")
         .arg(archive)
         .output()
@@ -1228,7 +1228,7 @@ fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
     }
     std::fs::create_dir_all(dest)
         .map_err(|error| format!("Could not create {}: {error}", dest.display()))?;
-    let status = std::process::Command::new("tar")
+    let status = crate::platform::hidden_command("tar")
         .arg("-xf")
         .arg(archive)
         .arg("-C")
@@ -2058,7 +2058,7 @@ mod tests {
         std::fs::write(install.join("markdown-editor"), b"old gui").unwrap();
         let asset_name = "mindvault-v0.9.9-linux-x86_64.tar.gz";
         let archive = base.join(asset_name);
-        let status = std::process::Command::new("tar")
+        let status = crate::platform::hidden_command("tar")
             .arg("-czf")
             .arg(&archive)
             .arg("-C")
