@@ -2929,7 +2929,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "feat-flashcards"
+name = "feat-duplicates"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -2937,7 +2937,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "feat-reminders"
+name = "feat-ocr"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -2945,7 +2945,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "feat-study"
+name = "feat-related"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -4682,9 +4682,9 @@ dependencies = [
  "chrono",
  "diff-view",
  "excalidraw-render",
- "feat-flashcards",
- "feat-reminders",
- "feat-study",
+ "feat-duplicates",
+ "feat-ocr",
+ "feat-related",
  "flate2",
  "font-kit",
  "hayro",
@@ -4693,7 +4693,6 @@ dependencies = [
  "lopdf 0.48.0",
  "markdown2pdf",
  "notify",
- "notify-rust",
  "portable-pty",
  "pulldown-cmark",
  "regex",

@@ -60,6 +60,11 @@ feat-reminders = { path = "../crates/feat-reminders" }
 # OS notifications for task reminders; already in Cargo.lock
 # (transitive via the platform stack), so no new crates enter.
 notify-rust = "4"
+# Optional index features (OCR search / related+auto-link / duplicate
+# merge): pure crates, thin wiring in app/feat_index.rs.
+feat-ocr = { path = "../crates/feat-ocr" }
+feat-related = { path = "../crates/feat-related" }
+feat-duplicates = { path = "../crates/feat-duplicates" }
 markdown2pdf = { version = "1.6.3", default-features = false, features = ["svg"] }
 font-kit = "0.14"
 usvg.workspace = true

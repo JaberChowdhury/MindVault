@@ -357,7 +357,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
                 "Related notes",
                 "Notes related to the active one, found on-device.",
                 glyph::Sparkles,
-                &["show-related-notes"],
+                &["show-related-notes", "show-link-suggestions"],
             ),
             &[setting(
                 "local_ai_enabled",
@@ -692,6 +692,20 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         "Snapshots and version history for notes.",
         glyph::Clock,
         &["file-recovery", "version-history"],
+    ),
+    plugin(
+        "ocr-search",
+        "OCR search",
+        "Text inside image attachments, OCR'd in the background with tesseract when installed (not bundled), plus PDF text layers — all searchable.",
+        glyph::FileImage,
+        &["scan-attachments-ocr"],
+    ),
+    plugin(
+        "duplicate-merge",
+        "Duplicate merge",
+        "Near-duplicate notes by shared phrasing, merged only after you confirm, with an undo manifest.",
+        glyph::Copy,
+        &["show-duplicates"],
     ),
     tab(
         settings(

@@ -1158,6 +1158,8 @@ pub struct NotesApp {
     /// because painting takes `&self` yet a paint may sync the
     /// index (incrementally) and persist it.
     local_ai: std::cell::RefCell<crate::local_ai::LocalAiCache>,
+    /// OCR search / link suggestions / duplicates state (feat_index.rs).
+    feat_index: feat_index::FeatIndexState,
     /// Developer performance overlay (see `perf.rs`); mounted only
     /// while `settings.show_stats` is on.
     perf: crate::perf::PerfOverlay,
@@ -2120,6 +2122,7 @@ impl NotesApp {
             task_dialog: None,
             links_cache: std::cell::RefCell::new(None),
             local_ai: std::cell::RefCell::new(crate::local_ai::LocalAiCache::default()),
+            feat_index: feat_index::FeatIndexState::default(),
             perf: crate::perf::PerfOverlay::new(cx),
             tree_cache: std::cell::RefCell::new(None),
             tags_cache: std::cell::RefCell::new(None),
@@ -3420,7 +3423,7 @@ impl NotesApp {
             let seeds: [(&str, &str); 6] = [
                 (
                     "Growing tomatoes",
-                    "# Growing tomatoes\n\nTomatoes need full sun, deep watering and rich soil. Prune the suckers, stake the vines, and feed with compost. Blight spreads in wet weather, so water at the base and mulch the soil.\n",
+                    "# Growing tomatoes\n\nTomatoes need full sun, deep watering and rich soil. Prune the suckers, stake the vines, and feed with compost. Blight spreads in wet weather, so water at the base and mulch the soil. See Compost basics for feeding the beds.\n",
                 ),
                 (
                     "Pepper care",
@@ -3464,6 +3467,25 @@ impl NotesApp {
             this.right_width = 340.0;
             this.ensure_open(first, cx);
             this.pending_focus = this.note_id(first);
+        }
+        // SHOT_DUPLICATES=1 seeds a near-duplicate pair in memory
+        // and opens the duplicates overlay. In-memory only.
+        if std::env::var_os("SHOT_DUPLICATES").is_some() {
+            for (title, source) in [
+                ("Release plan", "# Release plan\n\nShip the release on Friday after testing the build carefully.\nWrite the changelog and tag the version.\nAnnounce in the community channel.\n"),
+                ("Release plan copy", "# Release plan\n\nShip the release on Friday after testing the build thoroughly.\nWrite the changelog and tag the version.\nBook the venue for the launch party.\n"),
+                ("Garden notes", "# Garden notes\n\nTomatoes need sunlight, water and rich soil in summer.\n"),
+            ] {
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: source.to_string(),
+                    title: title.to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+            }
+            this.open_duplicates(cx);
         }
         // SHOT_FOCUS=1 seeds an in-memory note of many paragraphs
         // with typewriter/focus mode on (caret mid-document, centred,
@@ -4947,6 +4969,7 @@ mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
 mod study_features;
+mod feat_index;
 pub(crate) mod file_ops;
 mod formatting_pane;
 mod graph_kanban;
@@ -5127,6 +5150,9 @@ impl Render for NotesApp {
         } // Link preview cards queue fetches at paint; starting them
         // here (and on each landing) keeps paint side-effect-free.
         self.drain_web_preview_queue(cx);
+        // OCR search background scan (no-op when the plugin is off
+        // or the attachment set is unchanged since the last pass).
+        self.maybe_start_ocr_scan(cx, false);
         self.open_pending_canvas_menu(window, cx);
         if std::mem::take(&mut self.bookmark_focus_next)
             && let Some(rename) = &self.bookmark_rename
@@ -5460,6 +5486,9 @@ impl Render for NotesApp {
         }
         if self.pending_delete.is_some() {
             frame = frame.child(self.render_delete_confirm(&theme, cx));
+        }
+        if self.duplicates_open() {
+            frame = frame.child(self.render_duplicates(&theme, cx));
         }
         if self.tag_rename.is_some() {
             frame = frame.child(self.render_tag_rename(&theme, cx));

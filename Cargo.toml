@@ -24,6 +24,9 @@ members = [
     "crates/feat-flashcards",
     "crates/feat-study",
     "crates/feat-reminders",
+    "crates/feat-ocr",
+    "crates/feat-related",
+    "crates/feat-duplicates",
     "app",
 ]
 
