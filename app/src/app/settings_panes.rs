@@ -1240,6 +1240,7 @@ impl NotesApp {
             "command-palette" => self.palette_open = false,
             "workspaces" => self.workspace_switcher_open = false,
             "terminal" => self.terminal.open = false,
+            "duplicate-merge" => self.close_duplicates(cx),
             "vault-statistics" => {
                 if self.stats_tab_active() {
                     self.close_stats_tab(cx);

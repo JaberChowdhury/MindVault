@@ -47,6 +47,11 @@ diff-view = { path = "../crates/diff_view" }
 # diff-view; the crate is edition-2021/self-contained so the mobile
 # workspace can depend on it unchanged.
 vault-sync = { path = "../crates/vault-sync" }
+# Optional index features (OCR search / related+auto-link / duplicate
+# merge): pure crates, thin wiring in app/feat_index.rs.
+feat-ocr = { path = "../crates/feat-ocr" }
+feat-related = { path = "../crates/feat-related" }
+feat-duplicates = { path = "../crates/feat-duplicates" }
 markdown2pdf = { version = "1.6.3", default-features = false, features = ["svg"] }
 font-kit = "0.14"
 usvg.workspace = true

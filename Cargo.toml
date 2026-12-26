@@ -18,6 +18,9 @@ members = [
     "crates/bezel",
     "crates/diff_view",
     "crates/vault-sync",
+    "crates/feat-ocr",
+    "crates/feat-related",
+    "crates/feat-duplicates",
     "app",
 ]
 

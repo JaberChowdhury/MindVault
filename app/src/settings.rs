@@ -7116,6 +7116,15 @@ fn core_plugin_page(
         "canvas" => col = col.child(canvas_tab(app, theme, cx)),
         "templates" | "daily-notes" | "calendar" => col = col.child(templates_tab(app, theme, cx)),
         "ai" => col = col.child(crate::app::render_ai_settings(app, theme, cx)),
+        "ocr-search" => {
+            col = col.child(group_section(
+                theme,
+                "Engine",
+                Some(Scope::Vault),
+                None,
+                [info_row(theme, "tesseract", &app.ocr_status_line(), "")],
+            ))
+        }
         "drawings" => {
             col = col.child(group_section(theme, "Drawings", Some(Scope::Vault), None, [setting_row(
                 theme,

@@ -2929,6 +2929,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-duplicates"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-ocr"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "feat-related"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "filedescriptor"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4658,6 +4682,9 @@ dependencies = [
  "chrono",
  "diff-view",
  "excalidraw-render",
+ "feat-duplicates",
+ "feat-ocr",
+ "feat-related",
  "flate2",
  "font-kit",
  "hayro",

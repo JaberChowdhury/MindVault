@@ -4024,7 +4024,8 @@ impl NotesApp {
                     .flex_col()
                     .px(px(6.0))
                     .pb(px(6.0))
-                    .child(body),
+                    .child(body)
+                    .children(self.ocr_search_section(theme, cx)),
             )
             .into_any_element()
     }

@@ -285,6 +285,9 @@ actions!(
         CmdToggleCheckbox,
         CmdDeleteLine,
         CmdToggleCode,
+        CmdScanOcr,
+        CmdShowLinkSuggestions,
+        CmdShowDuplicates,
     ]
 );
 
@@ -1299,6 +1302,36 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Sparkles,
         CmdShowRelatedNotes
+    ),
+    command!(
+        "show-link-suggestions",
+        "Show suggested links",
+        "View",
+        "Unlinked mentions of other notes, offered as wikilinks (never auto-applied)",
+        "suggested links autolink mentions wikilink",
+        None,
+        glyph::Link2,
+        CmdShowLinkSuggestions
+    ),
+    command!(
+        "scan-attachments-ocr",
+        "Scan attachments for OCR search",
+        "Search",
+        "OCR image attachments with tesseract (if installed) so search finds their text",
+        "ocr tesseract scan attachments images text",
+        None,
+        glyph::FileImage,
+        CmdScanOcr
+    ),
+    command!(
+        "show-duplicates",
+        "Find duplicate notes",
+        "View",
+        "Near-duplicate notes by shared phrasing, with a confirm-first merge",
+        "duplicates merge near duplicate copies",
+        None,
+        glyph::Copy,
+        CmdShowDuplicates
     ),
     command!(
         "show-properties",
@@ -3867,6 +3900,9 @@ where
         "toggle-backlinks-in-document"
     );
     let root = on!(root, CmdShowRelatedNotes, "show-related-notes");
+    let root = on!(root, CmdShowLinkSuggestions, "show-link-suggestions");
+    let root = on!(root, CmdScanOcr, "scan-attachments-ocr");
+    let root = on!(root, CmdShowDuplicates, "show-duplicates");
     let root = on!(root, CmdShowProperties, "show-properties");
     let root = on!(root, CmdShowTasks, "show-tasks");
     let root = on!(root, CmdShowReports, "show-reports");

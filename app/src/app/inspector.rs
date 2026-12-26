@@ -349,6 +349,7 @@ impl NotesApp {
                 )),
         );
         if !self.settings.local_ai_enabled {
+            column = column.child(self.link_suggestions_section(note, theme, cx));
             return column
                 .child(shell::hint(
                     theme,
@@ -442,6 +443,7 @@ impl NotesApp {
                 );
             }
         }
+        column = column.child(self.link_suggestions_section(note, theme, cx));
         column.into_any_element()
     }
 
