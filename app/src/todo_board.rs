@@ -57,6 +57,7 @@ use crate::note_id::NoteId;
 use crate::shell;
 use crate::todo_format::{self, Priority, SavedView, TodoBoard, TodoCard, TodoColumn};
 use crate::todo_v2;
+use chrono::Datelike as _;
 
 actions!(mindvault_todo, [CommitTodoEdit, CancelTodoEdit]);
 
@@ -266,7 +267,7 @@ fn ghost_description(source: &str) -> String {
                 .replace("**", "")
                 .replace('`', "")
         })
-        .filter(|line| !line.is_empty())
+        .filter(|line| !line.is_empty() && !line.starts_with("![") && !line.contains("]("))
         .take(3)
         .collect::<Vec<_>>()
         .join("\n")
@@ -2151,9 +2152,34 @@ fn render_calendar(
             ),
     );
     let today = todo_format::today();
-    for week_start in (1..=days_in_month).step_by(7) {
+    // Weekday header (Monday-first, matching the grid below).
+    let mut header_row = stack::row().gap(px(6.0));
+    for name in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] {
+        header_row = header_row.child(
+            div()
+                .flex_1()
+                .px(px(6.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_faint)
+                .child(name),
+        );
+    }
+    grid = grid.child(header_row);
+    // Align day 1 under its weekday; pad both ends with blank
+    // cells so every week row has seven equal cells.
+    let lead = first.weekday().num_days_from_monday() as i64;
+    let cells = lead + days_in_month as i64;
+    let weeks = (cells + 6) / 7;
+    for week in 0..weeks {
         let mut row = stack::row().gap(px(6.0));
-        for day in week_start..=(week_start + 6).min(days_in_month) {
+        for slot in 0..7 {
+            let day_num = week * 7 + slot - lead + 1;
+            if day_num < 1 || day_num > days_in_month as i64 {
+                row = row.child(div().flex_1().min_h(px(84.0)));
+                continue;
+            }
+            let day = day_num as u32;
             let date = format!("{year:04}-{month:02}-{day:02}");
             let ids = buckets
                 .iter()
@@ -2177,11 +2203,21 @@ fn render_calendar(
                     div()
                         .text_size(crate::ui_tokens::TEXT_LABEL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(if date < today && !ids.is_empty() {
-                            theme.danger
-                        } else {
-                            theme.text_muted
-                        })
+                        .text_color(
+                            if date < today
+                                && ids.iter().any(|id| {
+                                    board.card(id).is_some_and(|card| {
+                                        !board
+                                            .column(&card.column_id)
+                                            .is_some_and(|column| column.done)
+                                    })
+                                })
+                            {
+                                theme.danger
+                            } else {
+                                theme.text_muted
+                            },
+                        )
                         .child(format!("{day}")),
                 );
             for id in ids.into_iter().take(4) {
@@ -2274,7 +2310,7 @@ fn render_timeline(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>)
                             div()
                                 .id(SharedString::from(format!("todo-tl-{id}")))
                                 .ml(gpui::relative(offset.clamp(0.0, 0.95)))
-                                .w(gpui::relative(width.clamp(0.03, 1.0)))
+                                .w(gpui::relative(width.clamp(0.03, (1.0 - offset).max(0.03))))
                                 .h_full()
                                 .rounded(px(999.0))
                                 .bg(color.opacity(0.75))
@@ -2488,7 +2524,7 @@ pub(crate) fn render(
             chip(
                 theme,
                 "todo-archived".into(),
-                format!("Archived ({archived_count})"),
+                format!("Show archived ({archived_count})"),
                 pane.show_archived,
             )
             .tooltip(|window, cx| Tooltip::text("Show archived cards in their columns", window, cx))
@@ -3227,9 +3263,17 @@ fn render_column(
                 .px(px(7.0))
                 .py(px(1.0))
                 .rounded(px(Theme::control_radius()))
-                .bg(theme.element_hover)
+                .bg(match column.wip_limit {
+                    Some(limit) if active_count > limit => theme.danger.opacity(0.18),
+                    Some(limit) if active_count == limit => theme.warning.opacity(0.18),
+                    _ => theme.element_hover,
+                })
                 .text_size(crate::ui_tokens::TEXT_LABEL)
-                .text_color(theme.text_muted)
+                .text_color(match column.wip_limit {
+                    Some(limit) if active_count > limit => theme.danger,
+                    Some(limit) if active_count == limit => theme.warning,
+                    _ => theme.text_muted,
+                })
                 .child(match column.wip_limit {
                     Some(limit) => format!("{active_count}/{limit}"),
                     None => format!("{active_count}"),
@@ -3921,7 +3965,7 @@ fn render_card(
             })
             .child(card.title.clone()),
     );
-    if let Some(preview) = description_preview(pane, theme, card, window, cx) {
+    if !compact && let Some(preview) = description_preview(pane, theme, card, window, cx) {
         body = body.child(preview);
     }
     if let Some((done, total)) = todo_v2::card_progress(card) {
@@ -4091,7 +4135,7 @@ fn render_card(
     }
 
     let updated = relative(&card.updated);
-    if !updated.is_empty() {
+    if !compact && !updated.is_empty() {
         body = body.child(
             div()
                 .text_size(crate::ui_tokens::TEXT_LABEL)
