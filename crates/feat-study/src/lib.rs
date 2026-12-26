@@ -132,7 +132,7 @@ pub fn exam_from_frontmatter(source: &str, title: &str, frontmatter: &str) -> Op
 /// by (subject, day), soonest first. Past exams are kept (the UI
 /// dims them) but sort after upcoming ones.
 pub fn merge_exams(mut exams: Vec<Exam>, today: i64) -> Vec<Exam> {
-    exams.sort_by(|a, b| (a.subject.to_lowercase(), a.day).cmp(&(b.subject.to_lowercase(), b.day)));
+    exams.sort_by_key(|a| (a.subject.to_lowercase(), a.day));
     exams.dedup_by(|a, b| a.subject.eq_ignore_ascii_case(&b.subject) && a.day == b.day);
     exams.sort_by_key(|exam| (exam.day < today, exam.day));
     exams
@@ -470,7 +470,7 @@ impl Pomodoro {
                 let completed = self.completed_focus;
                 if self.auto_break {
                     let every = self.config.long_break_every.max(1);
-                    self.phase = if completed % every == 0 {
+                    self.phase = if completed.is_multiple_of(every) {
                         Phase::LongBreak
                     } else {
                         Phase::Break

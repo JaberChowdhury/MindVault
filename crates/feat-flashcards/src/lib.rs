@@ -225,8 +225,8 @@ pub fn parse_note(source: &str, body: &str, tags: &[String]) -> Vec<Card> {
                 i = j;
                 continue;
             }
-            i += 1;
-            continue;
+            // No back lines: fall through so cloze deletions on
+            // the same line still parse.
         }
         // Cloze deletions anywhere in the line.
         for (front, back) in cloze_cards(line) {
