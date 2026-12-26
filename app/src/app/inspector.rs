@@ -2568,19 +2568,6 @@ impl NotesApp {
                         .on_click(cx.listener(|this, _, _, cx| this.cancel_recording(cx))),
                 )
             })
-            .when_some(self.notice.clone(), |bar, notice| {
-                bar.child(
-                    shell::item(theme, "status-notice")
-                        .tooltip(|window, cx| Tooltip::text("Dismiss", window, cx))
-                        .px(px(6.0))
-                        .text_color(theme.accent)
-                        .child(notice)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.notice = None;
-                            cx.notify();
-                        })),
-                )
-            })
             .when_some(self.save_error.clone(), |bar, error| {
                 bar.child(
                     shell::item(theme, "status-save-error")
@@ -2601,23 +2588,6 @@ impl NotesApp {
             })
             .when_some(self.save_status.clone(), |bar, status| {
                 bar.child(shell::text(TextStyle::Caption, theme.danger, status))
-            })
-            .when_some(self.status_message.clone(), |bar, (message, is_error)| {
-                bar.child(
-                    shell::item(theme, "status-message")
-                        .tooltip(|window, cx| Tooltip::text("Dismiss", window, cx))
-                        .px(px(3.0))
-                        .text_color(if is_error {
-                            theme.danger_muted
-                        } else {
-                            theme.text_muted
-                        })
-                        .child(gpui::div().max_w(px(360.0)).truncate().child(message))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.status_message = None;
-                            cx.notify();
-                        })),
-                )
             })
             .when_some(self.watcher_status.clone(), |bar, message| {
                 bar.child(shell::text(TextStyle::Caption, theme.warning, message))

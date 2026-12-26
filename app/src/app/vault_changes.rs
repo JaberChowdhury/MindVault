@@ -450,7 +450,7 @@ impl NotesApp {
         ) {
             Ok(saved) => {
                 if let Some(error) = saved.snapshot_error {
-                    self.notice = Some(format!(
+                    self.push_notice(format!(
                         "Saved, but the previous version could not be snapshotted: {error}"
                     ));
                 }
@@ -2570,7 +2570,6 @@ impl NotesApp {
         if let Some(folder) = dest_folder {
             self.expanded.insert(folder);
         }
-        self.status_message = None;
         self.rewrite_links_for_moves(candidates, &moved_roots, &moved_files, cx);
         let summary = summary_override.unwrap_or_else(|| {
             format!(
@@ -2587,7 +2586,7 @@ impl NotesApp {
         // when there are move problems to report alongside.
         if !problems.is_empty() {
             self.set_status(format!("{summary}; {}", problems.join("; ")), true);
-        } else if self.status_message.is_none() {
+        } else {
             self.set_status(summary, false);
         }
         self.schedule_recovery_sync(cx);
@@ -4008,7 +4007,22 @@ impl NotesApp {
         if is_error {
             crate::diagnostics::error("status bar", &message);
         }
-        self.status_message = Some((message, is_error));
+        self.toasts.push(crate::toast::Toast {
+            id: 0,
+            kind: if is_error {
+                crate::toast::ToastKind::Error
+            } else {
+                crate::toast::ToastKind::Success
+            },
+            title: crate::toast::parse_notice(&message).0,
+            detail: crate::toast::parse_notice(&message).1,
+            path: crate::toast::parse_notice(&message).2,
+            created_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+            progress: None,
+        });
     }
 
     /// Ask before deleting a note. Every delete entry point (explorer and

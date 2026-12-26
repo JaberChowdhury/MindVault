@@ -82,7 +82,8 @@ impl NotesApp {
     pub(super) fn export_done(&mut self, message: String, cx: &mut Context<Self>) {
         self.export_dialog.status = Some(message.clone());
         self.export_dialog.error = None;
-        self.show_notice(message, cx);
+        let (title, detail, path) = crate::toast::parse_notice(&message);
+        self.show_toast(crate::toast::ToastKind::Success, title, detail, path, cx);
     }
 
     /// Run one export format. Every palette command, menu row and
