@@ -1,0 +1,53 @@
+[package]
+name = "feat-suggest"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "MindVault ghost-text auto-suggestions: vault vocabulary, frequency dictionary, n-gram next-word and spell correction"
+readme = "README.md"
+rust-version = "1.90"
+
+[lib]
+name = "feat_suggest"
+path = "src/lib.rs"
+
+# Pure logic: no gpui, no editor types. serde only for the learned
+# rejections file (.mindvault/suggest.json); both already in the
+# workspace lockfile.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "warn"
+dead_code = "warn"
+unused_imports = "warn"
+unused_variables = "warn"
+unreachable_code = "warn"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "allow", priority = -1 }
+
+dbg_macro = "deny"
+disallowed_methods = "deny"
+redundant_clone = "warn"
+inefficient_to_string = "warn"
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+wildcard_enum_match_arm = "warn"

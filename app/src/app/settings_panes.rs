@@ -1180,6 +1180,14 @@ impl NotesApp {
             self.close_plugin_surfaces(id, cx);
         }
         match id {
+            "suggestions" => {
+                if turning_on {
+                    // Snapshot + index the vault now that it is on.
+                    self.suggest_vault_loaded();
+                } else {
+                    self.suggest_sync_config();
+                }
+            }
             "page-preview" => self.settings.page_preview_enabled = turning_on,
             "git" => {
                 self.settings.git_integration_enabled = turning_on;
@@ -1324,6 +1332,10 @@ impl NotesApp {
             "link_previews_enabled" => settings.link_previews_enabled,
             "local_ai_enabled" => settings.local_ai_enabled,
             "diff_show_commits" => settings.diff_show_commits,
+            "suggest_source_vault" => settings.suggest_source_vault,
+            "suggest_source_dictionary" => settings.suggest_source_dictionary,
+            "suggest_source_next_word" => settings.suggest_source_next_word,
+            "suggest_source_spell" => settings.suggest_source_spell,
             _ => false,
         }
     }
@@ -1353,9 +1365,22 @@ impl NotesApp {
             }
             "local_ai_enabled" => settings.local_ai_enabled = !settings.local_ai_enabled,
             "diff_show_commits" => settings.diff_show_commits = !settings.diff_show_commits,
+            "suggest_source_vault" => {
+                settings.suggest_source_vault = !settings.suggest_source_vault
+            }
+            "suggest_source_dictionary" => {
+                settings.suggest_source_dictionary = !settings.suggest_source_dictionary
+            }
+            "suggest_source_next_word" => {
+                settings.suggest_source_next_word = !settings.suggest_source_next_word
+            }
+            "suggest_source_spell" => {
+                settings.suggest_source_spell = !settings.suggest_source_spell
+            }
             _ => return,
         }
         self.persist_state(cx);
+        self.suggest_sync_config();
         cx.notify();
     }
 

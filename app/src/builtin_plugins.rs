@@ -646,6 +646,40 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         ),
         "editor",
     ),
+    tab(
+        settings(
+            plugin(
+                "suggestions",
+                "Ghost suggestions",
+                "Faint completion after the caret while writing prose. Tab accepts, any other key ignores; never in code, links or math.",
+                glyph::Sparkles,
+                &[],
+            ),
+            &[
+                setting(
+                    "suggest_source_vault",
+                    "Vault vocabulary",
+                    "Words, titles, headings and tags from this vault, ranked first.",
+                ),
+                setting(
+                    "suggest_source_dictionary",
+                    "English dictionary",
+                    "The built-in frequency dictionary of common English words.",
+                ),
+                setting(
+                    "suggest_source_next_word",
+                    "Next-word prediction",
+                    "Predict the next word after a space, learned from this vault.",
+                ),
+                setting(
+                    "suggest_source_spell",
+                    "Spell correction",
+                    "Offer a correction ghost for a word one edit from a common word.",
+                ),
+            ],
+        ),
+        "editor",
+    ),
 ];
 
 pub fn by_id(id: &str) -> Option<&'static BuiltinPlugin> {

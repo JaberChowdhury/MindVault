@@ -83,6 +83,7 @@ mod sidebar_anim;
 pub mod single_instance;
 mod slides;
 mod spellcheck;
+mod suggest;
 mod switcher;
 mod sync;
 mod sync_panel;

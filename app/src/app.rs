@@ -803,6 +803,9 @@ pub struct NotesApp {
     pub(crate) spellcheck: Option<crate::spellcheck::Checker>,
     /// Words ignored in this vault (per-vault state), sorted.
     pub(crate) spellcheck_ignored: Vec<String>,
+    /// Ghost-text suggestion state shared with every editor's
+    /// provider (see `suggest.rs`). Off = dropped index, no cost.
+    pub(crate) suggest: std::rc::Rc<std::cell::RefCell<crate::suggest::SuggestState>>,
     /// Notes whose next document edit is the linter formatting on
     /// save (or a vault lint about to save): the edit syncs the
     /// buffer but must not re-mark the note dirty.
@@ -2053,6 +2056,9 @@ impl NotesApp {
             linter: crate::linter::LinterConfig::default(),
             spellcheck: None,
             spellcheck_ignored: Vec::new(),
+            suggest: std::rc::Rc::new(std::cell::RefCell::new(
+                crate::suggest::SuggestState::default(),
+            )),
             lint_suppressed: HashSet::new(),
             base_pane: None,
             todo_pane: None,
@@ -4477,6 +4483,59 @@ impl NotesApp {
             }
             this.ensure_open(note, cx);
             this.pending_focus = this.note_id(note);
+        }
+        // SHOT_GHOST=complete|spell|next seeds ghost-text
+        // suggestions: a vault note teaching the index, then an
+        // active note whose caret sits after a partial word
+        // (complete), a misspelling (spell) or a space the
+        // n-gram model can continue (next). In-memory only.
+        if let Ok(mode) = std::env::var("SHOT_GHOST") {
+            this.settings.core_disabled.remove("suggestions");
+            this.notes.push(Note {
+                id: NoteId::next(),
+                title: "Project Alpha".to_string(),
+                source: "# Project Alpha\n\nThe mindvault editor renders markdown \
+                         beautifully. The mindvault editor is fast and quiet.\n"
+                    .to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            let body = match mode.as_str() {
+                "spell" => "# Ghost suggestions\n\nTab accepts the faint completion. \
+                            Keep the two folders seperate",
+                "next" => "# Ghost suggestions\n\nTab accepts the faint completion. \
+                           The mindvault ",
+                _ => "# Ghost suggestions\n\nTab accepts the faint completion after \
+                      the caret. I write every day in mindv",
+            };
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                title: "Ghost suggestions".to_string(),
+                source: body.to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            if let Some(id) = this.note_id(note) {
+                this.tabs.open(id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.suggest_vault_loaded();
+            this.ensure_open(note, cx);
+            this.pending_focus = this.note_id(note);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    let end = editor.doc().blocks.len().saturating_sub(1);
+                    editor.select(
+                        Selection::at(Cursor::new(end, Part::Body, usize::MAX)),
+                        cx,
+                    );
+                });
+            }
         }
         // SHOT_WRITING=stats|emoji|slash seeds the writing aids
         // (Wave 8): stats = a note with a word-goal frontmatter, a

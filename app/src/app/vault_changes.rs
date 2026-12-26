@@ -733,6 +733,12 @@ impl NotesApp {
             publish_scope: self.settings.publish_scope.id().to_string(),
             publish_open_preview: self.settings.publish_open_preview,
             spellcheck_enabled: self.settings.spellcheck_enabled,
+            suggest_min_chars: self.settings.suggest_min_chars,
+            suggest_opacity: self.settings.suggest_opacity,
+            suggest_source_vault: self.settings.suggest_source_vault,
+            suggest_source_dictionary: self.settings.suggest_source_dictionary,
+            suggest_source_next_word: self.settings.suggest_source_next_word,
+            suggest_source_spell: self.settings.suggest_source_spell,
             spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             word_goal: self.settings.word_goal,
             date_format: self.settings.date_format.clone(),
@@ -1438,6 +1444,12 @@ impl NotesApp {
         self.settings.time_format = global.time_format.clone();
         self.settings.datetime_format = global.datetime_format.clone();
         self.settings.emoji_picker_enabled = global.emoji_picker_enabled;
+        self.settings.suggest_min_chars = global.suggest_min_chars.clamp(1, 8);
+        self.settings.suggest_opacity = global.suggest_opacity.clamp(10, 100);
+        self.settings.suggest_source_vault = global.suggest_source_vault;
+        self.settings.suggest_source_dictionary = global.suggest_source_dictionary;
+        self.settings.suggest_source_next_word = global.suggest_source_next_word;
+        self.settings.suggest_source_spell = global.suggest_source_spell;
         self.settings.show_ribbon = global.show_ribbon;
         self.settings.show_tab_title_bar = global.show_tab_title_bar;
         self.settings.default_view = crate::settings::Choice::from_id(&global.default_view);
@@ -1847,6 +1859,9 @@ impl NotesApp {
         self.settings.plugin_settings =
             crate::builtin_plugins::sanitize_settings(&state.plugin_settings);
         self.settings.plugin_order = crate::builtin_plugins::sanitize_order(&state.plugin_order);
+        // Ghost suggestions index this vault's notes and load its
+        // learned rejections; skipped while the plugin is off.
+        self.suggest_vault_loaded();
         // Templates folder + periodic config, same echo-safe pattern:
         // config first, then the fields that mirror it.
         self.templates_folder = state

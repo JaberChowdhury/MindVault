@@ -485,6 +485,7 @@ impl NotesApp {
         });
         self.register_editor_target(note, editor.entity_id(), cx);
         self.wire_editor_vim(&editor, cx);
+        self.install_ghost_provider(&editor, cx);
         let fold_settings = self.fold_settings();
         let (focus_mode, line_numbers) = (self.settings.focus_mode, self.settings.line_numbers);
         let indent_settings = self.indent_settings();

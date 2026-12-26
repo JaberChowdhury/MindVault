@@ -119,6 +119,20 @@ pub(crate) struct GlobalState {
     /// like Obsidian; the ignore list is per vault, below.
     #[serde(default = "default_true")]
     pub(crate) spellcheck_enabled: bool,
+    /// Ghost-text suggestions tweaks (see `suggest.rs`); the
+    /// on/off switch is the `suggestions` built-in plugin.
+    #[serde(default = "default_suggest_min_chars")]
+    pub(crate) suggest_min_chars: u8,
+    #[serde(default = "default_suggest_opacity")]
+    pub(crate) suggest_opacity: u8,
+    #[serde(default = "default_true")]
+    pub(crate) suggest_source_vault: bool,
+    #[serde(default = "default_true")]
+    pub(crate) suggest_source_dictionary: bool,
+    #[serde(default = "default_true")]
+    pub(crate) suggest_source_next_word: bool,
+    #[serde(default = "default_true")]
+    pub(crate) suggest_source_spell: bool,
     /// Indent with tabs (Settings -> Editor). On by default.
     #[serde(default = "default_true")]
     pub(crate) indent_use_tabs: bool,
@@ -381,6 +395,12 @@ impl Default for GlobalState {
             search_sort_title: false,
             local_ai_enabled: true,
             spellcheck_enabled: true,
+            suggest_min_chars: default_suggest_min_chars(),
+            suggest_opacity: default_suggest_opacity(),
+            suggest_source_vault: true,
+            suggest_source_dictionary: true,
+            suggest_source_next_word: true,
+            suggest_source_spell: true,
             indent_use_tabs: true,
             indent_tab_width: default_tab_width(),
             auto_pair: true,
@@ -965,6 +985,14 @@ fn default_new_notes_location() -> String {
 
 fn default_tab_width() -> u8 {
     4
+}
+
+fn default_suggest_min_chars() -> u8 {
+    3
+}
+
+fn default_suggest_opacity() -> u8 {
+    45
 }
 
 fn default_page_preview_delay_ms() -> u64 {
@@ -1790,6 +1818,12 @@ mod tests {
             fold_indent: true,
             show_indent_guides: false,
             spellcheck_enabled: false,
+            suggest_min_chars: 5,
+            suggest_opacity: 65,
+            suggest_source_vault: false,
+            suggest_source_dictionary: true,
+            suggest_source_next_word: false,
+            suggest_source_spell: true,
             indent_use_tabs: false,
             indent_tab_width: 2,
             auto_pair: false,
@@ -1917,6 +1951,10 @@ mod tests {
         assert!(loaded.fold_indent);
         assert!(!loaded.show_indent_guides);
         assert!(!loaded.spellcheck_enabled);
+        assert_eq!(loaded.suggest_min_chars, 5);
+        assert_eq!(loaded.suggest_opacity, 65);
+        assert!(!loaded.suggest_source_vault);
+        assert!(loaded.suggest_source_dictionary);
         assert!(!loaded.show_ribbon);
         assert_eq!(loaded.default_view, "reading");
         assert_eq!(loaded.properties_in_document, "hidden");
