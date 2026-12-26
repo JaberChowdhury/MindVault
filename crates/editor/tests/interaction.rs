@@ -2413,6 +2413,109 @@ fn add_caret_below_and_column_carets(cx: &mut TestAppContext) {
     assert_eq!(source(&editor, &mut cx), "oXne\n\ntXwo\n\nthree");
 }
 
+/// Ctrl/Cmd+D selects the word at the caret, then adds each next
+/// occurrence as a secondary selection; typing replaces them all.
+#[gpui::test]
+fn ctrl_d_adds_next_occurrences(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("cat and cats and cat and cat", cx);
+    cx.simulate_keystrokes(&format!("{PRIMARY}-d"));
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).selected_source()),
+        Some("cat".to_string()),
+        "first press selects the word at the caret"
+    );
+    cx.simulate_keystrokes(&format!("{PRIMARY}-d"));
+    cx.simulate_keystrokes(&format!("{PRIMARY}-d"));
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).extra_selections().len()),
+        2,
+        "both later whole-word occurrences added, not the head of cats"
+    );
+    cx.simulate_keystrokes(&format!("{PRIMARY}-d"));
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).extra_selections().len()),
+        2,
+        "no occurrence left: no-op, no wrap onto a held selection"
+    );
+    cx.simulate_input("dog");
+    assert_eq!(source(&editor, &mut cx), "dog and cats and dog and dog");
+}
+
+/// Arrows move every caret instead of collapsing to the primary;
+/// shift+arrow extends every selection; plain Left collapses ranges.
+#[gpui::test]
+fn arrows_move_all_carets(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("ab\n\ncd", cx);
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.add_caret(markdown::Cursor::new(1, markdown::Part::Body, 0), cx)
+        })
+    });
+    cx.simulate_keystrokes("right");
+    cx.simulate_input("X");
+    assert_eq!(
+        source(&editor, &mut cx),
+        "aXb\n\ncXd",
+        "both carets stepped right"
+    );
+    cx.simulate_keystrokes("shift-left");
+    cx.simulate_input("Y");
+    assert_eq!(
+        source(&editor, &mut cx),
+        "aYb\n\ncYd",
+        "both selections extended and replaced"
+    );
+    cx.simulate_keystrokes("down");
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).extra_selections().len()),
+        1,
+        "down keeps the secondary caret"
+    );
+}
+
+/// Copy joins every selection; cut removes them all as one step;
+/// a single line pastes at every caret.
+#[gpui::test]
+fn multi_copy_cut_and_paste(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("cat dog cat", cx);
+    cx.simulate_keystrokes(&format!("{PRIMARY}-d {PRIMARY}-d"));
+    cx.simulate_keystrokes(&format!("{PRIMARY}-c"));
+    assert_eq!(clipboard(&mut cx).as_deref(), Some("cat\ncat"));
+    cx.simulate_keystrokes(&format!("{PRIMARY}-x"));
+    assert_eq!(
+        source(&editor, &mut cx),
+        "dog",
+        "both cats cut; serializer trims the spaces left"
+    );
+    cx.simulate_keystrokes(&format!("{PRIMARY}-z"));
+    assert_eq!(
+        source(&editor, &mut cx),
+        "cat dog cat",
+        "cut is one undo step"
+    );
+    // Paste one line at both carets (selections still held after undo
+    // collapse to the primary, so re-add via Ctrl+D).
+    cx.simulate_keystrokes(&format!("{PRIMARY}-d"));
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("fox".to_string())));
+    cx.simulate_keystrokes(&format!("{PRIMARY}-v"));
+    assert_eq!(source(&editor, &mut cx), "fox dog fox");
+}
+
+/// A copied PDF pastes as the store's embed spelling, not its path.
+#[gpui::test]
+fn a_copied_pdf_pastes_as_an_embed(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("", cx);
+    cx.update(|_, cx| {
+        cx.set_image_store(ImageStore {
+            keep_file: |path, _, _, _| Some(format!("![[{}]]", path.file_name()?.to_str()?)),
+            ..ImageStore::default()
+        })
+    });
+    copy_file("/tmp/report.pdf", &mut cx);
+    cx.simulate_keystrokes(&format!("{PRIMARY}-v"));
+    assert_eq!(source(&editor, &mut cx), "![[report.pdf]]");
+}
+
 /// Dragging a block by its gutter handle reorders it, one undo step.
 #[gpui::test]
 fn dragging_the_handle_reorders_blocks(cx: &mut TestAppContext) {

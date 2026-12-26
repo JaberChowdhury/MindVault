@@ -2882,6 +2882,37 @@ impl NotesApp {
                 }
             });
         }
+        // SHOT_MULTI_OCCURRENCE=1: Ctrl/Cmd+D twice over the active
+        // note — word at the caret selected, next occurrence added —
+        // so multi-selection washes photograph. In-memory only.
+        if std::env::var_os("SHOT_MULTI_OCCURRENCE").is_some()
+            && let Some(open) = this.active_open().map(|open| open.editor.clone())
+        {
+            if let Some(note) = this.active_note() {
+                this.pending_focus = this.note_id(note);
+            }
+            open.update(cx, |editor, cx| {
+                editor.select_next_occurrence(cx);
+                editor.select_next_occurrence(cx);
+                editor.select_next_occurrence(cx);
+            });
+        }
+        // SHOT_PDF_ANNOTATE=<path>: open that PDF in the viewer with
+        // Annotate mode on and one in-memory highlight seeded, so the
+        // overlay + annotations rail photograph. Nothing is written
+        // to the sidecar.
+        if let Ok(path) = std::env::var("SHOT_PDF_ANNOTATE") {
+            this.open_pdf_viewer(std::path::PathBuf::from(path), 0, cx);
+            if let Some(state) = &mut this.pdf_viewer {
+                state.annotate_mode = true;
+                state.annotations.push(crate::pdf_viewer::PdfAnnotation {
+                    page: 0,
+                    rect: [0.12, 0.18, 0.55, 0.06],
+                    comment: "Seeded highlight for the screenshot".to_string(),
+                    created: "2026-12-26 18:00".to_string(),
+                });
+            }
+        }
         if std::env::var_os("MINDVAULT_OPEN_CREATE_TASK").is_some() {
             this.open_create_task(cx);
         }

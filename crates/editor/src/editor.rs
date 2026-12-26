@@ -64,9 +64,9 @@ use keys::{
     End, FoldAll, FoldLess, FoldMore, Home, IncreaseTextSize, Indent, InsertParagraph, KillLine,
     Left, MoveBlockDown, MoveBlockUp, Outdent, Paste, PastePlain, Redo, RemoveBlock, ResetTextSize,
     Right, SelectAll, SelectDocumentEnd, SelectDocumentStart, SelectDown, SelectEnd, SelectHome,
-    SelectLeft, SelectRight, SelectUp, SelectWordLeft, SelectWordRight, SoftBreak, SplitBlock,
-    ToggleBold, ToggleCode, ToggleFold, ToggleHighlight, ToggleItalic, ToggleStrike, Undo,
-    UnfoldAll, Up, WordLeft, WordRight,
+    SelectLeft, SelectNextOccurrence, SelectRight, SelectUp, SelectWordLeft, SelectWordRight,
+    SoftBreak, SplitBlock, ToggleBold, ToggleCode, ToggleFold, ToggleHighlight, ToggleItalic,
+    ToggleStrike, Undo, UnfoldAll, Up, WordLeft, WordRight,
 };
 pub use vim::{VimMode, set_vim_suspended};
 
