@@ -137,6 +137,12 @@ pub(crate) fn ai_username() -> &'static str {
 
 /// The keychain username for one plugin secret. Built only by the
 /// host; plugin-supplied keys are slug-validated before this.
+/// The keychain username for the share-note GitHub token (gist
+/// scope). Global like the AI key: the token is the user's.
+pub(crate) fn share_username() -> &'static str {
+    "share:github-token"
+}
+
 pub(crate) fn plugin_username(vault_fingerprint: &str, plugin_id: &str, key: &str) -> String {
     format!("plugin:{vault_fingerprint}:{plugin_id}:{key}")
 }

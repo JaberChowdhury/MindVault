@@ -57,7 +57,7 @@ impl NotesApp {
 
     /// Active note snapshot for export, plugin post-processors applied
     /// to the export copy only (same rule as PDF export).
-    fn export_snapshot(
+    pub(super) fn export_snapshot(
         &mut self,
         note: Option<usize>,
         cx: &mut Context<Self>,

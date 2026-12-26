@@ -2929,6 +2929,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-citation"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "feat-clipper"
+version = "0.1.0"
+
+[[package]]
+name = "feat-share"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "filedescriptor"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4658,6 +4676,9 @@ dependencies = [
  "chrono",
  "diff-view",
  "excalidraw-render",
+ "feat-citation",
+ "feat-clipper",
+ "feat-share",
  "flate2",
  "font-kit",
  "hayro",

@@ -997,6 +997,8 @@ pub struct NotesApp {
     /// The reader-mode web viewer pane, when open (see `web.rs` /
     /// `app/web_pane.rs`). Replaces the editor area, like the graph.
     web_pane: Option<web_pane::WebPane>,
+    /// Optional web features modal (clipper/citations/share).
+    feat_web: Option<feat_web_pane::FeatWebModal>,
     /// Link preview metadata + fetch queue behind bookmark/hover
     /// cards; interior-mutable because previews are asked at paint.
     web_previews: std::cell::RefCell<web_pane::PreviewStore>,
@@ -2059,6 +2061,7 @@ impl NotesApp {
             todo_tabs: Vec::new(),
             canvas_pane: None,
             web_pane: None,
+            feat_web: None,
             web_previews: std::cell::RefCell::new(web_pane::PreviewStore::default()),
             canvas_autosave_task: None,
             focus_canvas_next: false,
@@ -2355,6 +2358,16 @@ impl NotesApp {
         }
         if std::env::var_os("SHOT_PALETTE").is_some() {
             this.palette_open = true;
+        }
+        // SHOT_FEAT_WEB=clip|citation|share: the optional web
+        // features modal, seeded (no network, nothing persists).
+        if let Ok(kind) = std::env::var("SHOT_FEAT_WEB") {
+            let seed = match kind.as_str() {
+                "citation" => "10.1038/s41586-020-2649-2",
+                "share" => "",
+                _ => "https://example.com/article",
+            };
+            this.shot_open_feat_web(&kind, seed, cx);
         }
         // SHOT_EXPORT=1: the print & export dialog (Wave 10), with
         // live pandoc/lp detection rows.
@@ -4896,6 +4909,16 @@ impl NotesApp {
                 web_pane::WebAddressDismiss,
                 Some(web_pane::WEB_ADDRESS_CONTEXT),
             ),
+            KeyBinding::new(
+                "enter",
+                feat_web_pane::FeatWebConfirm,
+                Some(feat_web_pane::FEAT_WEB_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                feat_web_pane::FeatWebDismiss,
+                Some(feat_web_pane::FEAT_WEB_CONTEXT),
+            ),
         ]);
     }
 }
@@ -4914,6 +4937,7 @@ mod breadcrumb_pane;
 mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
+mod feat_web_pane;
 pub(crate) mod file_ops;
 mod formatting_pane;
 mod graph_kanban;
@@ -5257,6 +5281,12 @@ impl Render for NotesApp {
                 .on_action(cx.listener(|this, _: &web_pane::WebAddressDismiss, _, cx| {
                     this.close_web_viewer(cx)
                 }))
+                .on_action(cx.listener(|this, _: &feat_web_pane::FeatWebConfirm, _, cx| {
+                    this.feat_web_confirm(cx)
+                }))
+                .on_action(cx.listener(|this, _: &feat_web_pane::FeatWebDismiss, _, cx| {
+                    this.close_feat_web(cx)
+                }))
                 .on_action(
                     cx.listener(|this, _: &crate::switcher::SwitcherNext, _, cx| {
                         this.switcher_step(1, cx)
@@ -5452,6 +5482,9 @@ impl Render for NotesApp {
         }
         if self.template_picker_open {
             frame = frame.child(crate::templates::render_picker(self, &theme, cx));
+        }
+        if self.feat_web.is_some() {
+            frame = frame.child(self.render_feat_web(&theme, cx));
         }
         if self.template_prompt.is_some() {
             frame = frame.child(crate::templater::render_prompt(self, &theme, cx));
