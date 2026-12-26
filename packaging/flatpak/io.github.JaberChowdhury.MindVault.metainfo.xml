@@ -30,12 +30,18 @@
   </keywords>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/assets/mindvault.webp</image>
+      <image width="1600" height="933">https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/assets/mindvault.webp</image>
       <caption>MindVault editor with vault sidebar</caption>
     </screenshot>
   </screenshots>
+  <provides>
+    <binary>markdown-editor</binary>
+    <binary>mindvault</binary>
+    <binary>mindvault-mcp</binary>
+  </provides>
+  <!-- Version/date substituted by make-flatpak.sh at render time. -->
   <releases>
-    <release version="0.0.4" date="2026-12-24" />
+    <release version="__VERSION_PLAIN__" date="__DATE__" />
   </releases>
   <content_rating type="oars-1.1" />
 </component>
