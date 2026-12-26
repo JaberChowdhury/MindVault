@@ -23,9 +23,85 @@ pub struct Typography {
     pub card: Metrics,
     /// An image's caption.
     pub caption: Metrics,
+    /// Between blocks, in em of body size (default 1.0).
+    pub paragraph_spacing: f32,
+    /// Between list items, in em (default 0.35).
+    pub list_spacing: f32,
+    /// Heading top/bottom rhythm factor (default 1.0).
+    pub heading_spacing: f32,
 }
 
+/// The user-facing document typography settings, one typed value
+/// the app's central config hands every editor. Defaults are the
+/// values documents always painted with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DocumentTypography {
+    pub line_height: f32,
+    pub paragraph_spacing: f32,
+    pub list_spacing: f32,
+    pub heading_spacing: f32,
+}
+
+impl Default for DocumentTypography {
+    fn default() -> Self {
+        Self {
+            line_height: DEFAULT_LINE_HEIGHT,
+            paragraph_spacing: 1.0,
+            list_spacing: 0.35,
+            heading_spacing: 1.0,
+        }
+    }
+}
+
+impl DocumentTypography {
+    pub fn sanitized(self) -> Self {
+        let clamp =
+            |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        Self {
+            line_height: clamp(
+                self.line_height,
+                LINE_HEIGHT_RANGE.0,
+                LINE_HEIGHT_RANGE.1,
+                DEFAULT_LINE_HEIGHT,
+            ),
+            paragraph_spacing: clamp(self.paragraph_spacing, 0.0, 2.0, 1.0),
+            list_spacing: clamp(self.list_spacing, 0.0, 1.0, 0.35),
+            heading_spacing: clamp(self.heading_spacing, 0.5, 2.0, 1.0),
+        }
+    }
+}
+
+/// User line-height range (Settings -> Appearance -> Fonts):
+/// 1.2 tight .. 2.2 airy, 1.5 Obsidian default.
+pub const LINE_HEIGHT_RANGE: (f32, f32) = (1.2, 2.2);
+pub const DEFAULT_LINE_HEIGHT: f32 = 1.5;
+
 impl Typography {
+    /// The same set with prose/code leading set to `factor`
+    /// (clamped to [`LINE_HEIGHT_RANGE`]; non-finite falls back
+    /// to the default). Headings keep their tighter 1.2 leading,
+    /// captions/cards keep theirs. Source mode swaps `code` for
+    /// `body`, so it follows the same factor consistently.
+    pub fn with_line_height(mut self, factor: f32) -> Self {
+        let factor = if factor.is_finite() {
+            factor.clamp(LINE_HEIGHT_RANGE.0, LINE_HEIGHT_RANGE.1)
+        } else {
+            DEFAULT_LINE_HEIGHT
+        };
+        self.body.leading = factor;
+        self.code.leading = factor;
+        self
+    }
+
+    /// Apply the central document-typography settings.
+    pub fn with_document(mut self, doc: DocumentTypography) -> Self {
+        let doc = doc.sanitized();
+        self = self.with_line_height(doc.line_height);
+        self.paragraph_spacing = doc.paragraph_spacing;
+        self.list_spacing = doc.list_spacing;
+        self.heading_spacing = doc.heading_spacing;
+        self
+    }
     /// What documents are set in, or [`Typography::default`] before anything is
     /// installed. Mirrors [`theme::Theme::of`].
     pub(crate) fn of(cx: &App) -> Self {
@@ -47,6 +123,9 @@ impl Typography {
             code: self.code.scaled(self.code.scale * scale),
             card: self.card.scaled(self.card.scale * scale),
             caption: self.caption.scaled(self.caption.scale * scale),
+            paragraph_spacing: self.paragraph_spacing,
+            list_spacing: self.list_spacing,
+            heading_spacing: self.heading_spacing,
         }
     }
 
@@ -70,15 +149,16 @@ impl Typography {
     //   --line-height-normal: 1.5, list indent ~1.5em.
     /// Between two ordinary blocks (paragraphs, fences, tables...).
     pub fn block_gap(&self) -> f32 {
-        self.body.size()
+        self.body.size() * self.paragraph_spacing
     }
     /// Between items of one list: airy, not tight.
     pub fn list_gap(&self) -> f32 {
-        self.body.size() * 0.35
+        self.body.size() * self.list_spacing
     }
     /// Above a heading (replaces the block gap).
     pub fn heading_top(&self, level: u8) -> f32 {
         self.body.size()
+            * self.heading_spacing
             * match level {
                 1 | 2 => 1.75,
                 3 => 1.5,
@@ -87,7 +167,7 @@ impl Typography {
     }
     /// Below a heading, before its first block.
     pub fn heading_bottom(&self) -> f32 {
-        self.body.size() * 0.75
+        self.body.size() * 0.75 * self.heading_spacing
     }
     /// One list/quote indent level.
     pub fn indent(&self) -> f32 {
@@ -126,6 +206,9 @@ impl Default for Typography {
                 .scaled(0.875 * 13.0 / 12.0),
             card: Metrics::new(TextStyle::Callout, 17.0 / 12.0, FontWeight::NORMAL),
             caption: Metrics::new(TextStyle::Subheadline, 17.0 / 11.5, FontWeight::NORMAL),
+            paragraph_spacing: 1.0,
+            list_spacing: 0.35,
+            heading_spacing: 1.0,
         }
     }
 }
@@ -175,5 +258,56 @@ mod tests {
         // Zoom keeps the ratio: 200% body is 32pt on 48pt lines.
         let z = Typography::default().scaled(32.0 / 13.0);
         assert!((z.body.line_height() - 48.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn user_line_height_sets_body_and_code_only() {
+        let t = Typography::default()
+            .scaled(16.0 / 13.0)
+            .with_line_height(1.9);
+        assert!((t.body.line_height() - 30.4).abs() < 0.01);
+        assert!((t.code.line_height() / t.code.size() - 1.9).abs() < 0.001);
+        // Headings keep tight leading; sizes untouched.
+        assert!((t.h1.leading - 1.2).abs() < 0.001);
+        assert!((t.body.size() - 16.0).abs() < 0.01);
+        // Clamp + non-finite fallback.
+        assert_eq!(
+            Typography::default().with_line_height(9.0).body.leading,
+            2.2
+        );
+        assert_eq!(
+            Typography::default().with_line_height(0.5).body.leading,
+            1.2
+        );
+        assert_eq!(
+            Typography::default()
+                .with_line_height(f32::NAN)
+                .body
+                .leading,
+            DEFAULT_LINE_HEIGHT
+        );
+        // Zoom after setting keeps the factor.
+        let z = Typography::default().with_line_height(1.9).scaled(2.0);
+        assert!((z.body.line_height() / z.body.size() - 1.9).abs() < 0.001);
+    }
+
+    #[test]
+    fn document_spacing_tokens_default_and_apply() {
+        let t = Typography::default();
+        assert_eq!(t.block_gap(), t.body.size());
+        let t = t.with_document(DocumentTypography {
+            line_height: 1.9,
+            paragraph_spacing: 0.5,
+            list_spacing: 0.0,
+            heading_spacing: 2.0,
+        });
+        assert!((t.block_gap() - t.body.size() * 0.5).abs() < 0.001);
+        assert_eq!(t.list_gap(), 0.0);
+        assert!((t.heading_bottom() - t.body.size() * 1.5).abs() < 0.001);
+        // Defaults are exactly the old hardcoded rhythm.
+        assert_eq!(
+            DocumentTypography::default().sanitized(),
+            DocumentTypography::default()
+        );
     }
 }

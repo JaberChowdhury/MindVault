@@ -291,3 +291,51 @@ fn resolved_line_height_is_1_5_at_the_obsidian_default(cx: &mut TestAppContext) 
         "zoomed {body}/{body_line}"
     );
 }
+
+/// User line height (MD 2026-12-26): setting it on an already-open
+/// editor moves the resolved token every face paints with, live;
+/// clearing returns to 1.5; out-of-range clamps.
+#[gpui::test]
+fn line_height_setting_applies_live_to_open_editor(cx: &mut TestAppContext) {
+    let (editor, mut cx) = open_at(None, Some(16.0), cx);
+    let ratio = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let t = editor.read(cx).resolved_typography(cx);
+            (
+                t.body.line_height() / t.body.size(),
+                t.code.line_height() / t.code.size(),
+                t.h1.leading,
+            )
+        })
+    };
+    assert_eq!(ratio(&mut cx).0, 1.5);
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_document_typography(
+                Some(markdown::DocumentTypography {
+                    line_height: 1.9,
+                    ..Default::default()
+                }),
+                cx,
+            )
+        })
+    });
+    let (body, code, h1) = ratio(&mut cx);
+    assert!((body - 1.9).abs() < 0.001, "body {body}");
+    assert!((code - 1.9).abs() < 0.001, "code {code}");
+    assert!((h1 - 1.2).abs() < 0.001, "headings stay tight: {h1}");
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_document_typography(
+                Some(markdown::DocumentTypography {
+                    line_height: 9.0,
+                    ..Default::default()
+                }),
+                cx,
+            )
+        })
+    });
+    assert_eq!(ratio(&mut cx).0, 2.2);
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.set_document_typography(None, cx)));
+    assert_eq!(ratio(&mut cx).0, 1.5);
+}

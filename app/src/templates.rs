@@ -495,7 +495,7 @@ pub(crate) fn render_picker(
         .gap(px(12.0))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(folder),
         )

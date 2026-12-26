@@ -91,10 +91,23 @@ impl NotesApp {
         placeholder: &'static str,
         cx: &mut Context<Self>,
     ) {
+        // Inline title (MD 2026-12-26): plain heading text, no
+        // input box at rest or while editing — frameless field set
+        // in the central typography's h1 metrics (reading size +
+        // zoom, 1.802em semibold, 1.2 leading). Explorer rename
+        // keeps its framed field.
+        let is_title = matches!(kind, FileRenameKind::Title(_));
+        let body_px = self.fonts.reading_size + self.fonts.zoom;
         let field = cx.new(|cx| {
             let mut field = TextField::new(cx)
                 .with_placeholder(placeholder)
                 .with_key_context(FILE_RENAME_CONTEXT);
+            if is_title {
+                field = field.with_frame(false).with_metrics(
+                    theme::Metrics::new(theme::TextStyle::Title, 1.2, gpui::FontWeight::SEMIBOLD)
+                        .scaled(body_px * 1.802 / 22.0),
+                );
+            }
             field.set_content(current.clone(), cx);
             field
         });
