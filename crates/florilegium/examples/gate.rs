@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 fn svg(shapes:&[Shape],w:f32,h:f32)->String{
  let mut s=format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'><rect width='100%' height='100%' fill='white'/>");
  for sh in shapes{let mut d=String::new();
-  for seg in &sh.path{match seg{Seg::Move(p)=>{let _=write!(d,"M{:.1} {:.1}",p.x,p.y);}Seg::Line(p)=>{let _=write!(d,"L{:.1} {:.1}",p.x,p.y);}Seg::Cubic(a,b,c)=>{let _=write!(d,"C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",a.x,a.y,b.x,b.y,c.x,c.y);}Seg::Close=>d.push('Z');}}
+  for seg in &sh.path{match seg{Seg::Move(p)=>{let _=write!(d,"M{:.1} {:.1}",p.x,p.y);}Seg::Line(p)=>{let _=write!(d,"L{:.1} {:.1}",p.x,p.y);}Seg::Cubic(a,b,c)=>{let _=write!(d,"C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",a.x,a.y,b.x,b.y,c.x,c.y);}Seg::Close=>d.push('Z'),}}
   let f=sh.fill.map(|p|format!("fill='rgb({},{},{})' fill-opacity='{:.2}'",(p.r*255.)as u8,(p.g*255.)as u8,(p.b*255.)as u8,p.a)).unwrap_or("fill='none'".into());
   let st=sh.stroke.map(|p|format!("stroke='rgb({},{},{})' stroke-opacity='{:.2}' stroke-width='{:.2}'",(p.r*255.)as u8,(p.g*255.)as u8,(p.b*255.)as u8,p.a,sh.width)).unwrap_or_default();
   let _=write!(s,"<path d='{d}' {f} {st}/>");}
