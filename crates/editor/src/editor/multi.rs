@@ -8,16 +8,32 @@
 //! (Cmd+Alt on macOS) adds the caret a block above or below.
 //!
 //! Typing, Backspace and Delete apply at every caret as one edit — one
-//! undo step — through [`markdown::Doc::replace_all`]. Anything else
-//! (motion, a plain click, Enter, paste, formatting, a block operation,
-//! undo) collapses back to the primary caret rather than guessing what
-//! it should mean at five places at once; Escape does the same on
-//! purpose. That is the honest scope: the multi-edit keys are the ones
-//! multi-cursor exists for, and no other path can leave a secondary
-//! caret pointing at text that moved under it.
+//! undo step — through [`markdown::Doc::replace_all`]. Motion (arrows,
+//! Home/End, word jumps, plain and shift-extended) moves every caret,
+//! and Ctrl/Cmd+D adds the next occurrence of the selection (or of the
+//! word at the caret) as another selection. Anything else (a plain
+//! click, Enter, formatting, a block operation, undo) collapses back
+//! to the primary caret rather than guessing what it should mean at
+//! five places at once; Escape does the same on purpose. That is the
+//! honest scope: the multi-edit keys are the ones multi-cursor exists
+//! for, and no other path can leave a secondary caret pointing at text
+//! that moved under it.
 
 use super::*;
 use gpui::{AnyElement, px};
+
+/// One motion key, as [`Editor::move_multi`] applies it to every caret.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MultiMotion {
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    WordLeft,
+    WordRight,
+}
 
 /// How a secondary press is being dragged out.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,6 +84,10 @@ impl Editor {
     /// Land the carets a multi-edit produced: the one nearest where the
     /// primary was stays primary, the rest stay secondary. `carets` is
     /// document-ordered, as [`markdown::Doc::replace_all`] answers.
+    pub(super) fn land_carets_pub(&mut self, carets: Vec<Selection>) {
+        self.land_carets(carets)
+    }
+
     fn land_carets(&mut self, carets: Vec<Selection>) {
         let primary = self.selection.head;
         let nearest = carets
@@ -330,6 +350,189 @@ impl Editor {
         cx.notify();
     }
 
+    /// Move every caret by one motion — what the arrow/Home/End/word
+    /// keys do while secondary carets exist. `false` with none, leaving
+    /// the ordinary (painted-row, RTL-aware) motion to run; with
+    /// several carets the step is the logical one each caret takes on
+    /// its own, because there is no single painted row to share.
+    /// Plain Left/Right over a range collapse it to its start/end
+    /// instead of stepping, as every multi-cursor editor does; shift
+    /// extends each selection's head. Carets that land on each other
+    /// merge, and if only the primary survives the editor is ordinary
+    /// again.
+    pub(super) fn move_multi(
+        &mut self,
+        motion: MultiMotion,
+        extend: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.extra.is_empty() {
+            return false;
+        }
+        // An open menu owns Up/Down (and the paste menu its choices);
+        // the ordinary motion paths walk those, so stand down.
+        if self.slash.is_some()
+            || self.mention.is_some()
+            || self.wikilink.is_some()
+            || self.tag.is_some()
+            || self.pasted.is_some()
+            || self.open_dropdown().is_some()
+        {
+            return false;
+        }
+        self.commit_composition(cx);
+        let doc = &self.doc;
+        let moved: Vec<Selection> = self
+            .all_selections()
+            .into_iter()
+            .map(|selection| {
+                let (start, end) = selection.ordered();
+                if !extend && !selection.is_collapsed() {
+                    match motion {
+                        MultiMotion::Left => return Selection::at(start),
+                        MultiMotion::Right => return Selection::at(end),
+                        _ => {}
+                    }
+                }
+                let head = self.step(selection.head, motion);
+                if extend {
+                    selection.extend_to(head.clamp(doc))
+                } else {
+                    Selection::at(head.clamp(doc))
+                }
+            })
+            .collect();
+        // The primary is the moved selection nearest where it was, the
+        // same landing rule a multi-edit uses.
+        self.land_carets(Selection::merged(moved));
+        self.run.interrupt();
+        self.stored.clear();
+        self.pasted = None;
+        self.reveal = Some(self.caret_reveal());
+        self.caret_moved();
+        cx.notify();
+        true
+    }
+
+    /// One caret's logical step for [`Self::move_multi`].
+    fn step(&self, at: Cursor, motion: MultiMotion) -> Cursor {
+        let doc = &self.doc;
+        match motion {
+            MultiMotion::Left => at.left(doc),
+            MultiMotion::Right => at.right(doc),
+            MultiMotion::WordLeft => at.word_left(doc),
+            MultiMotion::WordRight => at.word_right(doc),
+            MultiMotion::Home => super::line_home(at, doc),
+            MultiMotion::End => super::line_end(at, doc),
+            MultiMotion::Up | MultiMotion::Down => {
+                let down = motion == MultiMotion::Down;
+                if self.blocks() {
+                    if down { at.down(doc) } else { at.up(doc) }
+                } else {
+                    // Source: the line above/below at the same column.
+                    let source = self.source_text();
+                    let offset = at.offset.min(source.len());
+                    let line = super::folding::line_of(source, offset);
+                    let column = offset - super::folding::line_start(source, line);
+                    let target = if down {
+                        line + 1
+                    } else {
+                        match line.checked_sub(1) {
+                            Some(line) => line,
+                            None => return at,
+                        }
+                    };
+                    let start = super::folding::line_start(source, target);
+                    if down && start >= source.len() && !source.ends_with('\n') {
+                        return at;
+                    }
+                    let end = source[start..]
+                        .find('\n')
+                        .map_or(source.len(), |next| start + next);
+                    let mut offset = (start + column).min(end);
+                    while offset > start && !source.is_char_boundary(offset) {
+                        offset -= 1;
+                    }
+                    Cursor::new(0, Part::Code, offset)
+                }
+            }
+        }
+    }
+
+    /// Ctrl/Cmd+D: add the next occurrence of the selected text as a
+    /// secondary selection. With a collapsed caret the first press
+    /// selects the word at the caret (the VS Code contract), so the
+    /// second press is the one that adds. Occurrences are searched in
+    /// document order after the last current selection, wrapping to
+    /// the top; already-selected occurrences are skipped, and a
+    /// word-like needle only matches whole words (`cat` does not add
+    /// the head of `cats`). No occurrence left is a no-op.
+    pub fn select_next_occurrence(&mut self, cx: &mut Context<Self>) {
+        let (start, end) = self.selection.ordered();
+        if start.block != end.block || start.part != end.part {
+            return;
+        }
+        if self.selection.is_collapsed() {
+            let span = start.span(ui::input::Granularity::Word, &self.doc);
+            if span.start == span.end {
+                return;
+            }
+            self.selection = Selection::new(span.start, span.end);
+            self.caret_moved();
+            cx.notify();
+            return;
+        }
+        let Some(needle) = self
+            .doc
+            .blocks
+            .get(start.block)
+            .and_then(|block| block.text_at(start.part))
+            .and_then(|text| text.text.get(start.offset..end.offset))
+            .map(str::to_string)
+        else {
+            return;
+        };
+        if needle.is_empty() {
+            return;
+        }
+        let word_like = needle.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let mut candidates: Vec<Selection> = Vec::new();
+        for (block_ix, block) in self.doc.blocks.iter().enumerate() {
+            for part in block.parts() {
+                let Some(text) = block.text_at(part) else {
+                    continue;
+                };
+                for (offset, _) in text.text.match_indices(&needle) {
+                    if word_like {
+                        let before = text.text[..offset].chars().next_back();
+                        let after = text.text[offset + needle.len()..].chars().next();
+                        let boundary =
+                            |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+                        if !boundary(before) || !boundary(after) {
+                            continue;
+                        }
+                    }
+                    candidates.push(Selection::new(
+                        Cursor::new(block_ix, part, offset),
+                        Cursor::new(block_ix, part, offset + needle.len()),
+                    ));
+                }
+            }
+        }
+        let held = self.all_selections();
+        let last_end = held.iter().map(|s| s.ordered().1).max();
+        let next = candidates
+            .iter()
+            .find(|c| Some(c.ordered().0) > last_end && !held.contains(c))
+            .or_else(|| candidates.iter().find(|c| !held.contains(c)));
+        if let Some(next) = next {
+            self.extra.push(*next);
+            self.extra = Selection::merged(std::mem::take(&mut self.extra));
+            self.caret_moved();
+            cx.notify();
+        }
+    }
+
     /// The secondary carets and ranges, painted over the document: the
     /// renderer takes one selection, so the rest are washes and caret
     /// bars placed from the same recorded layouts a click resolves
@@ -348,7 +551,11 @@ impl Editor {
                         .top(bounds.origin.y - self.origin.y)
                         .w(bounds.size.width)
                         .h(bounds.size.height)
-                        .bg(theme.selection)
+                        // Translucent: this wash paints *over* the
+                        // glyphs (the primary selection paints under
+                        // them), so full strength would hide the text
+                        // it selects.
+                        .bg(theme.selection.opacity(0.45))
                         .into_any_element(),
                 );
             }

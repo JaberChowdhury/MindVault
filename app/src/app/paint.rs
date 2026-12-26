@@ -3585,6 +3585,13 @@ impl NotesApp {
                                     index == this.tree_cursor,
                                 )
                                 .id(id)
+                                .role(gpui::Role::TreeItem)
+                                .aria_label(entry.label.clone())
+                                .aria_level(entry.row.depth + 1)
+                                .aria_selected(selected || index == this.tree_cursor)
+                                .when_some(entry.row.expanded, |row, expanded| {
+                                    row.aria_expanded(expanded)
+                                })
                                 .h(px(shell::TREE_ROW))
                                 .gap(px(8.0))
                                 .when_some(row_tip, |row, tip| {
@@ -3627,6 +3634,19 @@ impl NotesApp {
                                     move |this, drop: &editor::FileDrop, _, cx| {
                                         cx.stop_propagation();
                                         this.explorer_drop(entry_kind, drop.sources.clone(), cx);
+                                    },
+                                ))
+                                .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
+                                    style.bg(drop_hover)
+                                })
+                                .on_drop(cx.listener(
+                                    move |this, paths: &gpui::ExternalPaths, _, cx| {
+                                        cx.stop_propagation();
+                                        this.explorer_drop_external(
+                                            entry_kind,
+                                            paths.paths().to_vec(),
+                                            cx,
+                                        );
                                     },
                                 ))
                                 .child(
@@ -3732,6 +3752,7 @@ impl NotesApp {
 
         let selected_count = self.explorer_selected.len();
         let vault_root = self.vault_path.clone();
+        let vault_root_external = vault_root.clone();
         let mut column =
             stack::column()
                 .flex_1()
@@ -3832,6 +3853,14 @@ impl NotesApp {
                             this.move_paths_to_dir(drop.sources.clone(), root, cx);
                         }
                     }))
+                    // Files from outside copy into the vault root.
+                    .on_drop(
+                        cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
+                            if let Some(root) = vault_root_external.clone() {
+                                this.copy_external_to_dir(paths.paths().to_vec(), root, cx);
+                            }
+                        }),
+                    )
                     .child(list),
             )
             .into_any_element()

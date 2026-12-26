@@ -287,6 +287,7 @@ impl NotesApp {
         let (Some(vault), Some(note_dir)) = (self.vault_path.clone(), self.note_dir(note)) else {
             return;
         };
+        crate::attachments::set_use_wikilinks(cx, self.settings.use_wikilinks);
         crate::attachments::register(
             cx,
             editor,
