@@ -44,7 +44,6 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Remote manifest object name, at the root of the synced prefix.
@@ -874,7 +873,7 @@ fn curl_request(request: &CurlRequest<'_>) -> Result<u32, String> {
     }
     config.write(config_text.as_bytes())?;
 
-    let mut command = Command::new("curl");
+    let mut command = crate::platform::hidden_command("curl");
     command.args([
         "-q",
         "-sS",
@@ -1715,7 +1714,7 @@ impl ConflictChoice {
 /// file content, possibly binary). Mirrors `git.rs`'s
 /// non-interactive environment.
 fn run_git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = Command::new("git")
+    let output = crate::platform::hidden_command("git")
         .args(args)
         .current_dir(root)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -2449,7 +2448,7 @@ mod tests {
     // -- git sync end-to-end ---------------------------------------------------
 
     fn git(dir: &Path, args: &[&str]) {
-        let output = Command::new("git")
+        let output = crate::platform::hidden_command("git")
             .args(args)
             .current_dir(dir)
             .env("GIT_TERMINAL_PROMPT", "0")

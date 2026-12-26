@@ -707,6 +707,8 @@ fn launch_gui(context: &Context, request: &LaunchRequest) -> Result<LaunchOutcom
         return Ok(LaunchOutcome::Forwarded);
     }
     let gui = gui_binary(context);
+    // GUI binary, detached: no console to hide (CREATE_NO_WINDOW
+    // cannot combine with DETACHED_PROCESS below).
     let mut command = std::process::Command::new(&gui);
     if let Some(uri) = request.uri() {
         command.arg(uri);

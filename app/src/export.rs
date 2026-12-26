@@ -1807,7 +1807,7 @@ pub(crate) fn pandoc_missing_notice() -> String {
 
 /// `pandoc --version` first line, for the dialog's status row.
 pub(crate) fn pandoc_version(pandoc: &Path) -> Option<String> {
-    let output = std::process::Command::new(pandoc)
+    let output = crate::platform::hidden_command(pandoc)
         .arg("--version")
         .output()
         .ok()?;
@@ -1828,7 +1828,7 @@ pub(crate) fn run_pandoc(
 ) -> Result<(), String> {
     let (_, body) = crate::frontmatter::split(source);
     let body = rewrite_wikilinks(&body, None);
-    let mut command = std::process::Command::new(pandoc);
+    let mut command = crate::platform::hidden_command(pandoc);
     command
         .arg("--from")
         .arg("markdown")
@@ -1891,7 +1891,7 @@ pub(crate) enum PrintOutcome {
 /// as the honest fallback. `path_var` is injectable for tests.
 pub(crate) fn print_pdf_bytes(title: &str, bytes: &[u8], path_var: &str) -> PrintOutcome {
     print_pdf_bytes_with(title, bytes, path_var, &|lp, title, pdf| {
-        std::process::Command::new(lp)
+        crate::platform::hidden_command(lp)
             .arg("-t")
             .arg(title)
             .arg(pdf)
@@ -1963,7 +1963,7 @@ fn open_in_viewer(pdf: PathBuf, path_var: &str, why: String) -> PrintOutcome {
     // is the fallback (same honesty rule as the Unix route).
     #[cfg(windows)]
     {
-        let spawned = std::process::Command::new("cmd")
+        let spawned = crate::platform::hidden_command("cmd")
             .args(["/C", "start", ""])
             .arg(&pdf)
             .spawn();
@@ -1973,7 +1973,7 @@ fn open_in_viewer(pdf: PathBuf, path_var: &str, why: String) -> PrintOutcome {
     }
     for opener in ["xdg-open", "open"] {
         if let Some(program) = find_program_in(opener, path_var) {
-            match std::process::Command::new(&program).arg(&pdf).spawn() {
+            match crate::platform::hidden_command(&program).arg(&pdf).spawn() {
                 Ok(_) => return PrintOutcome::OpenedInViewer { pdf, why },
                 Err(_) => continue,
             }

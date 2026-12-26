@@ -530,6 +530,7 @@ impl NotesApp {
                 document,
                 editor: editor.clone(),
                 scroll,
+                scroll_bar: scroll::ScrollbarState::new(Painter::of(cx)),
                 view,
             },
         ));

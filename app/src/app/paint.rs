@@ -4898,11 +4898,28 @@ impl NotesApp {
                 .into_any_element(),
             DocumentColumn::FullWidth(padding) => content.px(px(padding)).into_any_element(),
         };
-        let pane = scroll::pane(scroll_id, Axes::Vertical)
+        // Visible scrollbar when the note overflows (issue #9):
+        // Bezel's overlay bar over the pane's right edge — drag the
+        // thumb, wheel/touchpad scroll as before, nothing at all
+        // when content fits, and overlay (not gutter) so it never
+        // shifts the column. This one hook serves Block / Live /
+        // Source / Reading, single, split and stacked panes.
+        let bar_id = SharedString::from(format!("{scroll_id}-bar"));
+        let pane = gpui::div()
+            .relative()
+            .flex()
+            .flex_col()
             .flex_1()
             .min_h_0()
-            .track_scroll(&open.scroll)
-            .child(content);
+            .min_w_0()
+            .child(
+                scroll::pane(scroll_id, Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .track_scroll(&open.scroll)
+                    .child(content),
+            )
+            .child(scroll::scrollbar(bar_id, &open.scroll, &open.scroll_bar));
         // Large-note mode banner (Wave 6.5): above the scroll pane so
         // it stays put, in both single and split panes via this one
         // hook. `None` for ordinary notes.
