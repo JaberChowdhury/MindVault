@@ -65,6 +65,7 @@ actions!(
         CancelSavePrompt,
         ModalFocusNext,
         ModalFocusPrev,
+        SettingsSearchJump,
     ]
 );
 
@@ -74,6 +75,8 @@ actions!(
 /// these contexts; the handler on the root frame cycles the matching
 /// control list.
 pub(crate) const SETTINGS_CONTEXT: &str = "MindVaultSettings";
+/// Settings search field context: Enter jumps to the first result row.
+pub(crate) const SETTINGS_SEARCH_CONTEXT: &str = "MindVaultSettingsSearch";
 pub(crate) const DIALOG_CONTEXT: &str = "MindVaultDialog";
 
 /// The text field's key context, so `enter` can mean "open the first match"
@@ -568,6 +571,14 @@ pub struct NotesApp {
     workspaces: Vec<crate::layout::Workspace>,
     active_workspace: Option<String>,
     workspace_switcher_open: bool,
+    /// Vault-switcher dropdown (status-bar vault name / ribbon):
+    /// anchored popover, not the Settings modal.
+    vault_switcher_open: bool,
+    vault_switcher_cursor: usize,
+    vault_switcher_focus_next: bool,
+    /// Settings content scroll + pending search-jump anchor.
+    settings_scroll: ScrollHandle,
+    settings_anchor_pending: std::cell::Cell<bool>,
     workspace_name_field: Entity<TextField>,
     workspace_focus_next: bool,
     dirty: HashSet<usize>,
@@ -837,9 +848,10 @@ pub struct NotesApp {
     stacked_reveal: std::cell::Cell<bool>,
     file_list_scroll: gpui::UniformListScrollHandle,
     readable_line_length: bool,
-    /// Honest status message shown in the status bar (e.g. for features
-    /// that are not implemented yet); click to dismiss.
-    notice: Option<String>,
+    /// Toast/snackbar queue (replaces status-bar notice text).
+    toasts: crate::toast::ToastQueue,
+    toast_hovered: Option<u64>,
+    toast_timer_armed: bool,
     help_open: bool,
     git_status: crate::git::GitStatusMap,
     /// Bumped per refresh request; a background load landing with a
@@ -914,8 +926,6 @@ pub struct NotesApp {
     /// backlinks scans every link in the vault; doing it per frame
     /// cost ~100ms at 10k notes in a debug build.
     backlinks_count_cache: std::cell::RefCell<Option<(usize, u64, usize, u64, usize)>>,
-    /// Transient status-bar message: `(text, is_error)`. Click dismisses it.
-    status_message: Option<(String, bool)>,
     /// File-recovery (snapshot list / restore) dialog, when open.
     snapshot_browser: Option<SnapshotBrowser>,
     /// When dirty buffers were last written to the crash-recovery file.
@@ -934,6 +944,8 @@ pub struct NotesApp {
     selected_property: Option<String>,
     /// Which vault-health report the Reports panel shows.
     report_kind: crate::organise::ReportKind,
+    /// Which vault-statistics tab is showing.
+    stats_tab: crate::organise::StatsTab,
     /// Tag rename/merge dialog, when open.
     tag_rename: Option<TagRenameDialog>,
     /// Reports + statistics as last computed, keyed by index
@@ -1526,8 +1538,7 @@ impl NotesApp {
         // LAN-sync device-name field, same write-through pattern
         // (restore sets the setting before the field, so an equal
         // value is the restore echo, not a user edit).
-        let lan_device_name_field =
-            cx.new(|cx| TextField::new(cx).with_placeholder("This device"));
+        let lan_device_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("This device"));
         cx.subscribe(&lan_device_name_field, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 let value = field.read(cx).content().to_string();
@@ -1668,8 +1679,11 @@ impl NotesApp {
             }
         })
         .detach();
-        let settings_search_field =
-            cx.new(|cx| TextField::new(cx).with_placeholder("Search settings\u{2026}"));
+        let settings_search_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Search settings\u{2026}")
+                .with_key_context(SETTINGS_SEARCH_CONTEXT)
+        });
         cx.subscribe(&settings_search_field, |_, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 cx.notify();
@@ -1845,6 +1859,11 @@ impl NotesApp {
             workspaces: Vec::new(),
             active_workspace: None,
             workspace_switcher_open: false,
+            vault_switcher_open: false,
+            vault_switcher_cursor: 0,
+            vault_switcher_focus_next: false,
+            settings_scroll: ScrollHandle::new(),
+            settings_anchor_pending: std::cell::Cell::new(false),
             workspace_name_field,
             workspace_focus_next: false,
             dirty: HashSet::new(),
@@ -1978,7 +1997,9 @@ impl NotesApp {
             stacked_reveal: std::cell::Cell::new(false),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
-            notice: None,
+            toasts: crate::toast::ToastQueue::default(),
+            toast_hovered: None,
+            toast_timer_armed: false,
             help_open: false,
             git_status: crate::git::GitStatusMap::default(),
             git_status_generation: 0,
@@ -2008,7 +2029,6 @@ impl NotesApp {
             vault_truncation: None,
             watcher_queue: std::collections::VecDeque::new(),
             backlinks_count_cache: std::cell::RefCell::new(None),
-            status_message: None,
             snapshot_browser: None,
             recovery_last_sync: None,
             recovery_task: None,
@@ -2016,6 +2036,7 @@ impl NotesApp {
             collapsed_tags: HashSet::new(),
             selected_property: None,
             report_kind: crate::organise::ReportKind::Orphans,
+            stats_tab: crate::organise::StatsTab::Overview,
             tag_rename: None,
             organise_cache: std::cell::RefCell::new(None),
             prop_cache: std::cell::RefCell::new(None),
@@ -2380,6 +2401,15 @@ impl NotesApp {
         {
             this.apply_fonts(cx);
         }
+        // SHOT_LINE_HEIGHT=<factor>: line-height setting seeded in
+        // memory (never persisted), for line-height shots.
+        if let Ok(raw) = std::env::var("SHOT_LINE_HEIGHT")
+            && let Ok(factor) = raw.parse::<f32>()
+        {
+            this.fonts.line_height = factor;
+            this.fonts.sanitize();
+            this.apply_fonts(cx);
+        }
         // SHOT_SETTINGS=<tab>: Settings open on the named tab
         // (general/editor/appearance/templates/linter/plugins/
         // hotkeys/about, plus any tab added later by name), for
@@ -2441,6 +2471,47 @@ impl NotesApp {
         }
         if std::env::var_os("SHOT_CHANGELOG").is_some() {
             this.settings.show_changelog = true;
+        }
+        // SHOT_VAULT_SWITCHER=1: vault dropdown open.
+        // SHOT_SETTINGS_JUMP=<tab>:<title>: search-jump landed row.
+        if std::env::var_os("SHOT_VAULT_SWITCHER").is_some() {
+            this.vault_switcher_open = true;
+        }
+        // SHOT_TOAST=export|error|stack: seeded toast cards.
+        if let Ok(mode) = std::env::var("SHOT_TOAST") {
+            match mode.as_str() {
+                "error" => this.show_error(
+                    "Export failed",
+                    &"Permission denied writing to Downloads (os error 13)",
+                    cx,
+                ),
+                "stack" => {
+                    this.show_notice("Vault synced", cx);
+                    this.show_notice(
+                        "Exported DBMS Final Exam Summer 2026 - Solutions to /home/jaber/Downloads/DBMS-Final.html",
+                        cx,
+                    );
+                }
+                _ => this.show_notice(
+                    "Exported DBMS Final Exam Summer 2026 - Solutions to /home/jaber/Downloads/DBMS-Final.html",
+                    cx,
+                ),
+            }
+        }
+        // SHOT_STATS=<overview|writing|links|tags|health>:
+        // statistics tab open on that analytics tab.
+        if let Ok(tab) = std::env::var("SHOT_STATS")
+            && let Some(tab) = crate::organise::StatsTab::from_id(&tab)
+        {
+            this.stats_tab = tab;
+            this.open_stats_tab(cx);
+        }
+        if let Ok(raw) = std::env::var("SHOT_SETTINGS_JUMP")
+            && let Some((tab, title)) = raw.split_once(':')
+            && let Some(tab) = crate::settings::SettingsTab::from_id(tab)
+        {
+            this.settings.open = true;
+            this.jump_to_setting_row(tab, title, cx);
         }
         // SHOT_SETTINGS_QUERY=<text>: settings search seeded, for
         // the search-results shot. SHOT_HOTKEY_FILTER=<chip id>
@@ -4671,6 +4742,7 @@ impl NotesApp {
                 Some(crate::todo_board::TODO_CONTEXT),
             ),
             KeyBinding::new("escape", CloseSettings, None),
+            KeyBinding::new("enter", SettingsSearchJump, Some(SETTINGS_SEARCH_CONTEXT)),
             KeyBinding::new("tab", ModalFocusNext, Some(SETTINGS_CONTEXT)),
             KeyBinding::new("shift-tab", ModalFocusPrev, Some(SETTINGS_CONTEXT)),
             KeyBinding::new("tab", ModalFocusNext, Some(DIALOG_CONTEXT)),
@@ -4863,6 +4935,7 @@ mod settings_panes;
 mod sync_pane;
 pub(crate) use sync_pane::render_sync_settings;
 mod templates_capture;
+mod toast;
 mod update_pane;
 pub(crate) use update_pane::render_notes_markdown;
 mod vault;
@@ -5109,6 +5182,10 @@ impl Render for NotesApp {
         }
         if std::mem::take(&mut self.workspace_focus_next) {
             let handle = self.workspace_name_field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if std::mem::take(&mut self.vault_switcher_focus_next) {
+            let handle = self.key_focus_handle("vault-switcher", cx);
             window.focus(&handle, cx);
         }
         if std::mem::take(&mut self.tab_group_focus_next) {
@@ -5394,6 +5471,12 @@ impl Render for NotesApp {
         if self.workspace_switcher_open {
             frame = frame.child(self.render_workspace_switcher(&theme, cx));
         }
+        if self.vault_switcher_open {
+            frame = frame.child(self.render_vault_switcher(&theme, cx));
+        }
+        if !self.toasts.is_empty() {
+            frame = frame.child(self.render_toasts(&theme, cx));
+        }
         if self.tab_group_editing.is_some() {
             frame = frame.child(self.render_tab_group_editor(&theme, cx));
         }
@@ -5440,6 +5523,9 @@ impl Render for NotesApp {
             .on_action(cx.listener(|this, _: &ModalFocusPrev, window, cx| {
                 let keys = this.modal_focus_keys();
                 this.focus_step_in(&keys, -1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SettingsSearchJump, _, cx| {
+                this.jump_to_first_settings_result(cx);
             }));
         crate::wikilinks::set_host_leased(false);
         frame

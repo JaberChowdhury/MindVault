@@ -491,7 +491,7 @@ impl NotesApp {
                                 .bg(theme.surface)
                                 .border_1()
                                 .border_color(theme.border_faint)
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text)
                                 .child(text.to_string()),
                         )

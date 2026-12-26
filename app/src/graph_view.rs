@@ -396,7 +396,7 @@ fn chip(
         .px(px(10.0))
         .py(px(5.0))
         .rounded(px(theme::corner::radius(6.0)))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
         .bg(bg)
         .text_color(fg)
@@ -585,7 +585,7 @@ fn render_node_menu(
             .px(px(10.0))
             .py(px(6.0))
             .rounded(px(6.0))
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text)
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
@@ -602,7 +602,7 @@ fn render_node_menu(
             gpui::div()
                 .px(px(10.0))
                 .py(px(6.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text)
                 .child(crate::graph::label_text(&title, false)),
@@ -1057,7 +1057,7 @@ fn section_title(theme: &Theme, title: &'static str) -> AnyElement {
     gpui::div()
         .pt(px(10.0))
         .pb(px(4.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
         .child(title.to_uppercase())
@@ -1078,7 +1078,7 @@ fn toggle_row(
         .child(
             gpui::div()
                 .flex_1()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .child(label),
         )
@@ -1126,7 +1126,7 @@ fn slider_row(
             gpui::div()
                 .w(px(82.0))
                 .flex_none()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .child(label),
         )
@@ -1135,7 +1135,7 @@ fn slider_row(
             gpui::div()
                 .w(px(34.0))
                 .flex_none()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(value),
         )
@@ -1170,14 +1170,14 @@ fn legend_row(theme: &Theme, color: gpui::Hsla, label: String, count: usize) -> 
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .child(middle_truncate(&label, 34)),
         )
         .tooltip(move |window, cx| Tooltip::text(full.clone(), window, cx))
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(count.to_string()),
         )
@@ -1454,7 +1454,7 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
         .and_then(|path| state.full.node_index(path))
     else {
         return gpui::div()
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child("Hover a note, or open the local graph, to see its relations.")
             .into_any_element();
@@ -1469,7 +1469,7 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
 
     let mut col = stack::column().gap(px(2.0)).child(
         gpui::div()
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.text)
             .child(focus_title),
@@ -1482,14 +1482,14 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
         col = col.child(
             gpui::div()
                 .pt(px(6.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(format!("{label} ({})", list.len())),
         );
         if list.is_empty() {
             col = col.child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child("None"),
             );
@@ -1510,7 +1510,7 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
                     .px(px(6.0))
                     .py(px(3.0))
                     .rounded(px(theme::corner::radius(5.0)))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
@@ -1523,7 +1523,7 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
         if list.len() > 25 {
             col = col.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child(format!("+{} more", list.len() - 25)),
             );

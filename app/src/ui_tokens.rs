@@ -53,6 +53,8 @@ pub const TEXT_TITLE: Pixels = px(20.0);
 /// 24px — settings search heading, large empty states.
 #[allow(dead_code)]
 pub const TEXT_TITLE_LG: Pixels = px(24.0);
+/// 26px — settings search heading.
+pub const TEXT_TITLE_XL: Pixels = px(26.0);
 /// 28px — display numerals.
 pub const TEXT_DISPLAY: Pixels = px(28.0);
 
@@ -123,6 +125,7 @@ mod tests {
             TEXT_TITLE_SM,
             TEXT_TITLE,
             TEXT_TITLE_LG,
+            TEXT_TITLE_XL,
             TEXT_DISPLAY,
         ];
         for pair in ladder.windows(2) {

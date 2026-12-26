@@ -281,6 +281,7 @@ impl NotesApp {
             editor.set_font_family(family, cx);
             editor.set_text_size(size, cx);
             editor.set_code_text_size(Some(fonts.mono_size), cx);
+            editor.set_document_typography(Some(fonts.document_typography()), cx);
         });
     }
 
@@ -296,10 +297,29 @@ impl NotesApp {
         &self.recent_vaults
     }
 
-    /// Open the vault switcher (Settings → General, vault list).
+    /// Open the vault-switcher dropdown (MD 2026-12-26): an
+    /// anchored popover listing recent vaults + open/add actions,
+    /// NOT the Settings modal. Settings → General keeps its list.
     pub(crate) fn open_vault_switcher(&mut self, cx: &mut Context<Self>) {
-        self.settings.open = true;
-        self.settings.tab = crate::settings::SettingsTab::General;
+        self.vault_switcher_open = !self.vault_switcher_open;
+        self.vault_switcher_cursor = 0;
+        self.vault_switcher_focus_next = self.vault_switcher_open;
+        cx.notify();
+    }
+
+    pub(crate) fn close_vault_switcher(&mut self, cx: &mut Context<Self>) {
+        if self.vault_switcher_open {
+            self.vault_switcher_open = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn vault_switcher_cursor(&self) -> usize {
+        self.vault_switcher_cursor
+    }
+
+    pub(crate) fn set_vault_switcher_cursor(&mut self, cursor: usize, cx: &mut Context<Self>) {
+        self.vault_switcher_cursor = cursor;
         cx.notify();
     }
 
@@ -307,6 +327,7 @@ impl NotesApp {
     /// vault-load path, which flushes dirty notes first and aborts the
     /// switch (with a status-bar reason) if any cannot be saved.
     pub(crate) fn switch_to_vault(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.vault_switcher_open = false;
         if self.vault_path.as_deref() == Some(path.as_path()) {
             self.settings.open = false;
             cx.notify();
@@ -326,6 +347,7 @@ impl NotesApp {
     /// Open the folder picker to add/switch to another vault.
     pub(crate) fn open_another_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.open = false;
+        self.vault_switcher_open = false;
         self.open_vault_picker(window, cx);
     }
 
@@ -806,9 +828,71 @@ impl NotesApp {
         tab: crate::settings::SettingsTab,
         cx: &mut Context<Self>,
     ) {
+        self.settings.highlight = None;
         self.settings_search_field
             .update(cx, |field, cx| field.set_content(String::new(), cx));
         self.set_settings_tab(tab, cx);
+    }
+
+    pub(crate) fn settings_scroll_handle(&self) -> gpui::ScrollHandle {
+        self.settings_scroll.clone()
+    }
+
+    pub(crate) fn settings_anchor_pending(&self) -> bool {
+        self.settings_anchor_pending.replace(false)
+    }
+
+    /// Settings-search jump (MD 2026-12-26): open the tab AND
+    /// scroll the exact row into view, expanding collapsed
+    /// disclosure sections it may live in, with a brief highlight
+    /// flash. The row's anchor canvas does the scrolling once it
+    /// paints with real bounds.
+    pub(crate) fn jump_to_setting_row(
+        &mut self,
+        tab: crate::settings::SettingsTab,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) {
+        for id in ["theme-fine-tune", "plugins-registry", "plugins-secrets"] {
+            self.settings.disclosures_open.insert(id.to_string());
+        }
+        self.settings.highlight = Some((tab, title.to_string()));
+        self.settings_anchor_pending.set(true);
+        self.settings_search_field
+            .update(cx, |field, cx| field.set_content(String::new(), cx));
+        self.set_settings_tab(tab, cx);
+        // Brief flash, then clear (only if still this row).
+        let title = title.to_string();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(2600))
+                .await;
+            this.update(cx, |this, cx| {
+                if this
+                    .settings
+                    .highlight
+                    .as_ref()
+                    .is_some_and(|(_, t)| *t == title)
+                {
+                    this.settings.highlight = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Enter in the settings search field: jump to the first
+    /// result's exact row.
+    pub(crate) fn jump_to_first_settings_result(&mut self, cx: &mut Context<Self>) {
+        let query = self.settings_search_query(cx);
+        if let Some(entry) = crate::settings::search_entries(&query).first() {
+            match entry.plugin {
+                Some(id) => self.open_core_plugin_page(id, cx),
+                None => self.jump_to_setting_row(entry.tab, entry.title, cx),
+            }
+        }
     }
 
     /// Settings → General language picker (Wave 14 i18n):
@@ -1528,26 +1612,6 @@ impl NotesApp {
                 );
             }
         }
-    }
-
-    /// Show an honest status message in the status bar.
-    pub(crate) fn show_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-        self.notice = Some(message.into());
-        cx.notify();
-    }
-
-    /// Surface a failure the user can act on: status bar (error
-    /// styling, click to dismiss) plus the log file. The one path
-    /// IO errors should take instead of a silent `let _ =`.
-    pub(crate) fn show_error(
-        &mut self,
-        context: &str,
-        error: &dyn std::fmt::Display,
-        cx: &mut Context<Self>,
-    ) {
-        crate::diagnostics::error(context, error);
-        self.status_message = Some((format!("{context}: {error}"), true));
-        cx.notify();
     }
 
     pub(super) fn open_help(&mut self, cx: &mut Context<Self>) {

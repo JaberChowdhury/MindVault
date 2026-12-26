@@ -943,7 +943,7 @@ impl NotesApp {
             }
         })?;
         if let Some(error) = saved.snapshot_error {
-            self.notice = Some(format!(
+            self.push_notice(format!(
                 "Saved, but the previous version could not be snapshotted: {error}"
             ));
         }
@@ -1040,7 +1040,7 @@ impl NotesApp {
         match self.take_snapshot_for(path, previous, crate::recovery::SnapshotKind::Save, false) {
             Ok(_) => {}
             Err(error) => {
-                self.notice = Some(format!(
+                self.push_notice(format!(
                     "Saved, but the previous version could not be snapshotted: {error}"
                 ));
             }
@@ -1141,7 +1141,7 @@ impl NotesApp {
         let entries = self.recovery_entries(cx);
         let vault = self.vault_path.clone();
         if let Err(error) = crate::recovery::sync_recovery(&file, vault.as_deref(), entries) {
-            self.notice = Some(format!("Could not write crash-recovery data: {error}"));
+            self.push_notice(format!("Could not write crash-recovery data: {error}"));
         }
     }
 
@@ -1294,7 +1294,7 @@ impl NotesApp {
                     " {conflicted} also changed on disk; resolve from the banner on the note."
                 ));
             }
-            self.notice = Some(message);
+            self.push_notice(message);
         }
         // Rewrite the recovery file to match the current dirty state:
         // already-saved entries drop out, recovered buffers stay until

@@ -24,6 +24,257 @@ fn row_label(theme: &Theme, text: String) -> gpui::Div {
         .truncate()
 }
 
+// ---- statistics chart helpers (native GPUI, theme tokens only) -----------
+
+fn fmt_num(value: usize) -> String {
+    let text = value.to_string();
+    let mut out = String::new();
+    for (index, c) in text.chars().enumerate() {
+        if index > 0 && (text.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn fmt_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+fn section(theme: &Theme, title: &'static str) -> gpui::Div {
+    shell::text(TextStyle::Caption, theme.text_faint, title)
+}
+
+/// Horizontal bars: (label, value, value caption).
+fn hbars(theme: &Theme, rows: &[(String, usize, String)], color: gpui::Hsla) -> gpui::Div {
+    let max = rows.iter().map(|(_, v, _)| *v).max().unwrap_or(1).max(1) as f32;
+    let mut column = stack::column().gap(px(4.0));
+    if rows.is_empty() {
+        return column.child(shell::hint(theme, "None."));
+    }
+    for (label, value, caption) in rows {
+        column = column.child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(6.0))
+                .child(
+                    gpui::div()
+                        .w(px(200.0))
+                        .flex_none()
+                        .child(row_label(theme, label.clone())),
+                )
+                .child(
+                    gpui::div()
+                        .w(px((380.0 * *value as f32 / max).max(2.0)))
+                        .h(px(10.0))
+                        .flex_none()
+                        .rounded(px(theme::corner::radius(3.0)))
+                        .bg(color),
+                )
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    caption.clone(),
+                )),
+        );
+    }
+    column
+}
+
+/// Vertical bar chart with value on top, label below.
+fn vbars(theme: &Theme, rows: &[(String, usize)], color: gpui::Hsla, height: f32) -> gpui::Div {
+    let max = rows.iter().map(|(_, v)| *v).max().unwrap_or(1).max(1) as f32;
+    let mut chart = stack::row().items_end().gap(px(6.0)).px(px(6.0));
+    for (label, value) in rows {
+        chart = chart.child(
+            stack::column()
+                .flex_1()
+                .items_center()
+                .gap(px(4.0))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_muted,
+                    fmt_num(*value),
+                ))
+                .child(
+                    gpui::div()
+                        .w_full()
+                        .max_w(px(64.0))
+                        .h(px((height * *value as f32 / max).max(2.0)))
+                        .rounded(px(theme::corner::radius(3.0)))
+                        .bg(color),
+                )
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    label.clone(),
+                )),
+        );
+    }
+    chart
+}
+
+/// Stacked proportion bar with legend captions.
+fn proportion_bar(theme: &Theme, parts: &[(String, usize, gpui::Hsla)]) -> gpui::Div {
+    let total: usize = parts.iter().map(|(_, v, _)| *v).sum::<usize>().max(1);
+    let mut bar = stack::row()
+        .h(px(16.0))
+        .w_full()
+        .rounded(px(theme::corner::radius(4.0)))
+        .overflow_hidden();
+    let mut legend = stack::row().flex_wrap().gap(px(14.0));
+    for (label, value, color) in parts {
+        if *value > 0 {
+            bar = bar.child(
+                gpui::div()
+                    .h_full()
+                    .w(px(860.0 * *value as f32 / total as f32))
+                    .bg(*color),
+            );
+        }
+        legend = legend.child(
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    gpui::div()
+                        .w(px(10.0))
+                        .h(px(10.0))
+                        .rounded(px(2.0))
+                        .bg(*color),
+                )
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_muted,
+                    format!("{label}: {} ({}%)", fmt_num(*value), value * 100 / total),
+                )),
+        );
+    }
+    stack::column().gap(px(6.0)).child(bar).child(legend)
+}
+
+/// GitHub-style activity heatmap: 52 week columns × 7 weekday rows,
+/// accent opacity by notes modified that day.
+fn heatmap(theme: &Theme, stats: &VaultStats) -> gpui::Div {
+    let max = stats.heatmap.iter().copied().max().unwrap_or(1).max(1) as f32;
+    let cell = 11.0f32;
+    let mut grid = stack::row().gap(px(2.0)).px(px(6.0));
+    // Weekday labels.
+    let mut labels = stack::column().gap(px(2.0));
+    for day in ["M", "", "W", "", "F", "", ""] {
+        labels = labels.child(gpui::div().h(px(cell)).w(px(14.0)).child(shell::text(
+            TextStyle::Caption,
+            theme.text_faint,
+            day,
+        )));
+    }
+    grid = grid.child(labels);
+    // Pad the first column so weekdays line up (Mon = row 0).
+    let mut cells: Vec<Option<usize>> = vec![None; stats.heatmap_start_weekday];
+    cells.extend(stats.heatmap.iter().map(|c| Some(*c)));
+    for week in cells.chunks(7) {
+        let mut column = stack::column().gap(px(2.0));
+        for day in week {
+            let bg = match day {
+                None => gpui::transparent_black(),
+                Some(0) => theme.surface_card,
+                Some(count) => theme.accent.opacity(0.25 + 0.75 * (*count as f32 / max)),
+            };
+            column = column.child(
+                gpui::div()
+                    .w(px(cell))
+                    .h(px(cell))
+                    .flex_none()
+                    .rounded(px(2.0))
+                    .bg(bg),
+            );
+        }
+        grid = grid.child(column);
+    }
+    let mut legend = stack::row().items_center().gap(px(4.0)).px(px(6.0));
+    legend = legend.child(shell::text(TextStyle::Caption, theme.text_faint, "Less"));
+    for step in 0..5 {
+        legend = legend.child(gpui::div().w(px(cell)).h(px(cell)).rounded(px(2.0)).bg(
+            if step == 0 {
+                theme.surface_card
+            } else {
+                theme.accent.opacity(0.25 + 0.75 * step as f32 / 4.0)
+            },
+        ));
+    }
+    legend = legend.child(shell::text(
+        TextStyle::Caption,
+        theme.text_faint,
+        format!("More · busiest day {} notes", max as usize),
+    ));
+    stack::column().gap(px(6.0)).child(grid).child(legend)
+}
+
+/// Grouped monthly bars: modified (accent) vs created (success).
+fn monthly_chart(theme: &Theme, stats: &VaultStats) -> gpui::Div {
+    let max = stats
+        .monthly
+        .iter()
+        .map(|m| m.modified.max(m.created))
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+    let mut chart = stack::row().items_end().gap(px(8.0)).px(px(6.0));
+    for month in &stats.monthly {
+        let bar = |value: usize, color: gpui::Hsla| {
+            gpui::div()
+                .w(px(16.0))
+                .h(px((100.0 * value as f32 / max).max(2.0)))
+                .rounded(px(theme::corner::radius(3.0)))
+                .bg(color)
+        };
+        chart = chart.child(
+            stack::column()
+                .flex_1()
+                .items_center()
+                .gap(px(4.0))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_muted,
+                    format!("{}/{}", month.modified, month.created),
+                ))
+                .child(
+                    stack::row()
+                        .items_end()
+                        .gap(px(3.0))
+                        .child(bar(month.modified, theme.accent))
+                        .child(bar(month.created, theme.success)),
+                )
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    month.label[2..].to_string(),
+                )),
+        );
+    }
+    stack::column()
+        .gap(px(6.0))
+        .child(chart)
+        .child(stack::row().gap(px(14.0)).px(px(6.0)).child(shell::text(
+            TextStyle::Caption,
+            theme.text_muted,
+            "■ modified  ■ created (counts above bars: modified/created)",
+        )))
+}
+
 impl NotesApp {
     // ---- shared data -----------------------------------------------------
 
@@ -44,21 +295,51 @@ impl NotesApp {
         let notes: Vec<&crate::vault_index::IndexedNote> = self.index.entries().collect();
         let attachments = self.attachment_paths();
         let reports = crate::organise::reports(self.index.root(), &notes, &attachments);
-        let mut mtimes: HashMap<PathBuf, i64> = HashMap::new();
+        // One stat per file per index revision (cached above):
+        // modified/created/size for analytics, never per frame.
+        let epoch = |time: std::io::Result<std::time::SystemTime>| {
+            time.ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+        };
+        let mut meta: HashMap<PathBuf, crate::organise::FileMeta> = HashMap::new();
         for note in &notes {
-            if let Ok(meta) = std::fs::metadata(&note.path)
-                && let Ok(modified) = meta.modified()
-                && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
-            {
-                mtimes.insert(note.path.clone(), since.as_secs() as i64);
+            if let Ok(m) = std::fs::metadata(&note.path) {
+                meta.insert(
+                    note.path.clone(),
+                    crate::organise::FileMeta {
+                        modified: epoch(m.modified()),
+                        created: epoch(m.created()),
+                        size: m.len(),
+                    },
+                );
             }
         }
+        let attachment_sizes: Vec<(PathBuf, u64)> = attachments
+            .iter()
+            .map(|path| {
+                (
+                    path.clone(),
+                    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                )
+            })
+            .collect();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let stats =
-            crate::organise::vault_stats(self.index.root(), &notes, &attachments, &mtimes, now);
+        let tz_offset = {
+            use chrono::Offset as _;
+            chrono::Local::now().offset().fix().local_minus_utc() as i64
+        };
+        let stats = crate::organise::vault_stats(
+            self.index.root(),
+            &notes,
+            &attachment_sizes,
+            &meta,
+            now,
+            tz_offset,
+        );
         let reports = std::rc::Rc::new(reports);
         let stats = std::rc::Rc::new(stats);
         *self.organise_cache.borrow_mut() = Some((revision, reports.clone(), stats.clone()));
@@ -736,11 +1017,10 @@ impl NotesApp {
                 .child(shell::hint(theme, "Open a vault to see its statistics."))
                 .into_any_element();
         }
-        let (_reports, stats) = self.organise_data();
-        // Center-tab layout: a readable column, not a sidebar
-        // list — headline numbers as cards, then chart/tags/notes.
+        let (reports, stats) = self.organise_data();
+        let tab = self.stats_tab;
         let mut body = stack::column()
-            .gap(px(10.0))
+            .gap(px(14.0))
             .p(px(28.0))
             .w_full()
             .max_w(px(980.0));
@@ -752,7 +1032,31 @@ impl NotesApp {
         if let Some(scope) = self.organise_scope_note() {
             body = body.child(shell::text(TextStyle::Caption, theme.text_faint, scope));
         }
-        let stat_card = |label: &'static str, value: String| {
+        // Analytics tabs.
+        let mut tabs = stack::row().flex_wrap().gap(px(6.0));
+        for (tab_index, candidate) in crate::organise::StatsTab::ALL.into_iter().enumerate() {
+            let active = candidate == tab;
+            tabs = tabs.child(
+                theme
+                    .button(
+                        candidate.label(),
+                        if active {
+                            ButtonStyle::Prominent
+                        } else {
+                            ButtonStyle::Secondary
+                        },
+                        None,
+                    )
+                    .id(("stats-tab", tab_index))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.stats_tab = candidate;
+                        cx.notify();
+                    })),
+            );
+        }
+        body = body.child(tabs);
+
+        let card = |label: &'static str, value: String| {
             stack::column()
                 .gap(px(2.0))
                 .w(px(208.0))
@@ -766,141 +1070,391 @@ impl NotesApp {
                 .child(shell::text(TextStyle::Title2, theme.text, value))
                 .child(shell::text(TextStyle::Caption, theme.text_muted, label))
         };
-        let thousands = |value: usize| {
-            let text = value.to_string();
-            let mut out = String::new();
-            for (index, c) in text.chars().enumerate() {
-                if index > 0 && (text.len() - index).is_multiple_of(3) {
-                    out.push(',');
-                }
-                out.push(c);
+        let cards = |items: Vec<(&'static str, String)>| {
+            let mut row = stack::row().flex_wrap().gap(px(10.0));
+            for (label, value) in items {
+                row = row.child(card(label, value));
             }
-            out
+            row
         };
-        let mut cards = stack::row().flex_wrap().gap(px(10.0));
-        for (label, value) in [
-            ("Notes", stats.notes),
-            ("Words", stats.words),
-            ("Characters", stats.characters),
-            ("Average words per note", stats.average_words),
-            ("Internal links", stats.links),
-            ("Broken links", stats.broken_links),
-            ("Tags", stats.distinct_tags),
-            ("Tag assignments", stats.tag_assignments),
-            ("Properties", stats.distinct_properties),
-            ("Attachments", stats.attachments),
-            ("Modified in last 7 days", stats.modified_last_7_days),
-            ("Modified in last 30 days", stats.modified_last_30_days),
-        ] {
-            cards = cards.child(stat_card(label, thousands(value)));
-        }
-        body = body.child(cards);
-        if stats.truncated_notes > 0 {
-            body = body.child(shell::text(
-                TextStyle::Caption,
-                theme.text_faint,
-                format!(
-                    "{} very large note(s) are indexed truncated — word counts are a floor.",
-                    stats.truncated_notes
-                ),
-            ));
-        }
 
-        // Growth by file modification month.
-        body = body.child(shell::text(
-            TextStyle::Caption,
-            theme.text_faint,
-            "GROWTH — NOTES BY LAST-MODIFIED MONTH (CUMULATIVE BAR)",
-        ));
-        if stats.growth.is_empty() {
-            body = body.child(shell::hint(theme, "No modification times available."));
-        } else {
-            let max = stats
-                .growth
-                .iter()
-                .map(|bucket| bucket.cumulative)
-                .max()
-                .unwrap_or(1)
-                .max(1) as f32;
-            for bucket in &stats.growth {
-                let width = 420.0 * bucket.cumulative as f32 / max;
+        match tab {
+            crate::organise::StatsTab::Overview => {
+                body = body.child(cards(vec![
+                    ("Notes", fmt_num(stats.notes)),
+                    ("Words", fmt_num(stats.words)),
+                    ("Characters", fmt_num(stats.characters)),
+                    ("Median words per note", fmt_num(stats.median_words)),
+                    ("Average words per note", fmt_num(stats.average_words)),
+                    (
+                        "Reading time (200 wpm)",
+                        format!(
+                            "{}h {}m",
+                            stats.reading_minutes / 60,
+                            stats.reading_minutes % 60
+                        ),
+                    ),
+                    ("Folders", fmt_num(stats.folders)),
+                    (
+                        "Vault size on disk",
+                        fmt_bytes(stats.notes_bytes + stats.attachments_bytes),
+                    ),
+                    ("Notes size", fmt_bytes(stats.notes_bytes)),
+                    ("Attachments", fmt_num(stats.attachments)),
+                    ("Attachments size", fmt_bytes(stats.attachments_bytes)),
+                    ("Internal links", fmt_num(stats.links)),
+                    ("Tags", fmt_num(stats.distinct_tags)),
+                    (
+                        "Modified in last 7 days",
+                        fmt_num(stats.modified_last_7_days),
+                    ),
+                    (
+                        "Modified in last 30 days",
+                        fmt_num(stats.modified_last_30_days),
+                    ),
+                ]));
+                if stats.truncated_notes > 0 {
+                    body = body.child(shell::text(
+                        TextStyle::Caption,
+                        theme.text_faint,
+                        format!(
+                            "{} very large note(s) are indexed truncated — word counts are a floor.",
+                            stats.truncated_notes
+                        ),
+                    ));
+                }
+                body = body.child(section(theme, "WORDS PER NOTE — DISTRIBUTION"));
+                body = body.child(vbars(theme, &stats.words_hist, theme.accent, 110.0));
+                body = body.child(section(
+                    theme,
+                    "VAULT GROWTH — CUMULATIVE NOTES BY LAST-MODIFIED MONTH",
+                ));
+                body = body.child(hbars(
+                    theme,
+                    &stats
+                        .growth
+                        .iter()
+                        .map(|b| {
+                            (
+                                b.label.clone(),
+                                b.cumulative,
+                                format!("{} (+{})", b.cumulative, b.modified),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                    theme.accent,
+                ));
+                body = body.child(section(theme, "NOTES BY FOLDER"));
+                body = body.child(hbars(
+                    theme,
+                    &stats
+                        .top_folders
+                        .iter()
+                        .map(|(f, c)| (f.clone(), *c, format!("{c} notes")))
+                        .collect::<Vec<_>>(),
+                    theme.accent,
+                ));
+                if !stats.attachment_types.is_empty() {
+                    body = body.child(section(theme, "ATTACHMENTS BY TYPE (BY SIZE)"));
+                    body = body.child(hbars(
+                        theme,
+                        &stats
+                            .attachment_types
+                            .iter()
+                            .map(|(kind, count, bytes)| {
+                                (
+                                    kind.clone(),
+                                    *bytes as usize,
+                                    format!("{count} · {}", fmt_bytes(*bytes)),
+                                )
+                            })
+                            .collect::<Vec<_>>(),
+                        theme.success,
+                    ));
+                    body = body.child(section(theme, "LARGEST ATTACHMENTS"));
+                    for (name, _path, size) in &stats.largest_attachments {
+                        body = body.child(
+                            stack::row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .px(px(8.0))
+                                .h(px(shell::TREE_ROW))
+                                .child(row_label(theme, name.clone()))
+                                .child(shell::text(
+                                    TextStyle::Caption,
+                                    theme.text_faint,
+                                    fmt_bytes(*size),
+                                )),
+                        );
+                    }
+                }
+                body = body.child(section(theme, "LONGEST NOTES"));
                 body = body.child(
-                    stack::row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(6.0))
-                        .child(gpui::div().w(px(58.0)).flex_none().child(shell::text(
-                            TextStyle::Caption,
-                            theme.text_muted,
-                            bucket.label.clone(),
-                        )))
-                        .child(
-                            gpui::div()
-                                .w(px(width.max(2.0)))
-                                .h(px(10.0))
-                                .flex_none()
-                                .rounded(px(theme::corner::radius(3.0)))
-                                .bg(theme.accent),
-                        )
-                        .child(shell::text(
-                            TextStyle::Caption,
-                            theme.text_faint,
-                            format!("{} (+{})", bucket.cumulative, bucket.modified),
-                        )),
+                    self.stats_note_rows(
+                        theme,
+                        &stats
+                            .longest
+                            .iter()
+                            .map(|(t, p, w)| {
+                                (t.clone(), p.clone(), format!("{} words", fmt_num(*w)))
+                            })
+                            .collect::<Vec<_>>(),
+                        "stats-longest",
+                        cx,
+                    ),
                 );
             }
-        }
-
-        if !stats.top_tags.is_empty() {
-            body = body.child(shell::text(
-                TextStyle::Caption,
-                theme.text_faint,
-                "TOP TAGS",
-            ));
-            for (row, (tag, count)) in stats.top_tags.iter().enumerate() {
-                let tag = tag.clone();
+            crate::organise::StatsTab::Writing => {
+                let tasks_total = stats.tasks_open + stats.tasks_done;
+                let pct = if tasks_total == 0 {
+                    0
+                } else {
+                    stats.tasks_done * 100 / tasks_total
+                };
+                body = body.child(cards(vec![
+                    ("Active days (30d)", fmt_num(stats.active_days_30)),
+                    ("Active days (90d)", fmt_num(stats.active_days_90)),
+                    ("Current streak (days)", fmt_num(stats.current_streak)),
+                    ("Longest streak (days)", fmt_num(stats.longest_streak)),
+                    ("Headings", fmt_num(stats.headings)),
+                    ("Code blocks", fmt_num(stats.code_blocks)),
+                    ("Mermaid diagrams", fmt_num(stats.mermaid_blocks)),
+                    ("Images / embeds", fmt_num(stats.images)),
+                    ("Tables", fmt_num(stats.tables)),
+                    ("Open tasks", fmt_num(stats.tasks_open)),
+                    ("Done tasks", fmt_num(stats.tasks_done)),
+                    ("Task completion", format!("{pct}%")),
+                    (
+                        "Notes with open tasks",
+                        fmt_num(stats.notes_with_open_tasks),
+                    ),
+                ]));
+                body = body.child(section(
+                    theme,
+                    "ACTIVITY — NOTES LAST MODIFIED PER DAY, LAST 12 MONTHS",
+                ));
+                body = body.child(heatmap(theme, &stats));
+                body = body.child(section(
+                    theme,
+                    "MODIFIED vs CREATED PER MONTH (LAST 12 MONTHS)",
+                ));
+                body = body.child(monthly_chart(theme, &stats));
+                body = body.child(section(theme, "MODIFIED BY WEEKDAY"));
+                body = body.child(vbars(
+                    theme,
+                    &["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                        .iter()
+                        .zip(stats.weekday.iter())
+                        .map(|(d, c)| (d.to_string(), *c))
+                        .collect::<Vec<_>>(),
+                    theme.accent,
+                    90.0,
+                ));
+                body = body.child(section(theme, "MODIFIED BY HOUR OF DAY (LOCAL)"));
+                body = body.child(vbars(
+                    theme,
+                    &(0..24)
+                        .map(|h| (format!("{h}"), stats.hour[h]))
+                        .collect::<Vec<_>>(),
+                    theme.success,
+                    90.0,
+                ));
+                if tasks_total > 0 {
+                    body = body.child(section(theme, "TASKS — DONE vs OPEN"));
+                    body = body.child(proportion_bar(
+                        theme,
+                        &[
+                            ("Done".to_string(), stats.tasks_done, theme.success),
+                            ("Open".to_string(), stats.tasks_open, theme.warning),
+                        ],
+                    ));
+                }
+                body = body.child(section(theme, "RECENTLY MODIFIED"));
+                body = body.child(self.stats_note_rows(
+                    theme,
+                    &stats.recently_modified,
+                    "stats-recent",
+                    cx,
+                ));
+                body = body.child(section(theme, "SHORTEST NOTES"));
                 body = body.child(
-                    shell::item(theme, ("stats-tag", row))
-                        .h(px(shell::TREE_ROW))
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .child(row_label(theme, format!("#{tag}")))
-                        .child(shell::text(
-                            TextStyle::Caption,
-                            theme.text_faint,
-                            format!("{count}"),
-                        ))
-                        .tooltip(|window, cx| Tooltip::text("Show notes with this tag", window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_tag = Some(tag.clone());
-                            this.show_in_left(LeftView::Tags, cx);
-                        })),
+                    self.stats_note_rows(
+                        theme,
+                        &stats
+                            .shortest
+                            .iter()
+                            .map(|(t, p, w)| (t.clone(), p.clone(), format!("{w} words")))
+                            .collect::<Vec<_>>(),
+                        "stats-shortest",
+                        cx,
+                    ),
                 );
             }
-        }
-
-        if !stats.longest.is_empty() {
-            body = body.child(shell::text(
-                TextStyle::Caption,
-                theme.text_faint,
-                "LONGEST NOTES",
-            ));
-            for (row, (title, path, words)) in stats.longest.iter().enumerate() {
-                let path = path.clone();
-                body = body.child(
-                    shell::item(theme, ("stats-longest", row))
-                        .h(px(shell::TREE_ROW))
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .child(row_label(theme, title.clone()))
-                        .child(shell::text(
-                            TextStyle::Caption,
-                            theme.text_faint,
-                            format!("{} words", thousands(*words)),
-                        ))
-                        .tooltip(|window, cx| Tooltip::text("Open note", window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_path(&path, cx))),
-                );
+            crate::organise::StatsTab::Links => {
+                body = body.child(cards(vec![
+                    ("Internal links", fmt_num(stats.links)),
+                    (
+                        "Avg links per note",
+                        format!("{}.{}", stats.avg_links_x10 / 10, stats.avg_links_x10 % 10),
+                    ),
+                    ("External links", fmt_num(stats.external_links)),
+                    ("Attachment links", fmt_num(stats.attachment_links)),
+                    ("Broken links", fmt_num(stats.broken_links)),
+                    ("Orphan notes", fmt_num(reports.orphans.len())),
+                    ("Dead ends", fmt_num(reports.dead_ends.len())),
+                ]));
+                body = body.child(section(theme, "LINKS PER NOTE (IN + OUT) — DISTRIBUTION"));
+                body = body.child(vbars(theme, &stats.link_hist, theme.accent, 110.0));
+                body = body.child(section(theme, "MOST LINKED TO (HUBS)"));
+                body = body.child(self.stats_note_rows(theme, &stats.hubs, "stats-hubs", cx));
+                body = body.child(section(theme, "LINKS OUT MOST"));
+                body = body.child(self.stats_note_rows(theme, &stats.linkers, "stats-linkers", cx));
+                body = body.child(section(theme, "BROKEN LINKS — CLICK TO FIX SOURCE"));
+                body = body.child(self.stats_note_rows(theme, &stats.broken, "stats-broken", cx));
+                body = body.child(section(theme, "ORPHAN NOTES — NO LINKS IN OR OUT"));
+                body = body.child(self.stats_note_rows(theme, &stats.orphans, "stats-orphans", cx));
+                body = body.child(section(theme, "DEAD ENDS — LINKED TO, LINK NOWHERE"));
+                body = body.child(self.stats_note_rows(theme, &stats.dead_ends, "stats-dead", cx));
+            }
+            crate::organise::StatsTab::Tags => {
+                body = body.child(cards(vec![
+                    ("Tags", fmt_num(stats.distinct_tags)),
+                    ("Tag assignments", fmt_num(stats.tag_assignments)),
+                    ("Untagged notes", fmt_num(stats.untagged)),
+                    ("Properties", fmt_num(stats.distinct_properties)),
+                    (
+                        "Notes with properties",
+                        fmt_num(stats.notes_with_properties),
+                    ),
+                    (
+                        "Notes without properties",
+                        fmt_num(stats.notes_without_properties),
+                    ),
+                ]));
+                body = body.child(section(theme, "TAGGED vs UNTAGGED"));
+                body = body.child(proportion_bar(
+                    theme,
+                    &[
+                        (
+                            "Tagged".to_string(),
+                            stats.notes - stats.untagged,
+                            theme.accent,
+                        ),
+                        ("Untagged".to_string(), stats.untagged, theme.warning),
+                    ],
+                ));
+                body = body.child(section(theme, "TOP TAGS — CLICK TO SHOW NOTES"));
+                let max_tag = stats
+                    .top_tags
+                    .iter()
+                    .map(|(_, c)| *c)
+                    .max()
+                    .unwrap_or(1)
+                    .max(1);
+                for (row, (tag, count)) in stats.top_tags.iter().enumerate() {
+                    let tag_click = tag.clone();
+                    body = body.child(
+                        shell::item(theme, ("stats-tag", row))
+                            .h(px(shell::TREE_ROW))
+                            .items_center()
+                            .gap(px(8.0))
+                            .px(px(8.0))
+                            .child(
+                                gpui::div()
+                                    .w(px(200.0))
+                                    .flex_none()
+                                    .child(row_label(theme, format!("#{tag}"))),
+                            )
+                            .child(
+                                gpui::div()
+                                    .w(px((360.0 * *count as f32 / max_tag as f32).max(2.0)))
+                                    .h(px(10.0))
+                                    .flex_none()
+                                    .rounded(px(theme::corner::radius(3.0)))
+                                    .bg(theme.accent),
+                            )
+                            .child(shell::text(
+                                TextStyle::Caption,
+                                theme.text_faint,
+                                format!("{count}"),
+                            ))
+                            .tooltip(|window, cx| {
+                                Tooltip::text("Show notes with this tag", window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_tag = Some(tag_click.clone());
+                                this.show_in_left(LeftView::Tags, cx);
+                            })),
+                    );
+                }
+                if !stats.tag_pairs.is_empty() {
+                    body = body.child(section(theme, "TAGS THAT APPEAR TOGETHER"));
+                    body = body.child(hbars(
+                        theme,
+                        &stats
+                            .tag_pairs
+                            .iter()
+                            .map(|(a, b, c)| (format!("#{a} + #{b}"), *c, format!("{c} notes")))
+                            .collect::<Vec<_>>(),
+                        theme.success,
+                    ));
+                }
+                body = body.child(section(theme, "PROPERTY USAGE"));
+                body = body.child(hbars(
+                    theme,
+                    &stats
+                        .property_usage
+                        .iter()
+                        .map(|(k, c)| (k.clone(), *c, format!("{c} notes")))
+                        .collect::<Vec<_>>(),
+                    theme.accent,
+                ));
+            }
+            crate::organise::StatsTab::Health => {
+                body = body.child(cards(vec![
+                    ("Empty notes", fmt_num(stats.empty_notes.len())),
+                    ("Stub notes (<50 words)", fmt_num(stats.stub_notes.len())),
+                    ("Broken links", fmt_num(stats.broken_links)),
+                    ("Orphan notes", fmt_num(reports.orphans.len())),
+                    ("Duplicate titles", fmt_num(stats.duplicate_groups)),
+                    ("Stale >90 days", fmt_num(stats.stale_90)),
+                    ("Stale >180 days", fmt_num(stats.stale_180.len())),
+                    ("Untagged notes", fmt_num(stats.untagged)),
+                ]));
+                body = body.child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    "Every row opens the note — work through a list and it shrinks on refresh.",
+                ));
+                body = body.child(section(theme, "BROKEN LINKS"));
+                body = body.child(self.stats_note_rows(theme, &stats.broken, "health-broken", cx));
+                body = body.child(section(theme, "EMPTY NOTES"));
+                body =
+                    body.child(self.stats_note_rows(theme, &stats.empty_notes, "health-empty", cx));
+                body = body.child(section(theme, "STUB NOTES (<50 WORDS)"));
+                body =
+                    body.child(self.stats_note_rows(theme, &stats.stub_notes, "health-stub", cx));
+                body = body.child(section(theme, "DUPLICATE TITLES — AMBIGUOUS WIKILINKS"));
+                body =
+                    body.child(self.stats_note_rows(theme, &stats.duplicates, "health-dupes", cx));
+                body = body.child(section(theme, "ORPHAN NOTES"));
+                body =
+                    body.child(self.stats_note_rows(theme, &stats.orphans, "health-orphans", cx));
+                body = body.child(section(theme, "STALEST NOTES (>180 DAYS)"));
+                body =
+                    body.child(self.stats_note_rows(theme, &stats.stale_180, "health-stale", cx));
+                if !stats.largest_attachments.is_empty() {
+                    body = body.child(section(theme, "LARGEST ATTACHMENTS"));
+                    body = body.child(hbars(
+                        theme,
+                        &stats
+                            .largest_attachments
+                            .iter()
+                            .map(|(name, _, size)| (name.clone(), *size as usize, fmt_bytes(*size)))
+                            .collect::<Vec<_>>(),
+                        theme.warning,
+                    ));
+                }
             }
         }
 
@@ -914,6 +1468,39 @@ impl NotesApp {
                     .child(gpui::div().flex().justify_center().w_full().child(body)),
             )
             .into_any_element()
+    }
+
+    /// Clickable note rows for analytics lists (open on click).
+    fn stats_note_rows(
+        &self,
+        theme: &Theme,
+        rows: &[crate::organise::NoteRow],
+        id_prefix: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut column = stack::column().gap(px(2.0));
+        if rows.is_empty() {
+            return column.child(shell::hint(theme, "None. 🎉"));
+        }
+        for (row, (title, path, detail)) in rows.iter().enumerate() {
+            let path = path.clone();
+            column = column.child(
+                shell::item(theme, (id_prefix, row))
+                    .h(px(shell::TREE_ROW))
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .child(row_label(theme, title.clone()))
+                    .child(shell::text(
+                        TextStyle::Caption,
+                        theme.text_faint,
+                        detail.clone(),
+                    ))
+                    .tooltip(|window, cx| Tooltip::text("Open note", window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_path(&path, cx))),
+            );
+        }
+        column
     }
 
     // ---- tag rename / merge ------------------------------------------------------

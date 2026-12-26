@@ -715,6 +715,9 @@ pub struct SettingsState {
     /// Settings disclosure groups expanded by id (session only,
     /// never persisted): advanced/text-heavy blocks start folded.
     pub disclosures_open: std::collections::BTreeSet<String>,
+    /// Row a settings-search jump landed on (tab + title),
+    /// highlighted briefly so the eye finds it. Session only.
+    pub highlight: Option<(SettingsTab, String)>,
 }
 
 impl Default for SettingsState {
@@ -824,6 +827,7 @@ impl Default for SettingsState {
             locale: Locale::System,
             show_changelog: false,
             disclosures_open: std::collections::BTreeSet::new(),
+            highlight: None,
         }
     }
 }
@@ -919,6 +923,15 @@ fn render_shell(
             .child(nav_scroll),
     );
 
+    set_row_anchor(
+        app.settings()
+            .highlight
+            .as_ref()
+            .filter(|(tab, _)| *tab == active && !searching)
+            .map(|(_, title)| title.clone()),
+        app.settings_scroll_handle(),
+        app.settings_anchor_pending(),
+    );
     let (header_tab, body) = if searching {
         (active, search_results(app, theme, &query, cx))
     } else {
@@ -949,6 +962,7 @@ fn render_shell(
             scroll::pane("settings-content", Axes::Vertical)
                 .flex_1()
                 .min_h_0()
+                .track_scroll(&app.settings_scroll_handle())
                 .child(body),
         );
 
@@ -1091,7 +1105,7 @@ fn search_results(
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| match entry.plugin {
                         Some(id) => this.open_core_plugin_page(id, cx),
-                        None => this.jump_to_setting(tab, cx),
+                        None => this.jump_to_setting_row(tab, entry.title, cx),
                     }))
                     .child(
                         ui::icons::icon(tab.icon())
@@ -1165,7 +1179,7 @@ fn settings_header(theme: &Theme, title: &str, description: &str) -> AnyElement 
                 .gap(px(5.0))
                 .child(
                     gpui::div()
-                        .text_size(px(26.0))
+                        .text_size(crate::ui_tokens::TEXT_TITLE_XL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(title.to_string()),
@@ -1648,51 +1662,61 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
             ))
             .into_any_element(),
     ));
-    rows.push(setting_row(
-        theme,
-        "Icon size",
-        "Size of the app\u{2019}s icons (ribbon, explorer, tabs, menus). \
-         Zoom does not change icon size; only this setting does. \
-         Icons inside notes do not change.",
-        stack::row()
-            .items_center()
-            .gap(px(6.0))
-            .child(small_button(
-                theme,
-                SharedString::from("icon-size-down"),
-                "\u{2212}",
-                fonts.icon_scale <= crate::fonts::ICON_SCALE_RANGE.0 + f32::EPSILON,
-                cx.listener(|this, _, _, cx| {
-                    this.update_fonts(cx, |fonts| fonts.icon_scale -= 0.05);
-                }),
-            ))
-            .child(
-                gpui::div()
-                    .min_w(px(120.0))
-                    .text_size(crate::ui_tokens::TEXT_SMALL)
-                    .text_color(theme.text)
-                    .child(format!("{:.0}%", fonts.icon_scale * 100.0)),
-            )
-            .child(small_button(
-                theme,
-                SharedString::from("icon-size-up"),
-                "+",
-                fonts.icon_scale >= crate::fonts::ICON_SCALE_RANGE.1 - f32::EPSILON,
-                cx.listener(|this, _, _, cx| {
-                    this.update_fonts(cx, |fonts| fonts.icon_scale += 0.05);
-                }),
-            ))
-            .child(small_button(
-                theme,
-                SharedString::from("icon-size-reset"),
-                "Reset",
-                (fonts.icon_scale - 1.0).abs() < f32::EPSILON,
-                cx.listener(|this, _, _, cx| {
-                    this.update_fonts(cx, |fonts| fonts.icon_scale = 1.0);
-                }),
-            ))
-            .into_any_element(),
-    ));
+    // Central-registry numeric settings (line height, spacing,
+    // icon size): rows generated from config_registry so label,
+    // description, range and default have one source.
+    for setting in crate::config_registry::NUMERIC_SETTINGS {
+        let value = (setting.get)(&fonts);
+        rows.push(setting_row(
+            theme,
+            setting.label,
+            setting.description,
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("{}-down", setting.id)),
+                    "\u{2212}",
+                    value <= setting.range.0 + f32::EPSILON,
+                    cx.listener(move |this, _, _, cx| {
+                        this.update_fonts(cx, |fonts| {
+                            let v = (setting.get)(fonts) - setting.step;
+                            (setting.set)(fonts, v);
+                        });
+                    }),
+                ))
+                .child(
+                    gpui::div()
+                        .min_w(px(120.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.text)
+                        .child(setting.format(value)),
+                )
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("{}-up", setting.id)),
+                    "+",
+                    value >= setting.range.1 - f32::EPSILON,
+                    cx.listener(move |this, _, _, cx| {
+                        this.update_fonts(cx, |fonts| {
+                            let v = (setting.get)(fonts) + setting.step;
+                            (setting.set)(fonts, v);
+                        });
+                    }),
+                ))
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("{}-reset", setting.id)),
+                    "Reset",
+                    (value - setting.default).abs() < f32::EPSILON,
+                    cx.listener(move |this, _, _, cx| {
+                        this.update_fonts(cx, |fonts| (setting.set)(fonts, setting.default));
+                    }),
+                ))
+                .into_any_element(),
+        ));
+    }
     rows.push(
         stack::row()
             .px(px(16.0))
@@ -1740,30 +1764,29 @@ fn font_slot_row(
     let open = app.font_picker() == Some(slot);
 
     let mut col = stack::column()
+        .relative()
         .gap(px(6.0))
         .px(px(16.0))
         .py(px(14.0))
+        .when(row_highlighted(slot.label()), |col| col.bg(theme.selection))
+        .child(row_anchor(slot.label()))
         .child(
             stack::row()
                 .items_start()
                 .gap(px(16.0))
                 .child(
-                    stack::column()
+                    stack::row()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(3.0))
+                        .items_center()
+                        .gap(px(8.0))
                         .child(
                             gpui::div()
                                 .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                 .text_color(theme.text)
                                 .child(slot.label()),
                         )
-                        .child(
-                            gpui::div()
-                                .text_size(crate::ui_tokens::TEXT_SMALL)
-                                .text_color(theme.text_muted)
-                                .child(slot.description()),
-                        ),
+                        .child(help_icon(theme, help_id(slot.label()), slot.description())),
                 )
                 .child(
                     gpui::div()
@@ -5046,15 +5069,10 @@ pub(crate) fn group_header(
                 .child(scope.label()),
         );
     }
-    col = col.child(title_row);
     if let Some(description) = description {
-        col = col.child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(description.to_string()),
-        );
+        title_row = title_row.child(help_icon(theme, help_id(title), description));
     }
+    col = col.child(title_row);
     col.into_any_element()
 }
 
@@ -5142,7 +5160,9 @@ pub(crate) fn disclosure_row(
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let hover = theme.element_hover;
+    let highlighted = row_highlighted(title);
     stack::row()
+        .relative()
         .id(id)
         .w_full()
         .min_h(px(52.0))
@@ -5150,14 +5170,17 @@ pub(crate) fn disclosure_row(
         .gap(px(12.0))
         .px(px(16.0))
         .py(px(12.0))
+        .when(highlighted, |row| row.bg(theme.selection))
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
         .on_click(on_click)
+        .child(row_anchor(title))
         .child(
-            stack::column()
+            stack::row()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.0))
+                .items_center()
+                .gap(px(8.0))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -5165,14 +5188,7 @@ pub(crate) fn disclosure_row(
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
-                .when(!description.is_empty(), |col| {
-                    col.child(
-                        gpui::div()
-                            .text_size(crate::ui_tokens::TEXT_SMALL)
-                            .text_color(theme.text_muted)
-                            .child(description.to_string()),
-                    )
-                }),
+                .child(help_icon(theme, help_id(title), description)),
         )
         .child(
             ui::icons::icon(if open {
@@ -5309,18 +5325,114 @@ fn choice_control<T: Choice + 'static>(
     segmented(theme, segments)
 }
 
-/// One settings row inside a group card (or standing alone in tabs
-/// not yet grouped): label + short plain-language description on
-/// the left, control on the right, at least 52px tall with 16px
-/// padding. Long descriptions wrap to about two lines at the
-/// content measure; detail beyond that belongs in a footnote.
+thread_local! {
+    /// Title of the row a search jump is highlighting, set by the
+    /// settings render for the duration of one frame's row build.
+    static HIGHLIGHT_TITLE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    /// Scroll handle of the settings content pane + whether the
+    /// highlighted row still owes a scroll-into-view.
+    static ANCHOR_SCROLL: std::cell::RefCell<Option<gpui::ScrollHandle>> =
+        const { std::cell::RefCell::new(None) };
+    static ANCHOR_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Called by the settings render each frame: which row (if any)
+/// is highlighted, and the content pane's scroll handle.
+pub(crate) fn set_row_anchor(highlight: Option<String>, scroll: gpui::ScrollHandle, pending: bool) {
+    HIGHLIGHT_TITLE.with(|cell| *cell.borrow_mut() = highlight);
+    ANCHOR_SCROLL.with(|cell| *cell.borrow_mut() = Some(scroll));
+    if pending {
+        ANCHOR_PENDING.with(|cell| cell.set(true));
+    }
+}
+
+fn row_highlighted(title: &str) -> bool {
+    HIGHLIGHT_TITLE.with(|cell| cell.borrow().as_deref() == Some(title))
+}
+
+/// Invisible anchor over a row: when a search jump is pending and
+/// this is the highlighted row, scroll it into view once painted
+/// (bounds are real then, whatever tab/section it lives in).
+fn row_anchor(title: &str) -> AnyElement {
+    if !row_highlighted(title) {
+        return gpui::div().into_any_element();
+    }
+    gpui::canvas(
+        |_, _, _| (),
+        |bounds, _, _, _| {
+            if ANCHOR_PENDING.with(|cell| cell.get()) {
+                ANCHOR_SCROLL.with(|cell| {
+                    if let Some(handle) = cell.borrow().as_ref() {
+                        let target =
+                            handle.offset().y - (bounds.top() - handle.bounds().top() - px(72.0));
+                        let clamped = target.clamp(-handle.max_offset().y, px(0.0));
+                        handle.set_offset(gpui::point(handle.offset().x, clamped));
+                    }
+                });
+                ANCHOR_PENDING.with(|cell| cell.set(false));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// The dedicated ? help icon (MD 2026-12-26): descriptions live
+/// here, not as inline row text, so rows stay clean. Hover (or
+/// focus) shows the full description in a tooltip.
+pub(crate) fn help_icon(theme: &Theme, id: String, description: &str) -> AnyElement {
+    if description.is_empty() {
+        return gpui::div().into_any_element();
+    }
+    let tip = description.to_string();
+    let hover = theme.element_hover;
+    gpui::div()
+        .id(SharedString::from(format!("setting-help-{id}")))
+        .flex_none()
+        .w(px(18.0))
+        .h(px(18.0))
+        .rounded(px(999.0))
+        .border_1()
+        .border_color(theme.border_faint)
+        .text_size(crate::ui_tokens::TEXT_CAPTION)
+        .text_color(theme.text_faint)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tip.clone(), window, cx))
+        .child("?")
+        .into_any_element()
+}
+
+fn help_id(title: &str) -> String {
+    title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// One settings row inside a group card: clean label + ? help
+/// icon on the left, control on the right (MD 2026-12-26 —
+/// descriptions moved into the ? tooltip).
 pub(crate) fn setting_row(
     theme: &Theme,
     title: &str,
     description: &str,
     control: AnyElement,
 ) -> AnyElement {
+    let highlighted = row_highlighted(title);
     stack::row()
+        .relative()
         .w_full()
         .min_h(px(52.0))
         .items_center()
@@ -5328,11 +5440,14 @@ pub(crate) fn setting_row(
         .gap(px(24.0))
         .px(px(16.0))
         .py(px(12.0))
+        .when(highlighted, |row| row.bg(theme.selection))
+        .child(row_anchor(title))
         .child(
-            stack::column()
+            stack::row()
                 .flex_1()
                 .min_w(px(220.0))
-                .gap(px(2.0))
+                .items_center()
+                .gap(px(8.0))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -5340,14 +5455,7 @@ pub(crate) fn setting_row(
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
-                .when(!description.is_empty(), |col| {
-                    col.child(
-                        gpui::div()
-                            .text_size(crate::ui_tokens::TEXT_SMALL)
-                            .text_color(theme.text_muted)
-                            .child(description.to_string()),
-                    )
-                }),
+                .child(help_icon(theme, help_id(title), description)),
         )
         .child(control)
         .into_any_element()
@@ -7407,6 +7515,30 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Fonts",
         "Zoom",
         "zoom font size ctrl icon",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "Line height",
+        "line height spacing leading rendered reading",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "Paragraph spacing",
+        "paragraph spacing block gap rendered reading",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "List spacing",
+        "list spacing gap items rendered reading",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "Heading spacing",
+        "heading spacing air rhythm rendered reading",
     ),
     entry(
         SettingsTab::Appearance,
