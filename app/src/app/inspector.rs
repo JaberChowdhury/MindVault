@@ -2285,7 +2285,7 @@ impl NotesApp {
     pub(super) fn status_bar(
         &self,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // Compact windows: drop the secondary counts so the
@@ -2658,53 +2658,29 @@ impl NotesApp {
                 },
             )
             .child(shell::spacer())
-            .child(
-                shell::item(theme, "status-backlinks")
-                    .tooltip(shell::command_tip(
-                        "Backlinks",
-                        "show-backlinks",
-                        &self.hotkey_overrides,
-                    ))
-                    .px(px(3.0))
-                    .child(match backlinks {
-                        0 => "No backlinks".to_string(),
-                        1 => "1 backlink".to_string(),
-                        n => format!("{n} backlinks"),
-                    })
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.show_in_right(RightTab::Backlinks, cx)),
-                    ),
-            )
+            // Bottom-right, decluttered (MD 2026-12-27): only
+            // what changes while writing stays in the bar —
+            // selection / zoom / vim appear only while active,
+            // then word count, view mode and the update pill.
+            // Characters, reading time, backlinks and the word
+            // goal live in the details overflow (\u{2026}).
             .when_some(selection_stats, |bar, (sel_words, sel_chars)| {
                 bar.child(
                     shell::item(theme, "status-selection")
                         .tooltip(|window, cx| {
                             Tooltip::text("Selection word and character count", window, cx)
                         })
-                        .px(px(3.0))
+                        .gap(px(4.0))
+                        .px(px(6.0))
                         .text_color(theme.accent)
-                        .child(format!("Sel: {sel_words} words · {sel_chars} chars")),
+                        .child(
+                            theme
+                                .icon(glyph::TextCursorInput)
+                                .size(crate::ui_tokens::icon_12())
+                                .text_color(theme.accent),
+                        )
+                        .child(format!("{sel_words}w \u{b7} {sel_chars}c")),
                 )
-            })
-            .child(
-                shell::item(theme, "status-words")
-                    .tooltip(|window, cx| {
-                        Tooltip::text("Word count (Settings → Editor for the goal)", window, cx)
-                    })
-                    .px(px(3.0))
-                    .child(format!("{words} words"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings.open = true;
-                        this.settings.tab = crate::settings::SettingsTab::Editor;
-                        cx.notify();
-                    })),
-            )
-            .when(!compact_status, |bar| {
-                bar.child(shell::text(
-                    TextStyle::Caption,
-                    theme.text_muted,
-                    format!("{chars} characters"),
-                ))
             })
             .when(self.fonts.zoom.abs() > f32::EPSILON, |bar| {
                 bar.child(
@@ -2716,51 +2692,17 @@ impl NotesApp {
                                 cx,
                             )
                         })
-                        .px(px(3.0))
+                        .gap(px(4.0))
+                        .px(px(6.0))
                         .text_color(theme.accent)
+                        .child(
+                            theme
+                                .icon(glyph::ZoomIn)
+                                .size(crate::ui_tokens::icon_12())
+                                .text_color(theme.accent),
+                        )
                         .child(format!("{}%", self.fonts.zoom_percent()))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_zoom(cx))),
-                )
-            })
-            .when_some(
-                (!compact_status)
-                    .then(|| crate::writing::reading_time(words))
-                    .flatten(),
-                |bar, reading| {
-                bar.child(shell::text(TextStyle::Caption, theme.text_muted, reading))
-            })
-            .when(goal > 0, |bar| {
-                let (fraction, label) = crate::writing::goal_progress(words, goal);
-                let source = if goal_from_frontmatter {
-                    "Word goal from this note's word-goal frontmatter"
-                } else {
-                    "Word goal from Settings → Editor"
-                };
-                bar.child(
-                    shell::item(theme, "status-word-goal")
-                        .tooltip(move |window, cx| Tooltip::text(source, window, cx))
-                        .gap(px(5.0))
-                        .px(px(3.0))
-                        .child(
-                            gpui::div()
-                                .w(px(56.0))
-                                .h(px(5.0))
-                                .rounded(px(theme::corner::radius(3.0)))
-                                .bg(theme.border_faint)
-                                .child(
-                                    gpui::div()
-                                        .w(px(56.0 * fraction))
-                                        .h(px(5.0))
-                                        .rounded(px(theme::corner::radius(3.0)))
-                                        .bg(theme.accent),
-                                ),
-                        )
-                        .child(label)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.settings.open = true;
-                            this.settings.tab = crate::settings::SettingsTab::Editor;
-                            cx.notify();
-                        })),
                 )
             })
             .when(self.settings.vim_enabled, |bar| {
@@ -2773,7 +2715,7 @@ impl NotesApp {
                         .tooltip(|window, cx| {
                             Tooltip::text("Vim mode (Settings -> Editor)", window, cx)
                         })
-                        .px(px(3.0))
+                        .px(px(6.0))
                         .text_color(theme.accent)
                         .child(if pending.is_empty() {
                             label.to_string()
@@ -2787,7 +2729,52 @@ impl NotesApp {
                         })),
                 )
             })
+            .child(
+                shell::item(theme, "status-words")
+                    .tooltip(|window, cx| {
+                        Tooltip::text("Word count (Settings → Editor for the goal)", window, cx)
+                    })
+                    .gap(px(4.0))
+                    .px(px(6.0))
+                    .child(
+                        theme
+                            .icon(glyph::Pilcrow)
+                            .size(crate::ui_tokens::icon_12())
+                            .text_color(theme.text_faint),
+                    )
+                    .child(format!("{words}"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.open = true;
+                        this.settings.tab = crate::settings::SettingsTab::Editor;
+                        cx.notify();
+                    })),
+            )
+            .when(goal > 0 && !compact_status, |bar| {
+                // Goal stays as a bare progress bar; its label
+                // moved into the details overflow.
+                let (fraction, _label) = crate::writing::goal_progress(words, goal);
+                bar.child(
+                    gpui::div()
+                        .w(px(40.0))
+                        .h(px(4.0))
+                        .rounded(px(theme::corner::radius(2.0)))
+                        .bg(theme.border_faint)
+                        .child(
+                            gpui::div()
+                                .w(px(40.0 * fraction))
+                                .h(px(4.0))
+                                .rounded(px(theme::corner::radius(2.0)))
+                                .bg(theme.accent),
+                        ),
+                )
+            })
             .when(self.settings.show_editing_mode_status, |bar| {
+                let icon = match view_mode {
+                    crate::reading::ViewMode::Blocks => glyph::LayoutGrid,
+                    crate::reading::ViewMode::LivePreview => glyph::SquarePen,
+                    crate::reading::ViewMode::Source => glyph::Code,
+                    crate::reading::ViewMode::Reading => glyph::BookOpen,
+                };
                 bar.child(
                     shell::item(theme, "status-mode")
                         .tooltip(shell::command_tip(
@@ -2795,14 +2782,162 @@ impl NotesApp {
                             "toggle-reading-view",
                             &self.hotkey_overrides,
                         ))
-                        .px(px(3.0))
-                        .child(view_mode.label())
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .child(
+                            theme
+                                .icon(icon)
+                                .size(crate::ui_tokens::icon_12())
+                                .text_color(theme.text_faint),
+                        )
+                        .child(view_mode.short_label())
                         .on_click(cx.listener(|this, _, _, cx| this.cycle_view_mode(cx))),
                 )
             })
+            .child(self.status_details_overflow(
+                theme, words, chars, backlinks, goal, goal_from_frontmatter, window, cx,
+            ))
             // The single update pill: always present, morphs
             // through available -> updating % -> restart.
             .child(self.update_pill(theme, cx))
             .into_any_element()
+    }
+
+    /// The bottom-right details overflow: secondary counts
+    /// (characters, reading time, backlinks, word goal) behind
+    /// one \u{2026} button, opening upward from the status bar.
+    #[allow(clippy::too_many_arguments)]
+    fn status_details_overflow(
+        &self,
+        theme: &Theme,
+        words: usize,
+        chars: usize,
+        backlinks: usize,
+        goal: u32,
+        goal_from_frontmatter: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let painter = self.painter;
+        let button = ContextMenu::trigger(
+            shell::icon(theme, painter, "status-details", glyph::Ellipsis, false)
+                .id("status-details")
+                .tooltip(|window, cx| {
+                    Tooltip::text(
+                        "Note details — characters, reading time, backlinks, word goal",
+                        window,
+                        cx,
+                    )
+                })
+                .h(px(22.0))
+                .w(px(22.0))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    ContextMenu::toggle(
+                        this,
+                        |this: &mut NotesApp| &mut this.status_menu,
+                        (),
+                        Place::AboveEnd,
+                        |this, _, _cx| {
+                            (
+                                this.status_details_items(
+                                    words,
+                                    chars,
+                                    backlinks,
+                                    goal,
+                                    goal_from_frontmatter,
+                                ),
+                                move |this: &mut NotesApp, path: &[usize], _window, cx| {
+                                    this.handle_status_details(path, cx);
+                                },
+                            )
+                        },
+                        window,
+                        cx,
+                    );
+                })),
+            |this: &mut NotesApp| &mut this.status_menu,
+            (),
+            cx,
+        );
+        gpui::div()
+            .relative()
+            .child(button)
+            .children(self.status_menu.render_for(
+                &(),
+                "status-details-menu",
+                |this: &mut NotesApp| &mut this.status_menu,
+                window,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// Rows for the status details overflow. Index map mirrors
+    /// `handle_status_details`: 0 words, 1 characters,
+    /// 2 reading time (optional), then backlinks, word goal.
+    pub(super) fn status_details_items(
+        &self,
+        words: usize,
+        chars: usize,
+        backlinks: usize,
+        goal: u32,
+        goal_from_frontmatter: bool,
+    ) -> Vec<menu::Item> {
+        let mut items = vec![
+            menu::Item::action(format!("{words} words")).with_icon(glyph::Pilcrow),
+            menu::Item::action(format!("{chars} characters")).with_icon(glyph::Type),
+        ];
+        if let Some(reading) = crate::writing::reading_time(words) {
+            items.push(menu::Item::action(reading).with_icon(glyph::Clock));
+        }
+        items.push(menu::Item::Separator);
+        items.push(
+            menu::Item::action(match backlinks {
+                0 => "No backlinks".to_string(),
+                1 => "1 backlink".to_string(),
+                n => format!("{n} backlinks"),
+            })
+            .with_icon(glyph::Link2),
+        );
+        if goal > 0 {
+            let (_fraction, label) = crate::writing::goal_progress(words, goal);
+            let source = if goal_from_frontmatter {
+                " (from frontmatter)"
+            } else {
+                ""
+            };
+            items
+                .push(menu::Item::action(format!("Goal {label}{source}")).with_icon(glyph::Target));
+        } else {
+            items.push(menu::Item::action("Set a word goal…").with_icon(glyph::Target));
+        }
+        items
+    }
+
+    pub(super) fn handle_status_details(&mut self, path: &[usize], cx: &mut Context<Self>) {
+        // Reading-time row is present only when words > 0; the
+        // backlinks row follows it. Recompute the same way
+        // `status_details_items` built the list.
+        let words = self
+            .status_counts
+            .borrow()
+            .map(|(_, _, words, _)| words)
+            .unwrap_or(0);
+        let backlinks_row = if crate::writing::reading_time(words).is_some() {
+            4
+        } else {
+            3
+        };
+        match path.first().copied() {
+            Some(row) if row == backlinks_row => {
+                self.show_in_right(RightTab::Backlinks, cx);
+            }
+            Some(row) if row > backlinks_row => {
+                self.settings.open = true;
+                self.settings.tab = crate::settings::SettingsTab::Editor;
+                cx.notify();
+            }
+            _ => {}
+        }
     }
 }

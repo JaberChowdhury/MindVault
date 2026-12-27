@@ -66,12 +66,23 @@ impl ViewMode {
     pub(crate) const ALL: [Self; 4] =
         [Self::Blocks, Self::LivePreview, Self::Source, Self::Reading];
 
+    #[cfg(test)]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Blocks => "Block editor",
             Self::LivePreview => "Live preview",
             Self::Source => "Source mode",
             Self::Reading => "Reading view",
+        }
+    }
+
+    /// One-word face name for the status bar chip.
+    pub(crate) fn short_label(self) -> &'static str {
+        match self {
+            Self::Blocks => "Block",
+            Self::LivePreview => "Live",
+            Self::Source => "Source",
+            Self::Reading => "Reading",
         }
     }
 

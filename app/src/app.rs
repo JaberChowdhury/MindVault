@@ -836,6 +836,9 @@ pub struct NotesApp {
     diagram_editor: Option<import_pane::DiagramEditor>,
     explorer_menu: ContextMenu<Self, ExplorerMenu>,
     editor_menu: ContextMenu<Self, ()>,
+    /// Status-bar details overflow (characters / reading time /
+    /// backlinks / word goal live here, not in the bar).
+    status_menu: ContextMenu<Self, ()>,
     /// Breadcrumb segment / history dropdowns, keyed by a slug
     /// naming the segment (`folder:<rel>`, `history:back`, …).
     breadcrumb_menu: ContextMenu<Self, String>,
@@ -2003,6 +2006,7 @@ impl NotesApp {
             diagram_editor: None,
             explorer_menu: ContextMenu::default(),
             editor_menu: ContextMenu::default(),
+            status_menu: ContextMenu::default(),
             breadcrumb_menu: ContextMenu::default(),
             tabs_menu: ContextMenu::default(),
             tab_menu: ContextMenu::default(),
@@ -5210,7 +5214,7 @@ impl Render for NotesApp {
             self.install_global_hosts(cx);
         }
         self.apply_pending_uri(window, cx);
-        // SHOT_MENU=file|export|editor|bottom|folder: open that menu on
+        // SHOT_MENU=file|export|editor|bottom|folder|status: open that menu on
         // first render for the headless shot example (menus need a
         // window, which `new` does not have). In-memory only.
         if !self.shot_menu_done
@@ -5219,6 +5223,20 @@ impl Render for NotesApp {
             self.shot_menu_done = true;
             let viewport = window.viewport_size();
             match mode.as_str() {
+                "status" => {
+                    let items = self.status_details_items(1284, 7312, 3, 2000, false);
+                    self.status_menu.open(
+                        (),
+                        Place::At(Point::new(
+                            viewport.width - px(320.0),
+                            viewport.height - px(40.0),
+                        )),
+                        items,
+                        |this, path, _window, cx| this.handle_status_details(path, cx),
+                        window,
+                        cx,
+                    );
+                }
                 "editor" => {
                     let items = self.editor_menu_items(cx);
                     self.editor_menu.open(
