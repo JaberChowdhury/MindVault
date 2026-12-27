@@ -1003,7 +1003,7 @@ impl NotesApp {
             TextField::new(cx)
                 .with_placeholder("Description — markdown, checklists welcome…")
                 .with_label("Card description")
-                .with_shape(Shape::Rows(5))
+                .with_shape(Shape::Rows(6))
         });
         description_field.update(cx, |field, cx| field.set_content(description, cx));
         let labels_field = cx.new(|cx| {
@@ -5082,6 +5082,18 @@ pub(crate) fn render_modal(
             left = left.child(modal.description.clone());
         }
 
+        left = left
+            .child(group_label(theme, glyph::Tag, "Labels & people"))
+            .child(field_label(theme, "Labels"))
+            .child(modal.labels.clone())
+            .child(field_label(theme, "Assignee · Cover (#hex or image path)"))
+            .child(
+                stack::row()
+                    .gap(px(8.0))
+                    .child(div().flex_1().min_w_0().child(modal.assignee.clone()))
+                    .child(div().flex_1().min_w_0().child(modal.cover.clone())),
+            );
+
         // Priority segmented control.
         let mut priorities = stack::row().flex_wrap().gap(px(6.0));
         for priority in [
@@ -5151,20 +5163,8 @@ pub(crate) fn render_modal(
         }
         right = right.child(field_label(theme, "Due date")).child(due_row);
 
-        right = right
-            .child(group_label(theme, glyph::Tag, "Labels & people"))
-            .child(field_label(theme, "Labels"))
-            .child(modal.labels.clone())
-            .child(field_label(theme, "Assignee · Cover (#hex or image path)"))
-            .child(
-                stack::row()
-                    .gap(px(8.0))
-                    .child(div().flex_1().min_w_0().child(modal.assignee.clone()))
-                    .child(div().flex_1().min_w_0().child(modal.cover.clone())),
-            );
-
         // Colour: palette swatches + custom hex.
-        let mut swatches = stack::row().flex_wrap().items_center().gap(px(8.0));
+        let mut swatches = stack::row().flex_wrap().items_center().gap(px(6.0));
         swatches = swatches.child(
             swatch(
                 theme,
@@ -5206,7 +5206,7 @@ pub(crate) fn render_modal(
                 })),
             );
         }
-        swatches = swatches.child(div().w(px(110.0)).flex_none().child(modal.hex.clone()));
+        swatches = swatches.child(div().w(px(92.0)).flex_none().child(modal.hex.clone()));
         swatches = swatches.child(
             chip(
                 theme,

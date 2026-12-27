@@ -90,6 +90,11 @@ impl ToastQueue {
         self.toasts.retain(|t| t.id != id);
     }
 
+    pub(crate) fn dismiss_progress(&mut self, title: &str) {
+        self.toasts
+            .retain(|t| !(t.kind == ToastKind::Progress && t.title == title));
+    }
+
     /// Drop expired toasts; the hovered one pauses (its timer is
     /// refreshed by the caller while hovered). Returns true when
     /// anything changed.
