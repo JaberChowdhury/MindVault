@@ -157,9 +157,19 @@ enum Inline {
     ImportPath(String),
 }
 
+/// Card-modal tabs (MD: one long ambiguous form → grouped tabs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ModalTab {
+    #[default]
+    Details,
+    Checklist,
+    Schedule,
+}
+
 /// Create/edit card modal state. One shape for both: `card_id`
 /// `None` creates in `column_id`.
 pub(crate) struct CardModal {
+    tab: ModalTab,
     card_id: Option<String>,
     column_id: String,
     title: Entity<TextField>,
@@ -1103,6 +1113,7 @@ impl NotesApp {
         if let Some(pane) = &mut self.todo_pane {
             pane.menu = Menu::None;
             pane.modal = Some(CardModal {
+                tab: ModalTab::Details,
                 card_id,
                 column_id,
                 title: title_field,
@@ -1436,11 +1447,29 @@ fn card_bg(theme: &Theme) -> gpui::Hsla {
 }
 
 fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::Stateful<gpui::Div> {
+    chip_icon(theme, id, None, label, active)
+}
+
+/// Chip with a leading theme icon (MD: view tabs were plain text).
+/// Icon is always `icon_14`, coloured like the label so active /
+/// inactive / glass / dark / light all track the theme.
+fn chip_icon(
+    theme: &Theme,
+    id: SharedString,
+    icon: Option<&'static [u8]>,
+    label: String,
+    active: bool,
+) -> gpui::Stateful<gpui::Div> {
     let hover = theme.element_hover;
+    let fg = if active { theme.text } else { theme.text_muted };
     div()
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(label.clone())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
         .px(px(10.0))
         .py(px(5.0))
         .rounded(px(Theme::control_radius()))
@@ -1465,8 +1494,15 @@ fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::S
                 theme.surface_card
             }
         })
-        .text_color(if active { theme.text } else { theme.text_muted })
+        .text_color(fg)
         .hover(move |style| style.bg(hover))
+        .when_some(icon, |el, icon| {
+            el.child(
+                ui::icons::icon(icon)
+                    .size(crate::ui_tokens::icon_14())
+                    .text_color(fg),
+            )
+        })
         .child(label)
 }
 
@@ -1725,22 +1761,29 @@ fn strip_shell(theme: &Theme) -> gpui::Div {
 }
 
 fn views_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> AnyElement {
-    let mut strip = strip_shell(theme).child(shell::text(
-        TextStyle::Callout,
-        theme.text_muted,
-        "Swimlanes:",
-    ));
-    for (label, value) in [
-        ("None", None),
-        ("Label", Some("label")),
-        ("Priority", Some("priority")),
-        ("Assignee", Some("assignee")),
+    let mut strip = strip_shell(theme)
+        .child(
+            ui::icons::icon(glyph::Rows3)
+                .size(crate::ui_tokens::icon_14())
+                .text_color(theme.text_muted),
+        )
+        .child(shell::text(
+            TextStyle::Callout,
+            theme.text_muted,
+            "Swimlanes:",
+        ));
+    for (label, value, icon) in [
+        ("None", None, glyph::Ban),
+        ("Label", Some("label"), glyph::Tag),
+        ("Priority", Some("priority"), glyph::Flag),
+        ("Assignee", Some("assignee"), glyph::User),
     ] {
         let active = pane.swimlane.as_deref() == value;
         strip = strip.child(
-            chip(
+            chip_icon(
                 theme,
                 SharedString::from(format!("todo-lane-{label}")),
+                Some(icon),
                 label.into(),
                 active,
             )
@@ -1753,7 +1796,13 @@ fn views_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> An
             })),
         );
     }
-    strip = strip.child(shell::text(TextStyle::Callout, theme.text_muted, "Due:"));
+    strip = strip
+        .child(
+            ui::icons::icon(glyph::CalendarClock)
+                .size(crate::ui_tokens::icon_14())
+                .text_color(theme.text_muted),
+        )
+        .child(shell::text(TextStyle::Callout, theme.text_muted, "Due:"));
     for (label, value) in [
         ("All", None),
         ("Overdue", Some("overdue")),
@@ -1763,9 +1812,10 @@ fn views_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> An
     ] {
         let active = pane.due_filter.as_deref() == value;
         strip = strip.child(
-            chip(
+            chip_icon(
                 theme,
                 SharedString::from(format!("todo-due-{label}")),
+                Some(glyph::CalendarClock),
                 label.into(),
                 active,
             )
@@ -1792,9 +1842,10 @@ fn views_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> An
             let active = pane.label_filter.as_deref() == Some(label.as_str());
             let value = label.clone();
             strip = strip.child(
-                chip(
+                chip_icon(
                     theme,
                     SharedString::from(format!("todo-label-{label}")),
+                    Some(glyph::Tag),
                     format!("#{label}"),
                     active,
                 )
@@ -1815,9 +1866,10 @@ fn views_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> An
         for view in &board.saved_views {
             let view = view.clone();
             strip = strip.child(
-                chip(
+                chip_icon(
                     theme,
                     SharedString::from(format!("todo-saved-{}", view.name)),
+                    Some(glyph::Bookmark),
                     view.name.clone(),
                     false,
                 )
@@ -1840,15 +1892,22 @@ fn views_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> An
         strip = strip
             .child(div().w(px(180.0)).child(pane.field.clone()))
             .child(
-                chip(theme, "todo-save-view-go".into(), "Save view".into(), true)
-                    .on_click(cx.listener(|this, _, _, cx| this.todo_commit_inline(cx))),
+                chip_icon(
+                    theme,
+                    "todo-save-view-go".into(),
+                    Some(glyph::BookmarkPlus),
+                    "Save view".into(),
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.todo_commit_inline(cx))),
             );
     } else {
         strip = strip.child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-save-view".into(),
-                "+ Save current view".into(),
+                Some(glyph::BookmarkPlus),
+                "Save current view".into(),
                 false,
             )
             .on_click(
@@ -2503,9 +2562,10 @@ pub(crate) fn render(
         .child(shell::spacer())
         .child(div().w(px(200.0)).flex_none().child(pane.filter.clone()))
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-sort".into(),
+                Some(glyph::ArrowUpNarrowWide),
                 format!("Sort: {}", pane.sort.label()),
                 pane.menu == Menu::Sort,
             )
@@ -2521,9 +2581,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-archived".into(),
+                Some(glyph::Eye),
                 format!("Show archived ({archived_count})"),
                 pane.show_archived,
             )
@@ -2536,9 +2597,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-view-board".into(),
+                Some(glyph::SquareKanban),
                 "Board".into(),
                 pane.view == BoardView::Board,
             )
@@ -2550,9 +2612,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-view-cal".into(),
+                Some(glyph::CalendarDays),
                 "Calendar".into(),
                 pane.view == BoardView::Calendar,
             )
@@ -2564,9 +2627,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-view-timeline".into(),
+                Some(glyph::ChartGantt),
                 "Timeline".into(),
                 pane.view == BoardView::Timeline,
             )
@@ -2578,9 +2642,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-view-archive".into(),
+                Some(glyph::Archive),
                 format!("Archive ({archived_count})"),
                 pane.view == BoardView::Archive,
             )
@@ -2592,9 +2657,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-views".into(),
+                Some(glyph::Layers),
                 "Views".into(),
                 pane.menu == Menu::Views,
             )
@@ -2610,9 +2676,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-style".into(),
+                Some(glyph::Palette),
                 "Style".into(),
                 pane.menu == Menu::BoardStyle,
             )
@@ -2628,9 +2695,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-templates".into(),
+                Some(glyph::LayoutTemplate),
                 "Templates".into(),
                 pane.menu == Menu::Templates,
             )
@@ -2646,9 +2714,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-undo".into(),
+                Some(glyph::Undo2),
                 format!("Undo ({})", pane.undo_stack.len()),
                 false,
             )
@@ -2663,9 +2732,10 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-export".into(),
+                Some(glyph::FileDown),
                 "Export".to_string(),
                 pane.menu == Menu::Export,
             )
@@ -2681,10 +2751,11 @@ pub(crate) fn render(
             })),
         )
         .child(
-            chip(
+            chip_icon(
                 theme,
                 "todo-add-column".into(),
-                "+ Column".to_string(),
+                Some(glyph::Columns3),
+                "Column".to_string(),
                 false,
             )
             .on_click(
@@ -4629,6 +4700,31 @@ fn field_label(theme: &Theme, label: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// Group heading inside a modal tab card: icon + label.
+fn group_label(theme: &Theme, icon: &'static [u8], label: &str) -> AnyElement {
+    stack::row()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            ui::icons::icon(icon)
+                .size(crate::ui_tokens::icon_14())
+                .text_color(theme.text_muted),
+        )
+        .child(field_label(theme, label))
+        .into_any_element()
+}
+
+/// One grouped card holding a modal tab's inputs.
+fn modal_group(theme: &Theme, content: gpui::Div) -> gpui::Div {
+    div()
+        .rounded(px(Theme::panel_radius()))
+        .border_1()
+        .border_color(theme.border_faint)
+        .bg(card_bg(theme))
+        .p(px(16.0))
+        .child(content)
+}
+
 /// The create/edit card modal: `modal.rs` shell (topbar + glass
 /// plate card) over an occluding scrim, mounted by the app frame like
 /// the task dialog. Description is markdown source with a rendered
@@ -4780,299 +4876,398 @@ pub(crate) fn render_modal(
             .into_any_element();
     }
 
+    // Tab bar: Details / Checklist / Schedule & Links, icon + label.
+    let subtask_text = modal.subtasks.read(cx).content().to_string();
+    let subtask_total = subtask_text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .count();
+    let subtask_done = subtask_text
+        .lines()
+        .filter(|l| l.trim_start().starts_with("[x]") || l.trim_start().starts_with("[X]"))
+        .count();
+    let mut tab_bar = stack::row().flex_wrap().gap(px(6.0));
+    for (tab, icon, label) in [
+        (ModalTab::Details, glyph::SquarePen, "Details".to_string()),
+        (
+            ModalTab::Checklist,
+            glyph::ListChecks,
+            if subtask_total > 0 {
+                format!("Checklist ({subtask_done}/{subtask_total})")
+            } else {
+                "Checklist".to_string()
+            },
+        ),
+        (
+            ModalTab::Schedule,
+            glyph::CalendarClock,
+            "Schedule & Links".to_string(),
+        ),
+    ] {
+        tab_bar = tab_bar.child(
+            chip_icon(
+                theme,
+                SharedString::from(format!("todo-modal-tab-{label}")),
+                Some(icon),
+                label,
+                modal.tab == tab,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(modal) = &mut pane.modal
+                {
+                    modal.tab = tab;
+                }
+                cx.notify();
+            })),
+        );
+    }
     let mut body = stack::column()
         .id("todo-modal-body")
         .gap(px(12.0))
         .p(px(20.0))
         .overflow_y_scroll()
-        .child(field_label(theme, "Title"))
-        .child(modal.title.clone());
+        .child(tab_bar);
+    let mut content = stack::column().gap(px(12.0));
+    if modal.tab == ModalTab::Details {
+        content = content
+            .child(group_label(theme, glyph::SquarePen, "Card"))
+            .child(field_label(theme, "Title"))
+            .child(modal.title.clone());
 
-    // Description: source / preview toggle.
-    body = body.child(
-        stack::row()
-            .items_center()
-            .gap(px(8.0))
-            .child(field_label(theme, "Description (markdown)"))
-            .child(shell::spacer())
-            .child(
-                chip(
-                    theme,
-                    "todo-modal-source".into(),
-                    "Source".into(),
-                    !modal.preview,
+        // Description: source / preview toggle.
+        content = content.child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .child(field_label(theme, "Description (markdown)"))
+                .child(shell::spacer())
+                .child(
+                    chip(
+                        theme,
+                        "todo-modal-source".into(),
+                        "Source".into(),
+                        !modal.preview,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane
+                            && let Some(modal) = &mut pane.modal
+                        {
+                            modal.preview = false;
+                        }
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(pane) = &mut this.todo_pane
-                        && let Some(modal) = &mut pane.modal
-                    {
-                        modal.preview = false;
-                    }
-                    cx.notify();
-                })),
-            )
-            .child(
-                chip(
-                    theme,
-                    "todo-modal-preview".into(),
-                    "Preview".into(),
-                    modal.preview,
+                .child(
+                    chip(
+                        theme,
+                        "todo-modal-preview".into(),
+                        "Preview".into(),
+                        modal.preview,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane
+                            && let Some(modal) = &mut pane.modal
+                        {
+                            modal.preview = true;
+                        }
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(pane) = &mut this.todo_pane
-                        && let Some(modal) = &mut pane.modal
-                    {
-                        modal.preview = true;
-                    }
-                    cx.notify();
-                })),
-            )
-            .child(
-                modal_button(
-                    theme,
-                    "todo-modal-open-big".into(),
-                    "Open big".into(),
-                    ModalButton::Secondary,
+                .child(
+                    modal_button(
+                        theme,
+                        "todo-modal-open-big".into(),
+                        "Open big".into(),
+                        ModalButton::Secondary,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane
+                            && let Some(modal) = &mut pane.modal
+                        {
+                            modal.big_desc = true;
+                            modal.preview = true;
+                        }
+                        cx.notify();
+                    })),
+                ),
+        );
+        if modal.preview {
+            let source = modal.description.read(cx).content().to_string();
+            let preview = if source.trim().is_empty() {
+                shell::hint(theme, "Nothing to preview yet.").into_any_element()
+            } else {
+                let doc = markdown::parse(&source);
+                let base = pane.path.parent().map(Path::to_path_buf);
+                markdown::render_with(
+                    &doc,
+                    markdown::Editing {
+                        caption: markdown::Caption::Hidden,
+                        copy: markdown::CopyButton::Hidden,
+                        toggle: None,
+                        table_controls: false,
+                        fence: None,
+                        base: base.as_deref(),
+                        ..markdown::Editing::default()
+                    },
+                    window,
+                    cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(pane) = &mut this.todo_pane
-                        && let Some(modal) = &mut pane.modal
-                    {
-                        modal.big_desc = true;
-                        modal.preview = true;
-                    }
-                    cx.notify();
-                })),
-            ),
-    );
-    if modal.preview {
-        let source = modal.description.read(cx).content().to_string();
-        let preview = if source.trim().is_empty() {
-            shell::hint(theme, "Nothing to preview yet.").into_any_element()
+            };
+            content = content.child(
+                div()
+                    .id("todo-modal-preview-body")
+                    .min_h(px(120.0))
+                    .max_h(px(260.0))
+                    .overflow_y_scroll()
+                    .rounded(px(Theme::panel_radius()))
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .bg(column_bg(theme))
+                    .p(px(14.0))
+                    .child(preview),
+            );
         } else {
-            let doc = markdown::parse(&source);
-            let base = pane.path.parent().map(Path::to_path_buf);
-            markdown::render_with(
-                &doc,
-                markdown::Editing {
-                    caption: markdown::Caption::Hidden,
-                    copy: markdown::CopyButton::Hidden,
-                    toggle: None,
-                    table_controls: false,
-                    fence: None,
-                    base: base.as_deref(),
-                    ..markdown::Editing::default()
-                },
-                window,
-                cx,
-            )
-        };
-        body = body.child(
-            div()
-                .id("todo-modal-preview-body")
-                .min_h(px(120.0))
-                .max_h(px(260.0))
-                .overflow_y_scroll()
-                .rounded(px(Theme::panel_radius()))
-                .border_1()
-                .border_color(theme.border_faint)
-                .bg(column_bg(theme))
-                .p(px(14.0))
-                .child(preview),
-        );
-    } else {
-        body = body.child(modal.description.clone());
-    }
+            content = content.child(modal.description.clone());
+        }
 
-    // Priority segmented control.
-    let mut priorities = stack::row().flex_wrap().gap(px(6.0));
-    for priority in [
-        Priority::None,
-        Priority::Low,
-        Priority::Medium,
-        Priority::High,
-        Priority::Urgent,
-    ] {
-        priorities = priorities.child(
-            chip(
-                theme,
-                SharedString::from(format!("todo-modal-priority-{}", priority.as_str())),
-                priority.label().to_string(),
-                modal.priority == priority,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(pane) = &mut this.todo_pane
-                    && let Some(modal) = &mut pane.modal
-                {
-                    modal.priority = priority;
-                }
-                cx.notify();
-            })),
-        );
-    }
-    body = body.child(field_label(theme, "Priority")).child(priorities);
-
-    // Due: picker + validated text + quick chips.
-    let today = chrono::Local::now().date_naive();
-    let quick: [(&str, Option<chrono::NaiveDate>); 4] = [
-        ("Today", Some(today)),
-        ("Tomorrow", today.succ_opt()),
-        ("Next week", today.checked_add_days(chrono::Days::new(7))),
-        ("None", None),
-    ];
-    let mut due_row = stack::row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(modal.due_picker.clone())
-        .child(div().w(px(130.0)).flex_none().child(modal.due_text.clone()));
-    for (label, date) in quick {
-        due_row = due_row.child(
-            chip(
-                theme,
-                SharedString::from(format!("todo-modal-due-{label}")),
-                label.to_string(),
-                false,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let text = date
-                    .map(|date| date.format("%Y-%m-%d").to_string())
-                    .unwrap_or_default();
-                if let Some(pane) = &this.todo_pane
-                    && let Some(modal) = &pane.modal
-                {
-                    let field = modal.due_text.clone();
-                    field.update(cx, |field, cx| field.set_content(text, cx));
-                }
-                cx.notify();
-            })),
-        );
-    }
-    body = body.child(field_label(theme, "Due date")).child(due_row);
-
-    body = body
-        .child(field_label(theme, "Labels"))
-        .child(modal.labels.clone())
-        .child(field_label(theme, "Assignee · Cover (#hex or image path)"))
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .child(div().flex_1().min_w_0().child(modal.assignee.clone()))
-                .child(div().flex_1().min_w_0().child(modal.cover.clone())),
-        )
-        .child(field_label(theme, "Subtasks (one per line, [x] done)"))
-        .child(modal.subtasks.clone())
-        .child(field_label(
-            theme,
-            "Start · Recurrence · Estimate (min) · Linked note",
-        ))
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .child(div().flex_1().min_w_0().child(modal.start_text.clone()))
-                .child(div().flex_1().min_w_0().child(modal.recurrence.clone()))
-                .child(div().w(px(90.0)).flex_none().child(modal.estimate.clone()))
-                .child(div().flex_1().min_w_0().child(modal.note_link.clone())),
-        );
-
-    // Colour: palette swatches + custom hex.
-    let mut swatches = stack::row().flex_wrap().items_center().gap(px(8.0));
-    swatches = swatches.child(
-        swatch(
-            theme,
-            "todo-modal-color-none".into(),
-            None,
-            modal.color.is_none(),
-            "No colour",
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Some(pane) = &mut this.todo_pane
-                && let Some(modal) = &mut pane.modal
-            {
-                modal.color = None;
-                let field = modal.hex.clone();
-                field.update(cx, |field, cx| field.set_content("", cx));
-            }
-            cx.notify();
-        })),
-    );
-    for (name, hex) in PALETTE {
-        swatches = swatches.child(
-            swatch(
-                theme,
-                SharedString::from(format!("todo-modal-color-{name}")),
-                Some(hex),
-                modal.color.as_deref() == Some(*hex),
-                name,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(pane) = &mut this.todo_pane
-                    && let Some(modal) = &mut pane.modal
-                {
-                    modal.color = Some((*hex).to_string());
-                    let field = modal.hex.clone();
-                    let hex = (*hex).to_string();
-                    field.update(cx, |field, cx| field.set_content(hex, cx));
-                }
-                cx.notify();
-            })),
-        );
-    }
-    swatches = swatches.child(div().w(px(110.0)).flex_none().child(modal.hex.clone()));
-    swatches = swatches.child(
-        chip(
-            theme,
-            "todo-modal-color-custom".into(),
-            "Custom…".into(),
-            modal.color_open,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Some(pane) = &mut this.todo_pane
-                && let Some(modal) = &mut pane.modal
-            {
-                modal.color_open = !modal.color_open;
-            }
-            cx.notify();
-        })),
-    );
-    body = body.child(field_label(theme, "Colour")).child(swatches);
-    if modal.color_open {
-        body = body.child(
-            div()
-                .w(px(320.0))
-                .p(px(12.0))
-                .rounded(px(Theme::panel_radius()))
-                .border_1()
-                .border_color(theme.border_faint)
-                .bg(column_bg(theme))
-                .child(modal.color_picker.clone()),
-        );
-    }
-
-    // Column select.
-    if let Some(board) = board {
-        let mut columns = stack::row().flex_wrap().gap(px(6.0));
-        for column in &board.columns {
-            let column_id = column.id.clone();
-            columns = columns.child(
+        // Priority segmented control.
+        let mut priorities = stack::row().flex_wrap().gap(px(6.0));
+        for priority in [
+            Priority::None,
+            Priority::Low,
+            Priority::Medium,
+            Priority::High,
+            Priority::Urgent,
+        ] {
+            priorities = priorities.child(
                 chip(
                     theme,
-                    SharedString::from(format!("todo-modal-col-{}", column.id)),
-                    column.title.clone(),
-                    modal.column_id == column.id,
+                    SharedString::from(format!("todo-modal-priority-{}", priority.as_str())),
+                    priority.label().to_string(),
+                    modal.priority == priority,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(modal) = &mut pane.modal
                     {
-                        modal.column_id = column_id.clone();
+                        modal.priority = priority;
                     }
                     cx.notify();
                 })),
             );
         }
-        body = body.child(field_label(theme, "Column")).child(columns);
+        content = content
+            .child(group_label(theme, glyph::Flag, "Planning"))
+            .child(field_label(theme, "Priority"))
+            .child(priorities);
+
+        // Due: picker + validated text + quick chips.
+        let today = chrono::Local::now().date_naive();
+        let quick: [(&str, Option<chrono::NaiveDate>); 4] = [
+            ("Today", Some(today)),
+            ("Tomorrow", today.succ_opt()),
+            ("Next week", today.checked_add_days(chrono::Days::new(7))),
+            ("None", None),
+        ];
+        let mut due_row = stack::row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(modal.due_picker.clone())
+            .child(div().w(px(130.0)).flex_none().child(modal.due_text.clone()));
+        for (label, date) in quick {
+            due_row = due_row.child(
+                chip(
+                    theme,
+                    SharedString::from(format!("todo-modal-due-{label}")),
+                    label.to_string(),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let text = date
+                        .map(|date| date.format("%Y-%m-%d").to_string())
+                        .unwrap_or_default();
+                    if let Some(pane) = &this.todo_pane
+                        && let Some(modal) = &pane.modal
+                    {
+                        let field = modal.due_text.clone();
+                        field.update(cx, |field, cx| field.set_content(text, cx));
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        content = content.child(field_label(theme, "Due date")).child(due_row);
+
+        content = content
+            .child(group_label(theme, glyph::Tag, "Labels & people"))
+            .child(field_label(theme, "Labels"))
+            .child(modal.labels.clone())
+            .child(field_label(theme, "Assignee · Cover (#hex or image path)"))
+            .child(
+                stack::row()
+                    .gap(px(8.0))
+                    .child(div().flex_1().min_w_0().child(modal.assignee.clone()))
+                    .child(div().flex_1().min_w_0().child(modal.cover.clone())),
+            );
+
+        // Colour: palette swatches + custom hex.
+        let mut swatches = stack::row().flex_wrap().items_center().gap(px(8.0));
+        swatches = swatches.child(
+            swatch(
+                theme,
+                "todo-modal-color-none".into(),
+                None,
+                modal.color.is_none(),
+                "No colour",
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(modal) = &mut pane.modal
+                {
+                    modal.color = None;
+                    let field = modal.hex.clone();
+                    field.update(cx, |field, cx| field.set_content("", cx));
+                }
+                cx.notify();
+            })),
+        );
+        for (name, hex) in PALETTE {
+            swatches = swatches.child(
+                swatch(
+                    theme,
+                    SharedString::from(format!("todo-modal-color-{name}")),
+                    Some(hex),
+                    modal.color.as_deref() == Some(*hex),
+                    name,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(pane) = &mut this.todo_pane
+                        && let Some(modal) = &mut pane.modal
+                    {
+                        modal.color = Some((*hex).to_string());
+                        let field = modal.hex.clone();
+                        let hex = (*hex).to_string();
+                        field.update(cx, |field, cx| field.set_content(hex, cx));
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        swatches = swatches.child(div().w(px(110.0)).flex_none().child(modal.hex.clone()));
+        swatches = swatches.child(
+            chip(
+                theme,
+                "todo-modal-color-custom".into(),
+                "Custom…".into(),
+                modal.color_open,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pane) = &mut this.todo_pane
+                    && let Some(modal) = &mut pane.modal
+                {
+                    modal.color_open = !modal.color_open;
+                }
+                cx.notify();
+            })),
+        );
+        content = content
+            .child(group_label(theme, glyph::Palette, "Appearance & column"))
+            .child(field_label(theme, "Colour"))
+            .child(swatches);
+        if modal.color_open {
+            content = content.child(
+                div()
+                    .w(px(320.0))
+                    .p(px(12.0))
+                    .rounded(px(Theme::panel_radius()))
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .bg(column_bg(theme))
+                    .child(modal.color_picker.clone()),
+            );
+        }
+
+        // Column select.
+        if let Some(board) = board {
+            let mut columns = stack::row().flex_wrap().gap(px(6.0));
+            for column in &board.columns {
+                let column_id = column.id.clone();
+                columns = columns.child(
+                    chip(
+                        theme,
+                        SharedString::from(format!("todo-modal-col-{}", column.id)),
+                        column.title.clone(),
+                        modal.column_id == column.id,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane
+                            && let Some(modal) = &mut pane.modal
+                        {
+                            modal.column_id = column_id.clone();
+                        }
+                        cx.notify();
+                    })),
+                );
+            }
+            content = content.child(field_label(theme, "Column")).child(columns);
+        }
     }
+    if modal.tab == ModalTab::Checklist {
+        content = content
+            .child(group_label(
+                theme,
+                glyph::ListChecks,
+                "Checklist / subtasks",
+            ))
+            .child(shell::hint(
+                theme,
+                "One subtask per line. Prefix [x] when done — progress shows on the card.",
+            ))
+            .child(modal.subtasks.clone());
+    }
+    if modal.tab == ModalTab::Schedule {
+        content = content
+            .child(group_label(theme, glyph::CalendarClock, "Schedule"))
+            .child(field_label(theme, "Start date"))
+            .child(modal.start_text.clone())
+            .child(field_label(theme, "Recurrence"))
+            .child(modal.recurrence.clone())
+            .child(field_label(theme, "Estimate (minutes)"))
+            .child(modal.estimate.clone())
+            .child(group_label(theme, glyph::Link, "Links & dependencies"))
+            .child(field_label(theme, "Linked note"))
+            .child(modal.note_link.clone());
+        if let (Some(board), Some(card_id)) = (board, modal.card_id.as_deref())
+            && let Some(card) = board.cards.iter().find(|c| c.id == card_id)
+        {
+            let blockers: Vec<String> = card
+                .blocked_by
+                .iter()
+                .filter_map(|id| board.cards.iter().find(|c| &c.id == id))
+                .map(|c| c.title.clone())
+                .collect();
+            content = content.child(shell::hint(
+                theme,
+                if blockers.is_empty() {
+                    "Blocked by: nothing (set from the card menu)".to_string()
+                } else {
+                    format!("Blocked by: {}", blockers.join(", "))
+                },
+            ));
+            if card.tracked_seconds > 0 || card.timer_started.is_some() {
+                content = content.child(shell::hint(
+                    theme,
+                    format!(
+                        "Time tracked: {}",
+                        todo_v2::format_duration(card.tracked_seconds)
+                    ),
+                ));
+            }
+        }
+    }
+    body = body.child(modal_group(theme, content));
 
     if let Some(error) = &modal.error {
         body = body.child(
@@ -5219,6 +5414,8 @@ impl NotesApp {
         }
         self.open_todo_path(path, cx);
         if (mode == "modal"
+            || mode == "modal-checklist"
+            || mode == "modal-schedule"
             || mode == "modal-color"
             || mode == "big-desc"
             || mode == "big-desc-stick")
@@ -5236,6 +5433,16 @@ impl NotesApp {
                 && let Some(modal) = &mut pane.modal
             {
                 modal.color_open = true;
+            }
+            if (mode == "modal-checklist" || mode == "modal-schedule")
+                && let Some(pane) = &mut self.todo_pane
+                && let Some(modal) = &mut pane.modal
+            {
+                modal.tab = if mode == "modal-checklist" {
+                    ModalTab::Checklist
+                } else {
+                    ModalTab::Schedule
+                };
             }
             if (mode == "big-desc" || mode == "big-desc-stick")
                 && let Some(pane) = &mut self.todo_pane
