@@ -34,8 +34,9 @@ pub const QUEUE_FILE: &str = "link-queue.json";
 /// Retry backoff per attempt (seconds); the last value repeats.
 pub const BACKOFF_SECS: &[u64] = &[60, 300, 900, 3600];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
+    #[default]
     Unread,
     Read,
     Archived,
@@ -91,12 +92,6 @@ pub struct LinkNote {
     pub fetch_error: Option<String>,
 }
 
-impl Default for Status {
-    fn default() -> Self {
-        Status::Unread
-    }
-}
-
 // ---- URL normalization / dedupe -------------------------------------------
 
 const TRACKING_PARAMS: &[&str] = &[
@@ -115,8 +110,10 @@ pub fn normalize_url(raw: &str) -> String {
     let scheme = parsed.scheme.to_ascii_lowercase();
     let host = parsed.host.to_ascii_lowercase();
     let port = if parsed.explicit_port
-        && !matches!((scheme.as_str(), parsed.port), ("https", 443) | ("http", 80))
-    {
+        && !matches!(
+            (scheme.as_str(), parsed.port),
+            ("https", 443) | ("http", 80)
+        ) {
         format!(":{}", parsed.port)
     } else {
         String::new()
@@ -189,7 +186,10 @@ pub fn host_of(url: &str) -> String {
 // ---- note rendering / parsing ------------------------------------------------
 
 fn yaml(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "'").replace('\n', " ")
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "'")
+        .replace('\n', " ")
 }
 
 pub fn render_note(note: &LinkNote) -> String {
@@ -249,12 +249,12 @@ pub fn frontmatter_field(contents: &str, key: &str) -> Option<String> {
         if line.trim() == "---" {
             break;
         }
-        if let Some((name, value)) = line.split_once(':')
-            && name.trim() == key
-        {
-            let value = value.trim().trim_matches('"').trim().to_string();
-            if !value.is_empty() {
-                return Some(value);
+        if let Some((name, value)) = line.split_once(':') {
+            if name.trim() == key {
+                let value = value.trim().trim_matches('"').trim().to_string();
+                if !value.is_empty() {
+                    return Some(value);
+                }
             }
         }
     }
@@ -415,8 +415,8 @@ pub fn write_note(
 pub fn update_status(vault: &Path, path: &Path, status: Status) -> Result<(), String> {
     let contents =
         std::fs::read_to_string(path).map_err(|error| format!("Could not read link: {error}"))?;
-    let updated = set_status(&contents, status)
-        .ok_or_else(|| "Link note has no frontmatter".to_string())?;
+    let updated =
+        set_status(&contents, status).ok_or_else(|| "Link note has no frontmatter".to_string())?;
     std::fs::write(path, updated).map_err(|error| format!("Could not update link: {error}"))?;
     write_index(vault)?;
     Ok(())
@@ -653,10 +653,7 @@ mod tests {
     use super::*;
 
     fn temp_vault(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mv-feat-links-{name}-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("mv-feat-links-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -748,7 +745,15 @@ mod tests {
     fn queue_persists_dedupes_and_backs_off() {
         let vault = temp_vault("queue");
         assert!(enqueue(&vault, "https://example.com/a", "2026-12-27", 100).unwrap());
-        assert!(!enqueue(&vault, "https://example.com/a?utm_source=y", "2026-12-27", 100).unwrap());
+        assert!(
+            !enqueue(
+                &vault,
+                "https://example.com/a?utm_source=y",
+                "2026-12-27",
+                100
+            )
+            .unwrap()
+        );
         let queue = load_queue(&vault);
         assert_eq!(queue.entries.len(), 1);
         assert_eq!(queue.entries[0].next_retry_unix, 100);

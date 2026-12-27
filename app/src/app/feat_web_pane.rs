@@ -129,7 +129,7 @@ impl NotesApp {
         // when it already holds a URL.
         let seed = cx
             .read_from_clipboard()
-            .and_then(|item| item.text().map(str::to_string))
+            .and_then(|item| item.text().as_deref().map(str::to_string))
             .filter(|text| feat_clipper::validate_url(text.trim()).is_ok())
             .unwrap_or_default();
         self.open_feat_web(FeatWebKind::LinkBucket, seed.trim(), Some(window), cx);
@@ -302,7 +302,7 @@ impl NotesApp {
         if let Some(existing) = feat_links::find_duplicate(&vault, &url) {
             self.feat_web = None;
             self.show_notice(format!("Already in your link bucket: {}", existing.title), cx);
-            self.open_path(&existing.path.clone(), cx);
+            self.open_path(&existing.path, cx);
             return;
         }
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();

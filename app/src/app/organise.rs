@@ -365,7 +365,7 @@ impl NotesApp {
         (!parts.is_empty()).then(|| parts.join("; "))
     }
 
-    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(super) fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         match self.note_index_for_path(path) {
             Some(note) => self.show(note, cx),
             None => self.show_notice(

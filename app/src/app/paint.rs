@@ -1414,11 +1414,13 @@ impl NotesApp {
                                         false,
                                     )
                                     .id("save-link-top")
-                                    .tooltip(shell::command_tip(
-                                        "Save link to bucket",
-                                        "save-link",
-                                        &self.hotkey_overrides,
-                                    )),
+                                    .tooltip(
+                                        shell::command_tip(
+                                            "Save link to bucket",
+                                            "save-link",
+                                            &self.hotkey_overrides,
+                                        ),
+                                    ),
                                     cx,
                                     |this, window, cx| this.open_link_bucket(window, cx),
                                 ),
