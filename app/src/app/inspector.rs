@@ -216,6 +216,12 @@ impl NotesApp {
     ) {
         use crate::local_ai;
 
+        // Safe mode: no embedding sync/cloning at all (v0.0.11
+        // crash-hardening; see `crate::suggest::safe_mode`).
+        if crate::suggest::safe_mode() {
+            return (Vec::new(), 0, None);
+        }
+
         // Fingerprint: index revision (saved notes), note identity,
         // and the exact live buffers the index has not seen — the
         // same contract as the Links/Tags caches.
@@ -257,6 +263,16 @@ impl NotesApp {
             }
             let mut inputs: Vec<local_ai::SyncDoc> = Vec::with_capacity(self.notes.len());
             let mut key_to_note = HashMap::new();
+            // Clone caps (v0.0.11 crash-hardening): this sync runs
+            // on the UI thread at paint time. Per-body cap matches
+            // the embedder's own truncation, so embeddings are
+            // unchanged; the total cap bounds one sync's cloned
+            // bytes — deferred docs keep their old/absent row and
+            // are picked up by a later sync.
+            const MAX_RELATED_BODY_BYTES: usize = 256 * 1024;
+            const MAX_RELATED_CLONE_BYTES: usize = 64 * 1024 * 1024;
+            let mut cloned_bytes = 0usize;
+            let mut deferred = 0usize;
             for (at, entry) in self.notes.iter().enumerate() {
                 let key = self.local_ai_key(at);
                 key_to_note.insert(key.clone(), at);
@@ -271,15 +287,39 @@ impl NotesApp {
                 } else {
                     &entry.source
                 };
+                let body = if body.len() > MAX_RELATED_BODY_BYTES {
+                    let mut end = MAX_RELATED_BODY_BYTES;
+                    while end > 0 && !body.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    &body[..end]
+                } else {
+                    body
+                };
                 let hash = local_ai::input_hash(&entry.title, body);
                 // Clone the body only when it actually changed.
                 let changed = cache.index.hash_of(&key) != Some(hash);
+                let body = if changed && cloned_bytes + body.len() <= MAX_RELATED_CLONE_BYTES {
+                    cloned_bytes += body.len();
+                    Some(body.to_string())
+                } else {
+                    if changed {
+                        deferred += 1;
+                    }
+                    None
+                };
                 inputs.push(local_ai::SyncDoc {
                     key,
                     title: entry.title.clone(),
                     hash,
-                    body: changed.then(|| body.to_string()),
+                    body,
                 });
+            }
+            if deferred > 0 {
+                crate::diagnostics::warn(
+                    "related-notes sync deferred docs past clone cap",
+                    &format!("{deferred} docs deferred, {cloned_bytes} bytes cloned"),
+                );
             }
             let stats = cache.index.sync_hashed(&inputs);
             cache.key_to_note = key_to_note;
