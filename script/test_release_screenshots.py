@@ -103,7 +103,7 @@ class DryRunAndRewrites(unittest.TestCase):
             self.assertIn("hero-light.webp", proc.stdout)
             self.assertFalse(out.exists())
 
-    def test_next_tag_bumps_current(self):
+    def test_stable_tag_never_bumps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "web/src").mkdir(parents=True)
@@ -111,14 +111,14 @@ class DryRunAndRewrites(unittest.TestCase):
                 "export const IMG = 'https://github.com/JaberChowdhury/"
                 "MindVault/releases/download/website-assets-v2';\n")
             self.assertEqual(rs.current_tag(root), "website-assets-v2")
-            self.assertEqual(rs.next_tag(root), "website-assets-v3")
+            self.assertEqual(rs.next_tag(root), "website-assets")  # stable, never bumps
 
     def test_rewrite_data_ts_and_readme(self):
         data = ("// (website-assets-v2), off git.\n"
                 "export const IMG = 'https://github.com/JaberChowdhury/"
                 "MindVault/releases/download/website-assets-v2';\n")
-        new = rs.rewrite_data_ts(data, rs.DEFAULT_REPO, "website-assets-v3")
-        self.assertIn("download/website-assets-v3'", new)
+        new = rs.rewrite_data_ts(data, rs.DEFAULT_REPO, "website-assets")
+        self.assertIn("download/website-assets'", new)
         self.assertNotIn("website-assets-v2", new)
 
         readme = (
@@ -132,10 +132,10 @@ class DryRunAndRewrites(unittest.TestCase):
             "releases/download/website-assets-v2/graph.webp) | x |\n\n"
             "More on the [website](https://example.invalid).\n")
         new = rs.rewrite_readme(readme, rs.DEFAULT_REPO,
-                                "website-assets-v3")
-        self.assertIn("website-assets-v3/hero-dark.webp", new)
-        self.assertIn("website-assets-v3/todo-board-dark.webp", new)
-        self.assertIn("website-assets-v3/pdf-export-dark.webp", new)
+                                "website-assets")
+        self.assertIn("website-assets/hero-dark.webp", new)
+        self.assertIn("website-assets/todo-board-dark.webp", new)
+        self.assertIn("website-assets/pdf-export-dark.webp", new)
         # No stale tag, no uncaptured gallery assets, tail preserved.
         self.assertNotIn("website-assets-v2", new)
         self.assertNotIn("graph.webp", new)
@@ -153,14 +153,14 @@ class DryRunAndRewrites(unittest.TestCase):
                 "github.com/JaberChowdhury/MindVault/releases/download/"
                 "website-assets-v2/editor.webp)\n\n## Screenshots\n\n"
                 "old table\n\nMore on the [website](x).\n")
-            changed = rs.update_manifest(root, "website-assets-v3",
+            changed = rs.update_manifest(root, "website-assets",
                                          rs.DEFAULT_REPO, {"pairs": {}})
             self.assertEqual(len(changed), 3)
             shots = json.loads(
                 (root / "web/src/data/screenshots.json").read_text())
-            self.assertEqual(shots["tag"], "website-assets-v3")
+            self.assertEqual(shots["tag"], "website-assets")
             self.assertIn("hero", shots["pairs"])
-            self.assertIn("website-assets-v3",
+            self.assertIn("download/website-assets/",
                           (root / "README.md").read_text())
 
 

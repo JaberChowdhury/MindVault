@@ -154,7 +154,35 @@ const links = [
     });
     dlg.addEventListener('close', () => opener?.focus?.());
   };
-  const bindAll = () => { bindMenu(); bindReveal(); bindCopy(); bindImages(); bindLightbox(); };
+  /* stable screenshot URLs, fresh bytes: filenames never change
+     (website-assets release, overwritten per app release), so bust
+     cache with the manifest asset's updated_at from the GitHub API.
+     Checked at most every 6h; failure leaves stable URLs as-is
+     (the download 302 is no-cache, so they still refresh). */
+  const bustImages = async () => {
+    const KEY = 'mv-img-v';
+    let v = '';
+    try {
+      const c = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+      v = c.v ?? '';
+      if (!c.at || Date.now() - c.at > 6 * 60 * 60 * 1000) {
+        const r = await fetch('https://api.github.com/repos/JaberChowdhury/MindVault/releases/tags/website-assets',
+          { headers: { Accept: 'application/vnd.github+json' } });
+        if (r.ok) {
+          const rel = await r.json();
+          const m = (rel.assets ?? []).find((a) => a.name === 'manifest.json');
+          v = (m?.updated_at ?? rel.published_at ?? '').replace(/[^0-9]/g, '');
+          localStorage.setItem(KEY, JSON.stringify({ v, at: Date.now() }));
+        }
+      }
+    } catch { /* offline: stable URLs stand */ }
+    if (!v) return;
+    document.querySelectorAll('img[src*="/website-assets/"]').forEach((img) => {
+      const u = new URL(img.src);
+      if (u.searchParams.get('v') !== v) { u.searchParams.set('v', v); img.src = u.href; }
+    });
+  };
+  const bindAll = () => { bindMenu(); bindReveal(); bindCopy(); bindImages(); bindLightbox(); bustImages(); };
   document.addEventListener('astro:page-load', bindAll);
   bindAll();
 </script>

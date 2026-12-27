@@ -16,18 +16,18 @@ interface Props {
 const { name, alt, caption = alt, eager = false, split = 50 } = Astro.props;
 ---
 <div class="compare" data-compare data-caption={caption} data-split={split}
-  style={`--split:${split}%`} aria-label={`${alt}. Drag to compare light and dark themes.`}>
+  style={`--split:${split}%`} role="group" aria-label={`${alt}. Light theme left, dark theme right; drag the divider to compare.`}>
   <div class="skeleton-layer" aria-hidden="true"><span></span><span></span><span></span></div>
-  <img class="layer-dark" src={`${IMG}/${name}-dark.webp`} alt={`${alt}, dark theme`}
+  <img class="layer-light" src={`${IMG}/${name}-light.webp`} alt={`${alt}, light theme left and dark theme right`}
     width="1600" height="1000" loading={eager ? 'eager' : 'lazy'}
     fetchpriority={eager ? 'high' : undefined} draggable="false" />
-  <img class="layer-light" src={`${IMG}/${name}-light.webp`} alt={`${alt}, light theme`}
+  <img class="layer-dark" src={`${IMG}/${name}-dark.webp`} alt="" aria-hidden="true"
     width="1600" height="1000" loading={eager ? 'eager' : 'lazy'} draggable="false" />
-  <span class="side-label side-label--light"><Icon name="sun" size={14} />Light</span>
-  <span class="side-label side-label--dark"><Icon name="moon" size={14} />Dark</span>
+  <span class="side-label side-label--light" aria-hidden="true"><Icon name="sun" size={14} />Light</span>
+  <span class="side-label side-label--dark" aria-hidden="true"><Icon name="moon" size={14} />Dark</span>
   <div class="divider" aria-hidden="true"></div>
-  <button class="handle" type="button" role="slider" aria-label="Theme divider"
-    aria-valuemin="0" aria-valuemax="100" aria-valuenow={split}
+  <button class="handle" type="button" role="slider" aria-label="Theme divider, light theme on the left"
+    aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow={split}
     aria-valuetext={`${split} percent light theme`}>
     <Icon name="grip" size={20} />
   </button>
