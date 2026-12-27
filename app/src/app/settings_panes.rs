@@ -1795,6 +1795,7 @@ impl NotesApp {
             self.pdf_export.open = false;
             self.pdf_export.picking_body_font = false;
             self.pdf_export.picking_code_font = false;
+            crate::pdf_export::release_export_memory("PDF export dialog close");
             cx.notify();
         }
     }

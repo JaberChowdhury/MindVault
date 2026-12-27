@@ -1079,20 +1079,37 @@ fn copy_pdf_object(
     }
 }
 
+static FONTDB: std::sync::Mutex<Option<svg2pdf::usvg::fontdb::Database>> =
+    std::sync::Mutex::new(None);
+
+/// Free everything an export retained (garden preview, system font
+/// database) and return the heap peak to the OS. Call after every
+/// export/batch and when the export dialog closes.
+pub fn release_export_memory(context: &str) {
+    crate::pdf_florilegium::clear_preview_cache();
+    if let Ok(mut cache) = FONTDB.lock() {
+        *cache = None;
+    }
+    crate::diagnostics::release_allocator_memory(context);
+}
+
 /// Convert one mermaid SVG to PDF form content + resources transplanted
 /// into `dst`, returning (content, resources, width_pt, height_pt).
 pub(crate) fn convert_svg(svg: &str, font: &str, mono_font: &str) -> Option<(Vec<u8>, f32, f32)> {
     let mut options = svg2pdf::usvg::Options::default();
-    // Loading system fonts per diagram dominated export time; cache once.
-    static FONTDB: std::sync::OnceLock<svg2pdf::usvg::fontdb::Database> =
-        std::sync::OnceLock::new();
-    *options.fontdb_mut() = FONTDB
-        .get_or_init(|| {
-            let mut db = svg2pdf::usvg::fontdb::Database::new();
-            db.load_system_fonts();
-            db
-        })
-        .clone();
+    // Loading system fonts per diagram dominated export time; cache
+    // for the export, released by `release_export_memory` after it
+    // (a system font database is tens of MB retained forever).
+    *options.fontdb_mut() = {
+        let mut cache = FONTDB.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .get_or_insert_with(|| {
+                let mut db = svg2pdf::usvg::fontdb::Database::new();
+                db.load_system_fonts();
+                db
+            })
+            .clone()
+    };
     options.fontdb_mut().set_sans_serif_family(font);
     options.fontdb_mut().set_serif_family("DejaVu Serif");
     options.fontdb_mut().set_monospace_family(mono_font);
@@ -2883,6 +2900,10 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
             cx.notify();
         })
         .ok();
+        // Export allocations (lopdf docs, diagram rasters, garden
+        // shapes) are all dropped by now; return the heap peak to
+        // the OS instead of holding it as RSS.
+        release_export_memory("PDF export");
     })
     .detach();
 }

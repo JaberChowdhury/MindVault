@@ -786,19 +786,33 @@ fn slider_row(
         .into_any_element()
 }
 
+/// Cap on cached preview segments (~24 B/seg + shape overhead):
+/// a dense garden is ~90k segments; beyond this the preview is
+/// rendered but not retained, so the modal cannot pin tens of MB.
+const PREVIEW_CACHE_MAX_SEGS: usize = 120_000;
+
+type PreviewCache = std::sync::Mutex<Option<(String, std::sync::Arc<Vec<Shape>>)>>;
+static PREVIEW_CACHE: PreviewCache = std::sync::Mutex::new(None);
+
+/// Drop the cached garden preview (modal close / export done).
+pub fn clear_preview_cache() {
+    if let Ok(mut cache) = PREVIEW_CACHE.lock() {
+        *cache = None;
+    }
+}
+
 /// Live first-page preview: the actual garden shapes, scaled into a
-/// paper thumbnail with ruled text lines. Cached by settings.
+/// paper thumbnail with ruled text lines. Cached by settings as a
+/// shared `Arc` (no per-frame clone of tens of thousands of shapes).
 fn preview(settings: &FlorilegiumSettings, theme: &Theme) -> AnyElement {
-    use std::sync::Mutex;
-    static CACHE: Mutex<Option<(String, Vec<Shape>)>> = Mutex::new(None);
     let key = settings.encode();
-    let shapes: Vec<Shape> = {
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let shapes: std::sync::Arc<Vec<Shape>> = {
+        let mut cache = PREVIEW_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         match &*cache {
-            Some((k, shapes)) if *k == key => shapes.clone(),
+            Some((k, shapes)) if *k == key => std::sync::Arc::clone(shapes),
             _ if !settings.enabled => {
-                *cache = Some((key, Vec::new()));
-                Vec::new()
+                *cache = None;
+                std::sync::Arc::new(Vec::new())
             }
             _ => {
                 let opts = settings.options();
@@ -814,8 +828,13 @@ fn preview(settings: &FlorilegiumSettings, theme: &Theme) -> AnyElement {
                 } else {
                     Rect::new(margin.right() + 10.0, 40.0, 300.0, 760.0)
                 };
-                let shapes = florilegium::grow_page(&opts, &ctx, margin, text);
-                *cache = Some((key, shapes.clone()));
+                let shapes = std::sync::Arc::new(florilegium::grow_page(&opts, &ctx, margin, text));
+                let segs: usize = shapes.iter().map(|s| s.path.len()).sum();
+                *cache = if segs <= PREVIEW_CACHE_MAX_SEGS {
+                    Some((key, std::sync::Arc::clone(&shapes)))
+                } else {
+                    None
+                };
                 shapes
             }
         }
@@ -841,7 +860,7 @@ fn preview(settings: &FlorilegiumSettings, theme: &Theme) -> AnyElement {
                     let oy = f32::from(bounds.origin.y);
                     let map =
                         |p: florilegium::Pt| gpui::point(px(ox + p.x * sx), px(oy + p.y * sy));
-                    for shape in &shapes {
+                    for shape in shapes.iter() {
                         let Some(paint) = shape.fill.or(shape.stroke) else {
                             continue;
                         };
