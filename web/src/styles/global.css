@@ -86,14 +86,14 @@ h3{font-size:var(--text-title);line-height:1.25;margin:0}
   color:var(--color-print);box-shadow:var(--edge-stock),var(--cast-stock);border-radius:var(--radius-stock)}
 .hero-sheet{padding:var(--space-sm);position:relative}
 .hero-sheet img{border-radius:4px;width:100%}
-.index-card{position:absolute;left:calc(-1 * var(--space-xl));bottom:calc(-1 * var(--space-lg));width:250px;
+.index-card{position:absolute;left:var(--space-lg);bottom:calc(-1 * var(--space-4xl));width:250px;z-index:3;
   padding:var(--space-md);transform:rotate(-2deg)}
 .index-card p{margin:0;font-size:var(--text-sm);color:var(--color-muted)}
 .index-card ul{list-style:none;margin:var(--space-xs) 0 0;padding:0;font-family:var(--font-outlier);font-size:13px;line-height:1.9}
-.pressed{position:absolute;right:var(--space-lg);bottom:var(--space-lg);transform:rotate(-4deg);
+.pressed{position:absolute;right:var(--space-lg);bottom:calc(-1 * var(--space-xl));z-index:3;transform:rotate(-4deg);
   font-weight:600;font-size:var(--text-title);letter-spacing:var(--tracking-display);color:var(--color-paid);
   text-shadow:0.5px 0.75px 0 var(--color-cotton)}
-.hero figcaption{margin-top:var(--space-2xl)}
+.hero figcaption{margin-top:calc(var(--space-4xl) + var(--space-xl))}
 
 section{padding-top:var(--space-5xl);scroll-margin-top:64px}
 section.tight{padding-top:var(--space-4xl)}
@@ -203,7 +203,7 @@ dialog#lightbox img{border-radius:4px;width:100%}
 
 @media(max-width:900px){
   .hero{grid-template-columns:minmax(0,1fr);gap:var(--space-xl);padding-top:var(--space-2xl)}
-  .index-card{left:var(--space-md)}
+  .index-card{left:var(--space-md);bottom:calc(-1 * var(--space-3xl))}
   .demo{grid-template-columns:minmax(0,1fr)}
   .demo .src{border-right:0;border-bottom:1px solid var(--color-rule)}
   .ledger article{grid-template-columns:minmax(0,1fr);gap:var(--space-xs)}
@@ -227,8 +227,9 @@ dialog#lightbox img{border-radius:4px;width:100%}
   .bar-row{grid-template-columns:104px minmax(0,1fr) 72px;gap:var(--space-sm)}
   .cmd .line{flex-wrap:wrap}
   .cmd button{margin-left:0}
-  .index-card{display:none}
-  .hero figcaption{margin-top:var(--space-lg)}
+  .index-card{position:static;width:auto;margin-top:var(--space-sm);transform:none}
+  .pressed{display:none}
+  .hero figcaption{margin-top:var(--space-md)}
 }
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}

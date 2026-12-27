@@ -21,9 +21,10 @@
 .compare .divider{position:absolute;top:0;bottom:0;left:var(--split,50%);width:2px;margin-left:-1px;
   background:var(--color-accent);box-shadow:0 0 0 1px oklch(var(--deep) / 0.18)}
 .compare .handle{position:absolute;top:50%;left:var(--split,50%);transform:translate(-50%,-50%);
-  width:44px;height:44px;border-radius:999px;border:0;cursor:ew-resize;padding:0;
+  width:34px;height:34px;border-radius:999px;border:0;cursor:ew-resize;padding:0;
   display:grid;place-content:center;color:var(--color-accent-ink);
   background:var(--color-accent);box-shadow:var(--cast-stock),inset 0 1px 0 oklch(var(--lit) / 0.55)}
+.compare .handle svg{width:16px;height:16px}
 .compare .handle:hover{transform:translate(-50%,-50%) scale(1.05)}
 .compare .handle:active{transform:translate(-50%,-50%)}
 .compare .handle:focus-visible{outline:2px solid var(--color-focus);outline-offset:3px}
@@ -33,7 +34,7 @@
 .compare .side-label--light{left:var(--space-sm)}
 .compare .side-label--dark{right:var(--space-sm);background:var(--color-board);color:var(--color-board-type)}
 .compare .expand-btn{position:absolute;right:var(--space-sm);top:52px;
-  width:44px;height:44px;border-radius:var(--radius-stock);border:0;cursor:pointer;padding:0;
+  width:36px;height:36px;border-radius:var(--radius-stock);border:0;cursor:pointer;padding:0;
   display:grid;place-content:center;color:var(--color-print);
   background-color:var(--color-cotton);background-image:var(--tex-cotton);
   box-shadow:var(--edge-stock),var(--cast-stock)}
