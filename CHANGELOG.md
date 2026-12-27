@@ -12,6 +12,117 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-27
+
+### Features
+
+- **website:** Astro site in www/web + GitHub Pages workflow (`9d3422b`)
+- **website:** honest v0.0.7 desktop page, LAN sync, real screenshots (`ed662c0`)
+- **web:** alive redesign — aurora/graph bg, tilt hero, typing demo, theme preview, fresh v0.0.8 screenshots (`0a1fb0f`)
+- **packaging:** per-user Windows installer polish, Flatpak render validation (`2ce0f58`)
+- **plugins:** editor API + Obsidian editorCallback support (`c75b5e6`)
+- **editor:** Ctrl/Cmd+D next occurrence and all-caret motion (`340dc38`)
+- **editor:** multi-selection clipboard and file drop/paste everywhere (`195d2a2`)
+- **a11y:** editor surface, explorer tree and PDF controls named (`9107388`)
+- **pdf:** region highlight annotations with comments, sidecar-persisted (`e4d3a46`)
+- flashcards/study/reminders pure-logic crates (SM-2, pomodoro, reminder scheduling) (`085223c`)
+- **web:** Hallmark Coral redesign, benchmark board, honest copy (`53b8464`)
+- **web:** multi-page Coral site, honest feature showcase, assets v2 (`e817cd9`)
+- flashcards review + study dashboard + task reminders (builtin plugins) (`c67d3e8`)
+- **pdf:** florilegium procedural Delft-blue margin gardens (`1263d84`)
+- **florilegium:** modular 1:1 ink/flora/genome port + last-page fill (`5011ee7`)
+- **florilegium:** genome-driven visitors and shells port (`f2fcccd`)
+- **florilegium:** upstream tracery screen, glassware themes, leaner ornaments (`3c9b9fc`)
+- **florilegium:** upstream flora/ink/grow/genome 1:1 gate pass (`b06d2e6`)
+- **florilegium:** theme dispatch 1:1 — chemistry/math figures, glass tubing plant, shells wrack (`511a8c2`)
+- **pdf:** watermark, page numbers and page background presets (`ac1af74`)
+- **theme:** Coral family dark and light (`1f8da93`)
+- **todo:** icons on view tabs, card modal split into Details/Checklist/Schedule tabs (`2145a60`)
+
+### Bug fixes
+
+- **syntax:** serialize registry install test for plain cargo test (`e25a86a`)
+- **website:** force npm ci install on Vercel so astro bin exists (`97e636f`)
+- **editor:** IME composition collapses secondary carets (`83c3155`)
+- cloze on #flashcard line without back; clippy cleanups (`e6f8e7f`)
+- **web:** button text invisible on ink board, contrast audit all pages (`baeff32`)
+- integration merge seams (plugin list, settings catch-all, lockfile) (`dc56371`)
+- **florilegium:** upstream tones/density, smaller paths (`8c1ac96`)
+- **florilegium:** PDF fill+stroke shapes keep outline (`c635276`)
+- **florilegium:** merge gate branches, Painter lift field (`c67e5bd`)
+- **pdf:** smaller dot-grid stream, softer parchment vignette (`2f54b32`)
+- **pdf:** preview watermark text visible, shot preset by id (`634e94f`)
+- **pdf:** explicit match arms for clippy (`1f1bfa4`)
+- **florilegium:** allow unwrap in gate example for clippy gate (`2cc5f92`)
+- **clippy:** slice::from_ref in feat-reminders tests (`c6aa52d`)
+
+### Performance
+
+- **florilegium:** ellipse mottle, coarser blade sampling (`c011e5d`)
+
+### Refactors
+
+- **website:** own clean design, verified claims only, Vercel-ready (`539ecc1`)
+
+### Documentation
+
+- **website:** v0.0.8 is current release (`b66d335`)
+- **editor:** editor-depth audit — multi-cursor, PDF, drag/clipboard, a11y, IME (`38d77f0`)
+- **release:** Windows+Linux claims, signing options with costs (`b9b93d4`)
+- **plugins:** gpui-shell spike record + consolidated plugin API reference (`c4903c3`)
+- **benchmarks:** laptop v0.0.8 vs Obsidian 1.16.2 run (2026-12-26) (`14582c6`)
+- **editor:** editor-depth audit outcome (`f3f3bf1`)
+- **benchmarks:** publish honest laptop benchmark in README + website component (`f6a9a46`)
+- .todo v2 format fields + numeric design specs (`198e631`)
+
+### Tests
+
+- **shot:** SHOT_SCROLL wheel dispatch for below-fold screenshots (`9153ef0`)
+- **florilegium:** gate render harness (`5c80c87`)
+- **pdf:** fix watermark layer assertions (`5e493c4`)
+- **pdf:** borrow fix in watermark layer test (`6a851de`)
+
+### CI
+
+- **release:** Windows+Linux only by default, macOS/Android/Flatpak opt-in (`4451498`)
+- **release:** pin Azure signing to top-level folder only (`82b742b`)
+- **release:** remove Android from GitHub Actions entirely (`7fb2171`)
+
+### Chores
+
+- **release:** v0.0.8 changelog (`7fe732a`)
+- **release:** v0.0.8 changelog with syntax test fix (`01df249`)
+- **release:** update.json for v0.0.8 (`9d59a84`)
+- **web:** delete WASM app, move Astro site www/web -> web (`026f8c1`)
+- **web:** serve screenshots from website-assets-v1 release CDN, drop images from git (`6458105`)
+- **web:** drop standalone benchmark component, Coral board carries data (`8b6f846`)
+
+### Style
+
+- **pdf:** rustfmt watermark module (`c4f8aff`)
+
+### Other changes
+
+- Line height + central config registry, settings ? help, search jump, inline title, vault dropdown (`6ec0282`)
+- Vault analytics tabs + toast notifications (`9ef0c87`)
+- System features: global capture, voice-to-text, backup health (`9c6dedb`)
+- Fix #10 console flicker and #9 editor scrollbar (`aaeab4f`)
+- OCR search, related + suggested links, duplicate merge (optional core plugins) (`8152154`)
+- Web clipper, citations, share-one-note (optional built-in plugins) (`58d44d7`)
+- Fix analytics clippy warnings (`24a83c6`)
+- Ghost-text suggestions: feat-suggest crate, editor ghost hook, builtin plugin (`c30b751`)
+- Repo polish: README badges/screenshots, community files, CI fixes (`e09d8fe`)
+- website: download files with OS detection, releases page, light/dark divider, icons (`b769f08`)
+- web: download/releases auto-update client-side, deploy hook in release CI (`cfd448e`)
+- web QA: stop stale-cache downgrade, double download fetch, failure retry loop (`f5ac779`)
+- QA fixes: fmt/clippy, toggle gating, releases skeleton, version auto-update, watermark centering (`1319aba`)
+- PDF decorations off by default with turn-off buttons (`e76cf22`)
+- todo v2: additive model fields + pure logic (swimlanes, recurrence, deps, templates, import) (`18d95c5`)
+- todo v2 cli: template + trello/obsidian import, assignee/due/blocked output (`6f4b2f1`)
+- todo v2: board UI swimlanes/views/filters/bulk/undo, card design, modal fields (`902cb76`)
+- todo v2: clippy fixes (`35fd390`)
+- todo v2: calendar weekday alignment, compact density, WIP pill states (`c9fface`)
+
 ## [0.0.8] - 2026-12-25
 
 ### Bug fixes
