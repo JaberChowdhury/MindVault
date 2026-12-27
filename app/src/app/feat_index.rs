@@ -60,10 +60,40 @@ impl Default for FeatIndexState {
     }
 }
 
-/// Cap on files OCR'd per background pass; the rest queue next time.
-const OCR_BATCH: usize = 200;
+/// Cap on files OCR'd per background pass; the rest queue next
+/// time (v0.0.11 hotfix: 200 -> 20, the render-triggered scan is
+/// a suspect in the Windows crash ~3s after vault open).
+const OCR_BATCH: usize = 20;
 /// Skip absurd attachments rather than hashing/OCRing them.
 const OCR_MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// Cap on total extracted text kept per scan pass, so a vault
+/// full of PDFs/images cannot spike memory (or the cache file)
+/// in one pass; the rest is picked up by a later manual scan.
+const OCR_MAX_EXTRACTED_BYTES: usize = 16 * 1024 * 1024;
+/// Refuse to load a cache file bigger than this into memory.
+const OCR_MAX_CACHE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Streaming twin of `feat_ocr::content_hash` (FNV-1a + length,
+/// same format): hashing must not read a 32 MiB attachment whole.
+fn hash_file(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut len: u64 = 0;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf).ok()?;
+        if read == 0 {
+            break;
+        }
+        len += read as u64;
+        for &byte in &buf[..read] {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Some(format!("{hash:016x}-{len}"))
+}
 
 impl NotesApp {
     // ---- shared helpers ---------------------------------------------------
@@ -129,6 +159,15 @@ impl NotesApp {
         if !self.core_plugin_enabled("ocr-search") {
             return "Off — no scanning, no OCR hits in search.".to_string();
         }
+        if cfg!(windows) {
+            return concat!(
+                "Automatic OCR scanning is off on Windows ",
+                "(v0.0.11 hotfix, pending crash investigation); ",
+                "run the scan-attachments command from the ",
+                "command palette to scan manually."
+            )
+            .to_string();
+        }
         match self.tesseract_path() {
             Some(path) => format!(
                 "tesseract found ({}). Image attachments are OCR'd in the \
@@ -149,9 +188,19 @@ impl NotesApp {
         }
         let cache = match self.vault_path.as_deref() {
             Some(vault) => {
-                std::fs::read_to_string(vault.join(".mindvault").join(feat_ocr::CACHE_FILE))
-                    .map(|raw| feat_ocr::OcrCache::from_json(&raw))
-                    .unwrap_or_default()
+                let path = vault.join(".mindvault").join(feat_ocr::CACHE_FILE);
+                match std::fs::metadata(&path) {
+                    Ok(meta) if meta.len() > OCR_MAX_CACHE_FILE_BYTES => {
+                        crate::diagnostics::warn(
+                            "ocr cache too large, ignoring",
+                            &format!("{} bytes", meta.len()),
+                        );
+                        feat_ocr::OcrCache::default()
+                    }
+                    _ => std::fs::read_to_string(&path)
+                        .map(|raw| feat_ocr::OcrCache::from_json(&raw))
+                        .unwrap_or_default(),
+                }
             }
             None => feat_ocr::OcrCache::default(),
         };
@@ -170,6 +219,22 @@ impl NotesApp {
         if *SHOT_RUN.get_or_init(|| {
             std::env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("SHOT_"))
         }) {
+            return;
+        }
+        if crate::diagnostics::safe_mode() {
+            return;
+        }
+        // v0.0.11 hotfix: no automatic (render-triggered) OCR
+        // scan on Windows until the ~3s-after-vault-open crash
+        // is proven elsewhere. The manual scan command passes
+        // force=true and still works.
+        if cfg!(windows) && !force {
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                crate::diagnostics::info(
+                    "ocr auto-scan skipped on Windows (hotfix); manual scan still available",
+                );
+            });
             return;
         }
         if !self.core_plugin_enabled("ocr-search") || self.feat_index.ocr_scanning {
@@ -221,14 +286,43 @@ impl NotesApp {
         if attachments.is_empty() {
             return;
         }
-        let cached = self.feat_index.ocr_cache.borrow().clone();
+        // Move (never clone) the cache into the scan: cloning
+        // duplicated every cached text on each pass. Search
+        // hits are empty while a scan runs; the cache is
+        // restored on completion, and the on-disk copy covers
+        // a vault switch mid-scan (load_ocr_cache re-reads).
+        let mut cached = std::mem::take(&mut *self.feat_index.ocr_cache.borrow_mut());
         self.feat_index.ocr_scanning = true;
+        crate::diagnostics::info(&format!(
+            "ocr scan start: {} attachment(s), force={force}, tesseract={}",
+            attachments.len(),
+            tesseract.is_some()
+        ));
         cx.spawn(async move |this, cx| {
             let vault_bg = vault.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    scan_attachments(&vault_bg, &attachments, tesseract.as_deref(), cached)
+                    let started = std::time::Instant::now();
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        scan_attachments(&vault_bg, &attachments, tesseract.as_deref(), &mut cached)
+                    }));
+                    let (added, extracted) = match outcome {
+                        Ok(stats) => stats,
+                        Err(_) => {
+                            crate::diagnostics::error(
+                                "ocr scan panicked; cache kept, scan aborted",
+                                &"catch_unwind",
+                            );
+                            (0, 0)
+                        }
+                    };
+                    crate::diagnostics::info(&format!(
+                        "ocr scan finish: added={added} extracted={extracted}B entries={} in {:?}",
+                        cached.entries.len(),
+                        started.elapsed()
+                    ));
+                    (cached, added)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -251,6 +345,10 @@ impl NotesApp {
     }
 
     pub(super) fn scan_ocr_command(&mut self, cx: &mut Context<Self>) {
+        if crate::diagnostics::safe_mode() {
+            self.show_notice("OCR scan is disabled in safe mode", cx);
+            return;
+        }
         if self.tesseract_path().is_none() {
             self.show_notice(feat_ocr::INSTALL_HINT, cx);
         }
@@ -962,8 +1060,8 @@ fn scan_attachments(
     vault: &Path,
     attachments: &[PathBuf],
     tesseract: Option<&Path>,
-    mut cache: feat_ocr::OcrCache,
-) -> (feat_ocr::OcrCache, usize) {
+    cache: &mut feat_ocr::OcrCache,
+) -> (usize, usize) {
     let mut queue = feat_ocr::Queue::new();
     let mut live: HashSet<String> = HashSet::new();
     for path in attachments {
@@ -975,10 +1073,9 @@ fn scan_attachments(
         if !meta.is_file() || meta.len() > OCR_MAX_BYTES {
             continue;
         }
-        let Ok(bytes) = std::fs::read(path) else {
+        let Some(hash) = hash_file(path) else {
             continue;
         };
-        let hash = feat_ocr::content_hash(&bytes);
         if let Some(entry) = cache.entries.get_mut(&hash) {
             entry.path = crate::search::rel_path(Some(vault), path);
             continue;
@@ -991,35 +1088,69 @@ fn scan_attachments(
     cache.retain_paths(&live);
     let mut added = 0usize;
     let mut done = 0usize;
+    let mut extracted_total = 0usize;
     while let Some(job) = queue.pop() {
-        if done >= OCR_BATCH {
+        if done >= OCR_BATCH || extracted_total >= OCR_MAX_EXTRACTED_BYTES {
             break;
         }
         done += 1;
         let rel = crate::search::rel_path(Some(vault), &job.path);
-        let (text, source) = if feat_ocr::is_pdf(&job.path) {
-            // Embedded text layer via the existing extractor. A
-            // scanned PDF yields nothing here and is honestly not
-            // OCR'd (no page rasterisation in this feature).
-            (
-                crate::pdf_text::extract(&job.path).unwrap_or_default(),
-                feat_ocr::Source::PdfText,
-            )
-        } else if let Some(binary) = tesseract {
-            let output = crate::platform::hidden_command(binary)
-                .arg(&job.path)
-                .arg("stdout")
-                .output();
-            match output {
-                Ok(output) if output.status.success() => (
-                    feat_ocr::parse_tesseract_text(&String::from_utf8_lossy(&output.stdout)),
-                    feat_ocr::Source::Ocr,
-                ),
-                _ => continue,
+        // One pathological file must not abort (or crash) the
+        // whole pass: catch per job, cache an empty entry so
+        // it is not retried every launch.
+        let extracted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if feat_ocr::is_pdf(&job.path) {
+                // Embedded text layer via the existing extractor.
+                // A scanned PDF yields nothing here and is
+                // honestly not OCR'd (no page rasterisation).
+                Some((
+                    crate::pdf_text::extract(&job.path).unwrap_or_default(),
+                    feat_ocr::Source::PdfText,
+                ))
+            } else if let Some(binary) = tesseract {
+                let output = crate::platform::hidden_command(binary)
+                    .arg(&job.path)
+                    .arg("stdout")
+                    .output();
+                match output {
+                    Ok(output) if output.status.success() => Some((
+                        feat_ocr::parse_tesseract_text(&String::from_utf8_lossy(&output.stdout)),
+                        feat_ocr::Source::Ocr,
+                    )),
+                    _ => None,
+                }
+            } else {
+                None
             }
-        } else {
-            continue;
+        }));
+        let (mut text, source) = match extracted {
+            Ok(Some(pair)) => pair,
+            Ok(None) => continue,
+            Err(_) => {
+                crate::diagnostics::error(
+                    "ocr extraction panicked for one attachment; caching empty",
+                    &rel,
+                );
+                (
+                    String::new(),
+                    if feat_ocr::is_pdf(&job.path) {
+                        feat_ocr::Source::PdfText
+                    } else {
+                        feat_ocr::Source::Ocr
+                    },
+                )
+            }
         };
+        // Enforce the per-pass extracted-bytes cap.
+        let remaining = OCR_MAX_EXTRACTED_BYTES.saturating_sub(extracted_total);
+        if text.len() > remaining {
+            let mut cut = remaining;
+            while cut > 0 && !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            text.truncate(cut);
+        }
+        extracted_total += text.len();
         if !text.trim().is_empty() {
             added += 1;
         }
@@ -1038,7 +1169,7 @@ fn scan_attachments(
     if std::fs::create_dir_all(&dir).is_ok() {
         let _ = crate::save::atomic_write(&dir.join(feat_ocr::CACHE_FILE), &cache.to_json());
     }
-    (cache, added)
+    (added, extracted_total)
 }
 
 #[cfg(all(test, unix))]
@@ -1060,12 +1191,19 @@ mod tests {
         std::fs::write(&fake, "#!/bin/sh\necho 'Invoice total 42'\n").unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let (cache, added) = scan_attachments(
+        // Streaming hash matches the crate's whole-bytes hash.
+        assert_eq!(
+            hash_file(&image).unwrap(),
+            feat_ocr::content_hash(b"fake-png-bytes")
+        );
+        let mut cache = feat_ocr::OcrCache::default();
+        let (added, extracted) = scan_attachments(
             &vault,
             std::slice::from_ref(&image),
             Some(&fake),
-            feat_ocr::OcrCache::default(),
+            &mut cache,
         );
+        assert!(extracted > 0 && extracted <= OCR_MAX_EXTRACTED_BYTES);
         assert_eq!(added, 1);
         let hits = cache.search("invoice", 10);
         assert_eq!(hits.len(), 1);
@@ -1075,7 +1213,7 @@ mod tests {
             std::fs::read_to_string(vault.join(".mindvault").join(feat_ocr::CACHE_FILE)).unwrap();
         assert_eq!(feat_ocr::OcrCache::from_json(&raw), cache);
         // Second pass: hash hit, nothing re-OCR'd.
-        let (_, added) = scan_attachments(&vault, &[image], Some(&fake), cache);
+        let (added, _) = scan_attachments(&vault, &[image], Some(&fake), &mut cache);
         assert_eq!(added, 0);
         let _ = std::fs::remove_dir_all(&vault);
     }

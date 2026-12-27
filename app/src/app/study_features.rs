@@ -535,6 +535,12 @@ impl NotesApp {
     // ---- reminders -------------------------------------------------------------
 
     pub(crate) fn check_reminders_now(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if crate::diagnostics::safe_mode() {
+            if manual {
+                self.show_notice("Task reminders are disabled in safe mode", cx);
+            }
+            return;
+        }
         if !self.core_plugin_enabled("task-reminders") {
             if manual {
                 self.show_notice("Task reminders are off in Settings → Core plugins", cx);
@@ -543,12 +549,12 @@ impl NotesApp {
         }
         self.refresh_feat_snapshot();
         let (today, minute, _) = local_now();
-        let firing = feat_reminders::evaluate(
-            &self.feat.reminders.clone(),
-            today,
-            minute,
-            &mut self.feat.reminder_state,
-        );
+        // Take instead of cloning the whole reminder list just
+        // to satisfy the borrow checker.
+        let reminders = std::mem::take(&mut self.feat.reminders);
+        let firing =
+            feat_reminders::evaluate(&reminders, today, minute, &mut self.feat.reminder_state);
+        self.feat.reminders = reminders;
         let json = self.feat.reminder_state.to_json();
         self.save_feat_file("reminders.json", &json);
         for reminder in firing.iter().take(5) {
@@ -561,18 +567,43 @@ impl NotesApp {
                 ),
                 cx,
             );
-            if self.feat.reminder_state.settings.system_notifications {
-                // notify-rust was already in Cargo.lock (platform
-                // stack); failure is silent — the toast already
-                // showed, and no OS scheduler is registered.
-                let _ = notify_rust::Notification::new()
-                    .summary("MindVault reminder")
-                    .body(&format!(
-                        "{} — due {}",
-                        reminder.title,
-                        reminder.due_label()
-                    ))
-                    .show();
+        }
+        if self.feat.reminder_state.settings.system_notifications && !firing.is_empty() {
+            // v0.0.11 hotfix: OS notification show() runs on a
+            // background thread, never the UI thread — on
+            // Windows it talks to the shell/COM and is a crash
+            // suspect ~seconds after vault open. Panics/errors
+            // are logged, never propagated; the in-app toast
+            // above already showed. No OS scheduler registered.
+            let bodies: Vec<String> = firing
+                .iter()
+                .take(5)
+                .map(|reminder| format!("{} — due {}", reminder.title, reminder.due_label()))
+                .collect();
+            let spawned = std::thread::Builder::new()
+                .name("reminder-notify".to_string())
+                .spawn(move || {
+                    for body in &bodies {
+                        let shown = std::panic::catch_unwind(|| {
+                            notify_rust::Notification::new()
+                                .summary("MindVault reminder")
+                                .body(body)
+                                .show()
+                        });
+                        match shown {
+                            Ok(Ok(_)) => {}
+                            Ok(Err(error)) => {
+                                crate::diagnostics::warn("os reminder notification failed", &error)
+                            }
+                            Err(_) => crate::diagnostics::error(
+                                "os reminder notification panicked",
+                                &"catch_unwind",
+                            ),
+                        }
+                    }
+                });
+            if let Err(error) = spawned {
+                crate::diagnostics::warn("spawning reminder-notify thread", &error);
             }
         }
         if firing.len() > 5 {
@@ -637,19 +668,32 @@ impl NotesApp {
         if self.vault_path.is_none() {
             return;
         }
-        if self.core_plugin_enabled("task-reminders") && !self.feat.reminder_timer_armed {
+        if !crate::diagnostics::safe_mode()
+            && self.core_plugin_enabled("task-reminders")
+            && !self.feat.reminder_timer_armed
+        {
             self.feat.reminder_timer_armed = true;
             cx.spawn(async move |this, cx| {
                 let mut first = true;
                 loop {
-                    let wait = if first { 10 } else { 60 };
+                    // v0.0.11 hotfix: first reminder tick waits
+                    // 60s on Windows (was 10s, inside the
+                    // crash window after vault open).
+                    let wait = if first && cfg!(windows) {
+                        60
+                    } else if first {
+                        10
+                    } else {
+                        60
+                    };
                     first = false;
                     cx.background_executor()
                         .timer(std::time::Duration::from_secs(wait))
                         .await;
                     let keep = this
                         .update(cx, |this, cx| {
-                            if !this.core_plugin_enabled("task-reminders")
+                            if crate::diagnostics::safe_mode()
+                                || !this.core_plugin_enabled("task-reminders")
                                 || this.vault_path.is_none()
                             {
                                 this.feat.reminder_timer_armed = false;

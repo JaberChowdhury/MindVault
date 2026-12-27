@@ -308,7 +308,10 @@ pub struct ReminderSettings {
     #[serde(default)]
     pub lead_minutes: u32,
     /// Also send an OS notification (plugin settings row).
-    #[serde(default = "yes")]
+    /// Default off on Windows (v0.0.11 hotfix: OS notification
+    /// show() is a suspect in the crash ~3s after vault open;
+    /// users can still opt in). Persisted settings are kept.
+    #[serde(default = "system_notifications_default")]
     pub system_notifications: bool,
     /// Hold firings during quiet hours (plugin settings row).
     #[serde(default = "yes")]
@@ -327,6 +330,9 @@ pub struct ReminderSettings {
 fn yes() -> bool {
     true
 }
+fn system_notifications_default() -> bool {
+    !cfg!(windows)
+}
 fn quiet_start() -> u32 {
     22 * 60
 }
@@ -341,7 +347,7 @@ impl Default for ReminderSettings {
     fn default() -> Self {
         Self {
             lead_minutes: 0,
-            system_notifications: true,
+            system_notifications: system_notifications_default(),
             quiet_hours_enabled: true,
             quiet_start_minute: quiet_start(),
             quiet_end_minute: quiet_end(),
@@ -474,6 +480,20 @@ pub fn upcoming(
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_notifications_default_off_on_windows() {
+        // v0.0.11 hotfix; persisted true still loads as true.
+        assert_eq!(
+            ReminderSettings::default().system_notifications,
+            !cfg!(windows)
+        );
+        let loaded =
+            ReminderState::from_json(r#"{"settings":{"system_notifications":true}}"#).unwrap();
+        assert!(loaded.settings.system_notifications);
+        let missing = ReminderState::from_json(r#"{"settings":{}}"#).unwrap();
+        assert_eq!(missing.settings.system_notifications, !cfg!(windows));
+    }
 
     #[test]
     fn multibyte_titles_do_not_panic() {
