@@ -156,9 +156,10 @@ impl Theme {
     pub fn window_background_appearance(&self) -> WindowBackgroundAppearance {
         match self.vibrancy {
             false => WindowBackgroundAppearance::Opaque,
-            // Windows: Mica is DWM's backdrop; Blurred there is the accent
-            // API's acrylic at zero tint (desktop shows through).
-            true if cfg!(target_os = "windows") => WindowBackgroundAppearance::MicaBackdrop,
+            // Windows MicaBackdrop (new in v0.0.9) is a suspect in
+            // the Windows launch crash; Blurred is the v0.0.8
+            // behaviour. Re-enable Mica only after a Windows
+            // launch smoke test exists.
             true => WindowBackgroundAppearance::Blurred,
         }
     }

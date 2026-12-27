@@ -39,9 +39,14 @@ impl Node {
     }
 }
 
-#[derive(Default)]
 pub struct Trie {
     nodes: Vec<Node>,
+}
+
+impl Default for Trie {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Trie {

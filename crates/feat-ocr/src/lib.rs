@@ -405,8 +405,15 @@ mod tests {
 
     #[test]
     fn detection_and_extensions() {
-        let found = find_tesseract("/nope:/opt/bin", |p| p == Path::new("/opt/bin/tesseract"));
-        assert_eq!(found, Some(PathBuf::from("/opt/bin/tesseract")));
+        // Platform PATH separator and exe suffix: the Unix-only
+        // fixture failed on Windows and aborted the whole test job.
+        let (path, exe) = if cfg!(windows) {
+            (r"C:\nope;C:\opt\bin", r"C:\opt\bin\tesseract.exe")
+        } else {
+            ("/nope:/opt/bin", "/opt/bin/tesseract")
+        };
+        let found = find_tesseract(path, |p| p == Path::new(exe));
+        assert_eq!(found, Some(PathBuf::from(exe)));
         assert!(find_tesseract("/nope", |_| false).is_none());
         assert!(is_ocr_image(Path::new("a.JPG")));
         assert!(!is_ocr_image(Path::new("a.md")));
