@@ -180,6 +180,9 @@ pub(crate) struct CardModal {
     hex: Entity<TextField>,
     color_picker: Entity<ui::color::ColorPicker>,
     color_open: bool,
+    /// Description expanded in the Details tab (collapsible so the
+    /// modal fits the viewport without scrolling).
+    desc_open: bool,
     priority: Priority,
     color: Option<String>,
     assignee: Entity<TextField>,
@@ -1000,7 +1003,7 @@ impl NotesApp {
             TextField::new(cx)
                 .with_placeholder("Description — markdown, checklists welcome…")
                 .with_label("Card description")
-                .with_shape(Shape::Rows(7))
+                .with_shape(Shape::Rows(5))
         });
         description_field.update(cx, |field, cx| field.set_content(description, cx));
         let labels_field = cx.new(|cx| {
@@ -1098,7 +1101,7 @@ impl NotesApp {
             TextField::new(cx)
                 .with_placeholder("[ ] Subtask per line")
                 .with_label("Subtasks")
-                .with_shape(Shape::Rows(3))
+                .with_shape(Shape::Rows(8))
         });
         subtasks_f.update(cx, |field, cx| field.set_content(subtasks_v, cx));
         let recurrence_f = mk(
@@ -1124,6 +1127,7 @@ impl NotesApp {
                 hex: hex_field,
                 color_picker,
                 color_open: false,
+                desc_open: true,
                 priority,
                 color,
                 assignee: assignee_f,
@@ -4721,7 +4725,7 @@ fn modal_group(theme: &Theme, content: gpui::Div) -> gpui::Div {
         .border_1()
         .border_color(theme.border_faint)
         .bg(card_bg(theme))
-        .p(px(16.0))
+        .p(px(12.0))
         .child(content)
 }
 
@@ -4922,26 +4926,52 @@ pub(crate) fn render_modal(
             })),
         );
     }
+    // No-scroll layout (MD, 2026-12-27): wide two-column body,
+    // compact rows, collapsible description, fixed footer below.
+    // Sized to fit 1366x768 whole — nothing here scrolls.
     let mut body = stack::column()
         .id("todo-modal-body")
-        .gap(px(12.0))
-        .p(px(20.0))
-        .overflow_y_scroll()
+        .gap(px(10.0))
+        .px(px(14.0))
+        .pt(px(12.0))
+        .pb(px(10.0))
         .child(tab_bar);
-    let mut content = stack::column().gap(px(12.0));
+    let mut content = stack::row().items_start().gap(px(12.0));
     if modal.tab == ModalTab::Details {
-        content = content
+        let mut left = stack::column().gap(px(8.0));
+        let mut right = stack::column().gap(px(8.0));
+        left = left
             .child(group_label(theme, glyph::SquarePen, "Card"))
             .child(field_label(theme, "Title"))
             .child(modal.title.clone());
 
-        // Description: source / preview toggle.
-        content = content.child(
+        // Description: collapsible, source / preview toggle.
+        left = left.child(
             stack::row()
                 .items_center()
                 .gap(px(8.0))
                 .child(field_label(theme, "Description (markdown)"))
                 .child(shell::spacer())
+                .child(
+                    chip(
+                        theme,
+                        "todo-modal-desc-toggle".into(),
+                        if modal.desc_open {
+                            "Collapse".into()
+                        } else {
+                            "Expand".into()
+                        },
+                        !modal.desc_open,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(pane) = &mut this.todo_pane
+                            && let Some(modal) = &mut pane.modal
+                        {
+                            modal.desc_open = !modal.desc_open;
+                        }
+                        cx.notify();
+                    })),
+                )
                 .child(
                     chip(
                         theme,
@@ -4992,7 +5022,29 @@ pub(crate) fn render_modal(
                     })),
                 ),
         );
-        if modal.preview {
+        if modal.color_open {
+            // Picker takes the description slot so opening it
+            // never grows the modal past the viewport.
+            left = left.child(
+                div()
+                    .w(px(320.0))
+                    .p(px(12.0))
+                    .rounded(px(Theme::panel_radius()))
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .bg(column_bg(theme))
+                    .child(modal.color_picker.clone()),
+            );
+        } else if !modal.desc_open {
+            let source = modal.description.read(cx).content().to_string();
+            let first = source
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("No description yet.")
+                .trim()
+                .to_string();
+            left = left.child(shell::hint(theme, first));
+        } else if modal.preview {
             let source = modal.description.read(cx).content().to_string();
             let preview = if source.trim().is_empty() {
                 shell::hint(theme, "Nothing to preview yet.").into_any_element()
@@ -5014,12 +5066,11 @@ pub(crate) fn render_modal(
                     cx,
                 )
             };
-            content = content.child(
+            left = left.child(
                 div()
                     .id("todo-modal-preview-body")
-                    .min_h(px(120.0))
-                    .max_h(px(260.0))
-                    .overflow_y_scroll()
+                    .h(px(104.0))
+                    .overflow_hidden()
                     .rounded(px(Theme::panel_radius()))
                     .border_1()
                     .border_color(theme.border_faint)
@@ -5028,7 +5079,7 @@ pub(crate) fn render_modal(
                     .child(preview),
             );
         } else {
-            content = content.child(modal.description.clone());
+            left = left.child(modal.description.clone());
         }
 
         // Priority segmented control.
@@ -5057,7 +5108,7 @@ pub(crate) fn render_modal(
                 })),
             );
         }
-        content = content
+        right = right
             .child(group_label(theme, glyph::Flag, "Planning"))
             .child(field_label(theme, "Priority"))
             .child(priorities);
@@ -5098,9 +5149,9 @@ pub(crate) fn render_modal(
                 })),
             );
         }
-        content = content.child(field_label(theme, "Due date")).child(due_row);
+        right = right.child(field_label(theme, "Due date")).child(due_row);
 
-        content = content
+        right = right
             .child(group_label(theme, glyph::Tag, "Labels & people"))
             .child(field_label(theme, "Labels"))
             .child(modal.labels.clone())
@@ -5172,22 +5223,10 @@ pub(crate) fn render_modal(
                 cx.notify();
             })),
         );
-        content = content
+        right = right
             .child(group_label(theme, glyph::Palette, "Appearance & column"))
             .child(field_label(theme, "Colour"))
             .child(swatches);
-        if modal.color_open {
-            content = content.child(
-                div()
-                    .w(px(320.0))
-                    .p(px(12.0))
-                    .rounded(px(Theme::panel_radius()))
-                    .border_1()
-                    .border_color(theme.border_faint)
-                    .bg(column_bg(theme))
-                    .child(modal.color_picker.clone()),
-            );
-        }
 
         // Column select.
         if let Some(board) = board {
@@ -5211,11 +5250,20 @@ pub(crate) fn render_modal(
                     })),
                 );
             }
-            content = content.child(field_label(theme, "Column")).child(columns);
+            right = right.child(field_label(theme, "Column")).child(columns);
         }
+        content = content
+            .child(
+                modal_group(theme, left)
+                    .w(gpui::relative(0.52))
+                    .flex_none()
+                    .min_w_0(),
+            )
+            .child(modal_group(theme, right).flex_1().min_w_0());
     }
     if modal.tab == ModalTab::Checklist {
-        content = content
+        let left = stack::column()
+            .gap(px(8.0))
             .child(group_label(
                 theme,
                 glyph::ListChecks,
@@ -5225,17 +5273,35 @@ pub(crate) fn render_modal(
                 theme,
                 "One subtask per line. Prefix [x] when done — progress shows on the card.",
             ))
+            .child(shell::hint(
+                theme,
+                format!("{subtask_done} of {subtask_total} done"),
+            ));
+        let right = stack::column()
+            .gap(px(8.0))
+            .child(field_label(theme, "Subtasks"))
             .child(modal.subtasks.clone());
+        content = content
+            .child(
+                modal_group(theme, left)
+                    .w(gpui::relative(0.38))
+                    .flex_none()
+                    .min_w_0(),
+            )
+            .child(modal_group(theme, right).flex_1().min_w_0());
     }
     if modal.tab == ModalTab::Schedule {
-        content = content
+        let left = stack::column()
+            .gap(px(8.0))
             .child(group_label(theme, glyph::CalendarClock, "Schedule"))
             .child(field_label(theme, "Start date"))
             .child(modal.start_text.clone())
             .child(field_label(theme, "Recurrence"))
             .child(modal.recurrence.clone())
             .child(field_label(theme, "Estimate (minutes)"))
-            .child(modal.estimate.clone())
+            .child(modal.estimate.clone());
+        let mut right = stack::column()
+            .gap(px(8.0))
             .child(group_label(theme, glyph::Link, "Links & dependencies"))
             .child(field_label(theme, "Linked note"))
             .child(modal.note_link.clone());
@@ -5248,7 +5314,7 @@ pub(crate) fn render_modal(
                 .filter_map(|id| board.cards.iter().find(|c| &c.id == id))
                 .map(|c| c.title.clone())
                 .collect();
-            content = content.child(shell::hint(
+            right = right.child(shell::hint(
                 theme,
                 if blockers.is_empty() {
                     "Blocked by: nothing (set from the card menu)".to_string()
@@ -5257,7 +5323,7 @@ pub(crate) fn render_modal(
                 },
             ));
             if card.tracked_seconds > 0 || card.timer_started.is_some() {
-                content = content.child(shell::hint(
+                right = right.child(shell::hint(
                     theme,
                     format!(
                         "Time tracked: {}",
@@ -5266,19 +5332,29 @@ pub(crate) fn render_modal(
                 ));
             }
         }
+        content = content
+            .child(modal_group(theme, left).flex_1().min_w_0())
+            .child(modal_group(theme, right).flex_1().min_w_0());
     }
-    body = body.child(modal_group(theme, content));
+    body = body.child(content);
 
+    // Fixed footer: always visible, never part of a scroll region.
+    let mut footer = stack::row()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .border_t_1()
+        .border_color(theme.border_faint);
     if let Some(error) = &modal.error {
-        body = body.child(
+        footer = footer.child(
             div()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone()),
         );
     }
-
-    let mut footer = stack::row().items_center().gap(px(8.0));
     if editing {
         footer = footer.child(
             modal_button(
@@ -5318,7 +5394,6 @@ pub(crate) fn render_modal(
             )
             .on_click(cx.listener(|this, _, _, cx| this.todo_save_modal(cx))),
         );
-    body = body.child(footer);
 
     // Theme-oriented modal: `surface_overlay` is the glass
     // dialog plate (translucent in glass themes, opaque
@@ -5326,11 +5401,11 @@ pub(crate) fn render_modal(
     // `modal_bg` — MD asked the todo modal to carry the same
     // transparency as the board (2026-12-24). The scrim under
     // it keeps text contrast; topbar already paints sidebar_bg.
+    let viewport_w = f32::from(window.viewport_size().width);
     let card = crate::modal::card(theme)
         .bg(theme.surface_overlay)
-        .w(px(640.0))
-        .max_w(gpui::relative(0.94))
-        .max_h(gpui::relative(0.92))
+        .w(px((viewport_w - 32.0).clamp(320.0, 1060.0)))
+        .max_h(gpui::relative(0.96))
         .occlude()
         .key_context(TODO_CONTEXT)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -5340,7 +5415,8 @@ pub(crate) fn render_modal(
             crate::modal::close_button(theme, painter, "todo-modal-close", "Close")
                 .on_click(cx.listener(|this, _, _, cx| this.todo_cancel_inline(cx))),
         ))
-        .child(body);
+        .child(body)
+        .child(footer);
 
     crate::modal::backdrop(theme, "todo-modal-backdrop")
         .occlude()
@@ -5417,6 +5493,7 @@ impl NotesApp {
             || mode == "modal-checklist"
             || mode == "modal-schedule"
             || mode == "modal-color"
+            || mode == "modal-desc-collapsed"
             || mode == "big-desc"
             || mode == "big-desc-stick")
             && let Some(pane) = &self.todo_pane
@@ -5428,6 +5505,12 @@ impl NotesApp {
                 .map(|card| (card.id.clone(), card.column_id.clone()))
         {
             self.todo_open_modal(Some(card.0), card.1, cx);
+            if mode == "modal-desc-collapsed"
+                && let Some(pane) = &mut self.todo_pane
+                && let Some(modal) = &mut pane.modal
+            {
+                modal.desc_open = false;
+            }
             if mode == "modal-color"
                 && let Some(pane) = &mut self.todo_pane
                 && let Some(modal) = &mut pane.modal
