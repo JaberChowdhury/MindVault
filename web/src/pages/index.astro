@@ -93,8 +93,8 @@ const compare = [
         <p class="cta"><a class="btn btn--card" href="/features/#todo">See the .todo board</a></p>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><img src={`${IMG}/todo-board.webp`} alt="MindVault .todo board, four columns of cards with labels, priorities and due dates" width="1600" height="1000" loading="lazy" /></div>
-        <figcaption>A real <code>Board.todo</code> in v0.0.8. Click any screenshot to view it larger.</figcaption>
+        <div class="stock sheet-img"><ThemeCompare name="todo-board" alt="MindVault .todo board, columns of cards with labels, priorities and due dates" caption="A real Board.todo board. Drag the divider between light and dark." /></div>
+        <figcaption>A real <code>Board.todo</code>. Drag the divider between light and dark, or enlarge it.</figcaption>
       </figure>
     </div>
   </section>
@@ -131,7 +131,7 @@ const compare = [
   <section id="compare">
     <h2>Against Obsidian, plainly</h2>
     <p class="sub">MindVault exists because its author wanted Obsidian’s model with the popular plugins built in and nothing phoning home. Obsidian is still the more mature product. If you need mobile apps or a specific community plugin today, use Obsidian.</p>
-    <div class="stock tablewrap"><table class="compare">
+    <div class="stock tablewrap"><table class="vs-table">
       <thead><tr><th scope="col"></th><th scope="col">MindVault</th><th scope="col">Obsidian</th></tr></thead>
       <tbody>
         {compare.map(([k, a, b]) => <tr><th scope="row">{k}</th><td>{a}</td><td>{b}</td></tr>)}
