@@ -217,7 +217,10 @@ fn main() {
 
     // The default family's numbers in full, as the reference row.
     println!("\nreference rows:");
-    for r in rows.iter().filter(|r| r.name.starts_with("DBDelve")) {
+    for r in rows
+        .iter()
+        .filter(|r| r.name.starts_with("MindVault Default"))
+    {
         println!(
             "  {:22} {:7} vib_a={:.2} content_op={:.2} sidebar_cover={:.2} content_cover={:.2} \
              text={:.2} muted={:.2} faint={:.2} sidebar_muted={:.2} border={:.2}",

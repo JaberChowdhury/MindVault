@@ -58,7 +58,7 @@ impl Theme {
     pub fn sidebar_bg(&self) -> Hsla {
         // Side panes sit one step from the page, not a slab apart:
         // family `surface` runs up to ~11/255 darker than `bg`
-        // (DBDelve #1b vs #24), which read as a black panel beside
+        // (MindVault Default #1b vs #24), which read as a black panel beside
         // the editor (MD bug 2026-12-22). Blend mostly to
         // `bg` so chrome separates by a hairline step in every
         // family without dropping sidebar ink under 4.5:1 where

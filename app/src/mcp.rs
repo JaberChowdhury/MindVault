@@ -511,7 +511,7 @@ const TOOLS: &[ToolSpec] = &[
     tool(
         "ui_theme",
         Admin,
-        "Set the running GUI's theme and/or appearance live (persisted like a Settings pick) and confirm with its UI state. theme is an exact bundled theme name (e.g. \"Coral Dark\", \"DBDelve Light Glass\") or a family name (\"Coral\") combined with appearance dark/light; appearance alone switches the current family to its dark/light counterpart. Fails honestly if the GUI is not running.",
+        "Set the running GUI's theme and/or appearance live (persisted like a Settings pick) and confirm with its UI state. theme is an exact bundled theme name (e.g. \"Coral Dark\", \"MindVault Default Light Glass\") or a family name (\"Coral\") combined with appearance dark/light; appearance alone switches the current family to its dark/light counterpart. Fails honestly if the GUI is not running.",
         &["theme", "appearance"],
     ),
     tool(
@@ -4370,7 +4370,12 @@ fn validate_ui_theme(
             ));
         }
     };
-    let Some(theme) = theme.map(str::trim).filter(|theme| !theme.is_empty()) else {
+    let theme = theme.map(crate::themes::canonical_theme_name);
+    let Some(theme) = theme
+        .as_deref()
+        .map(str::trim)
+        .filter(|theme| !theme.is_empty())
+    else {
         if appearance.is_none() {
             return Err(
                 "ui_theme needs a theme and/or an appearance (both were empty)".to_string(),
@@ -4431,7 +4436,7 @@ fn validate_ui_theme(
         return Ok((Some(def.name.to_string()), appearance));
     }
     Err(format!(
-        "unknown theme {theme:?}; pass an exact bundled theme name          (e.g. \"Coral Dark\", \"DBDelve Light\", \"DBDelve Dark Glass\")          or a family name with appearance"
+        "unknown theme {theme:?}; pass an exact bundled theme name          (e.g. \"Coral Dark\", \"MindVault Default Light\", \"MindVault Default Dark Glass\")          or a family name with appearance"
     ))
 }
 
@@ -5550,10 +5555,10 @@ mod tests {
         // Exact theme + conflicting appearance -> counterpart,
         // keeping glass.
         assert_eq!(
-            validate_ui_theme(Some("DBDelve Dark Glass"), Some("light"))
+            validate_ui_theme(Some("MindVault Default Dark Glass"), Some("light"))
                 .unwrap()
                 .0,
-            Some("DBDelve Light Glass".to_string())
+            Some("MindVault Default Light Glass".to_string())
         );
         // Appearance alone forwards unresolved (GUI's family).
         assert_eq!(

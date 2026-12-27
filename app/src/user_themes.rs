@@ -141,6 +141,7 @@ pub(crate) fn parse_user_theme(
     let mut file: UserThemeFile =
         serde_json::from_str(text).map_err(|e| format!("not a MindVault theme: {e}"))?;
     file.custom.sanitize();
+    file.custom.base_theme = crate::themes::canonical_theme_name(&file.custom.base_theme);
     if file.custom.name.is_empty() {
         file.custom.name = fallback_name.trim().to_string();
     }
@@ -1392,7 +1393,7 @@ mod tests {
     fn user_theme_json_with_tokens() {
         let theme = parse_user_theme(
             r##"{"name":"Midnight","author":"MD","version":"1.0",
-                 "base_theme":"DBDelve Dark","accent_color":"#a78bfa",
+                 "base_theme":"MindVault Default Dark","accent_color":"#a78bfa",
                  "tokens":{"bg":"#101018","syntax.keyword":"#ff79c6",
                            "nope":"#ffffff","border":"junk"}}"##,
             "fallback",

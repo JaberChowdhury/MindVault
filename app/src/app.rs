@@ -1972,7 +1972,7 @@ impl NotesApp {
             // Placeholder until the persisted theme installs below;
             // a SHOT_THEME/SHOT_APPEARANCE override replaces it after
             // restore (see the screenshot hooks).
-            theme_name: "DBDelve Dark",
+            theme_name: "MindVault Default Dark",
             custom_theme: initial_custom,
             saved_themes: initial_saved,
             active_custom_theme: initial_global.active_custom_theme.clone(),
@@ -2232,7 +2232,7 @@ impl NotesApp {
             .theme_name
             .as_deref()
             .filter(|name| crate::themes::find_def(name).is_some())
-            .unwrap_or("DBDelve Dark")
+            .unwrap_or("MindVault Default Dark")
             .to_string();
         // No persist here: restore below re-reads the global
         // file, and writing defaults over it first would lose

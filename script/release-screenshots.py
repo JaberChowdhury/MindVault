@@ -24,7 +24,7 @@ with the manifest asset updated_at from the GitHub API.
 Pair identity rule (the whole point): for every surface, the light and
 dark captures share the same seed vault, HOME, window size (1600x1000
 logical) and SHOT_* env — the ONLY difference is
-SHOT_THEME="DBDelve Light" vs "DBDelve Dark" (app/src/app.rs shot
+SHOT_THEME="MindVault Default Light" vs "MindVault Default Dark" (app/src/app.rs shot
 hooks; theme names from app/src/themes.rs). `pair_envs()` asserts this
 and the unit test pins it, so a ThemeCompare divider never compares
 two different app states.
@@ -67,8 +67,8 @@ SETTLE_MS = "2000"
 FIXTURE_MTIME = 1767225600  # 2026-01-01T00:00:00Z, fixed for all files
 DEFAULT_REPO = "JaberChowdhury/MindVault"
 STABLE_TAG = "website-assets"  # fixed filenames, overwritten per release
-LIGHT_THEME = "DBDelve Light"
-DARK_THEME = "DBDelve Dark"
+LIGHT_THEME = "MindVault Default Light"
+DARK_THEME = "MindVault Default Dark"
 
 # name -> extra SHOT_* env (identical for light and dark; SHOT_THEME is
 # added by pair_envs). Hooks verified in app/src/app.rs.
@@ -103,13 +103,13 @@ PAIRS: dict[str, dict[str, str]] = {
 # per app/src/themes.rs push_family; an unknown name would silently
 # fall back, so keep these exact.
 THEME_SINGLES: dict[str, dict[str, str]] = {
-    "theme-dbdelve-dark": {"SHOT_THEME": "DBDelve Dark"},
-    "theme-dbdelve-light": {"SHOT_THEME": "DBDelve Light"},
+    "theme-default-dark": {"SHOT_THEME": "MindVault Default Dark"},
+    "theme-default-light": {"SHOT_THEME": "MindVault Default Light"},
     "theme-catppuccin": {"SHOT_THEME": "Catppuccin Dark"},
     "theme-tokyo-night": {"SHOT_THEME": "Tokyo Night Dark"},
     "theme-rose-pine": {"SHOT_THEME": "Rosé Pine Dark"},
     "theme-solarized-light": {"SHOT_THEME": "Solarized Light"},
-    "theme-glass": {"SHOT_THEME": "DBDelve Dark Glass",
+    "theme-glass": {"SHOT_THEME": "MindVault Default Dark Glass",
                     "SHOT_GLASS_OPACITY": "65"},
 }
 

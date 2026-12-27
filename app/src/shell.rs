@@ -94,8 +94,8 @@ pub fn item(theme: &Theme, id: impl Into<gpui::ElementId>) -> Stateful<Div> {
     theme.ghost(id)
 }
 
-/// One of the window's caption buttons, drawn the way dbdelve draws them on a
-/// client-decorated window: a compact chip in the control radius, washed on
+/// One of the window's caption buttons, drawn the way the
+/// default theme draws them on a client-decorated window: a compact chip in the control radius, washed on
 /// hover, red for close. Close takes the window down; the other two are the
 /// window's own.
 pub fn caption_button(

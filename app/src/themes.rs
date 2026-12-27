@@ -24,8 +24,8 @@ pub struct ThemeDef {
 
 static LOCAL_FAMILIES: LazyLock<Vec<ThemeFamily>> = LazyLock::new(|| {
     [
-        include_str!("../assets/themes/dbdelve.toml"),
-        include_str!("../assets/themes/dbdelve-black.toml"),
+        include_str!("../assets/themes/mindvault-default.toml"),
+        include_str!("../assets/themes/mindvault-default-black.toml"),
         include_str!("../assets/themes/coral.toml"),
     ]
     .into_iter()
@@ -36,7 +36,7 @@ static LOCAL_FAMILIES: LazyLock<Vec<ThemeFamily>> = LazyLock::new(|| {
 static ALL: LazyLock<Vec<ThemeDef>> = LazyLock::new(|| {
     let mut out = Vec::new();
 
-    // Local (DBDelve) themes first.
+    // Local (MindVault Default) themes first.
     for family in LOCAL_FAMILIES.iter() {
         push_family(&mut out, family);
     }
@@ -101,14 +101,41 @@ pub fn all() -> &'static [ThemeDef] {
     &ALL
 }
 
+/// Pre-rename name of the default family (saved configs, custom
+/// themes, MCP/shot scripts from before the rename). The only
+/// place the old name survives: a migration alias, never shown.
+const LEGACY_DEFAULT_FAMILY: &str = "DBDelve";
+
+/// Map a legacy default-theme name to its current name; any other
+/// name passes through unchanged. Covers the family name and every
+/// variant (`… Dark`, `… Light Glass`, the Black family, …), so a
+/// saved `theme_name`/`base_theme` from before the rename keeps
+/// resolving to the same palette and is rewritten canonically on
+/// the next persist.
+pub fn canonical_theme_name(name: &str) -> String {
+    match name.strip_prefix(LEGACY_DEFAULT_FAMILY) {
+        Some(rest)
+            if rest.is_empty()
+                || rest.starts_with(" Dark")
+                || rest.starts_with(" Light")
+                || rest.starts_with(" Black") =>
+        {
+            format!("MindVault Default{rest}")
+        }
+        _ => name.to_string(),
+    }
+}
+
 pub fn find_family(name: &str) -> Option<&'static ThemeFamily> {
+    let name = canonical_theme_name(name);
     if let Some(f) = LOCAL_FAMILIES.iter().find(|f| f.name == name) {
         return Some(f);
     }
-    ThemeFamily::named(name)
+    ThemeFamily::named(&name)
 }
 
 pub fn find_def(name: &str) -> Option<ThemeDef> {
+    let name = canonical_theme_name(name);
     all().iter().find(|d| d.name == name).copied()
 }
 
@@ -144,8 +171,8 @@ fn parse_shot_override(
     let name = match theme.and_then(find_def) {
         Some(def) => def.name,
         None => match appearance {
-            Some("dark") => "DBDelve Dark",
-            Some("light") => "DBDelve Light",
+            Some("dark") => "MindVault Default Dark",
+            Some("light") => "MindVault Default Light",
             _ => return None,
         },
     };
@@ -355,7 +382,7 @@ fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
 /// choice lands in the persisted theme name instead of evaporating
 /// with the session's appearance mode.
 pub fn counterpart(current_name: &str, appearance: Appearance) -> Option<&'static str> {
-    counterpart_in(all(), current_name, appearance)
+    counterpart_in(all(), &canonical_theme_name(current_name), appearance)
 }
 
 fn counterpart_in(
@@ -472,7 +499,7 @@ pub struct CustomTheme {
     /// Saved-theme name; empty for the live (unsaved) overrides.
     #[serde(default)]
     pub name: String,
-    /// Bundled theme this builds on, e.g. `"DBDelve Dark"`. Empty
+    /// Bundled theme this builds on, e.g. `"MindVault Default Dark"`. Empty
     /// means "whatever family is currently selected" (the live
     /// overrides follow the family picker; a saved theme pins it).
     #[serde(default)]
@@ -868,7 +895,7 @@ mod tests {
     fn sample() -> CustomTheme {
         CustomTheme {
             name: "Midnight Violet".into(),
-            base_theme: "DBDelve Dark".into(),
+            base_theme: "MindVault Default Dark".into(),
             tint_hue: 257.417,
             tint_chroma: 0.046,
             accent_hue: 276.935,
@@ -945,8 +972,50 @@ mod tests {
     }
 
     #[test]
+    fn legacy_default_names_resolve_to_renamed_family() {
+        // Saved configs from before the rename keep their theme.
+        for (legacy, current) in [
+            ("DBDelve", "MindVault Default"),
+            ("DBDelve Dark", "MindVault Default Dark"),
+            ("DBDelve Light", "MindVault Default Light"),
+            ("DBDelve Dark Glass", "MindVault Default Dark Glass"),
+            ("DBDelve Light Glass", "MindVault Default Light Glass"),
+            ("DBDelve Black", "MindVault Default Black"),
+            ("DBDelve Black Dark", "MindVault Default Black Dark"),
+            (
+                "DBDelve Black Dark Glass",
+                "MindVault Default Black Dark Glass",
+            ),
+        ] {
+            assert_eq!(canonical_theme_name(legacy), current);
+        }
+        assert_eq!(canonical_theme_name("Coral Dark"), "Coral Dark");
+        assert_eq!(canonical_theme_name(""), "");
+        let def = find_def("DBDelve Light Glass").unwrap();
+        assert_eq!(def.name, "MindVault Default Light Glass");
+        assert_eq!(def.family, "MindVault Default");
+        assert!(find_family("DBDelve").is_some());
+        assert_eq!(
+            counterpart("DBDelve Dark Glass", Appearance::Light),
+            Some("MindVault Default Light Glass")
+        );
+        // The renamed family is registered in all variants.
+        for name in [
+            "MindVault Default Dark",
+            "MindVault Default Dark Glass",
+            "MindVault Default Light",
+            "MindVault Default Light Glass",
+            "MindVault Default Black Dark",
+            "MindVault Default Black Dark Glass",
+        ] {
+            assert!(find_def(name).is_some(), "{name} registered");
+        }
+        assert!(all().iter().all(|d| !d.name.contains("DBDelve")));
+    }
+
+    #[test]
     fn default_custom_reproduces_family_palette() {
-        let def = find_def("DBDelve Dark").unwrap();
+        let def = find_def("MindVault Default Dark").unwrap();
         let plain = build(&def, 65);
         let custom = build_custom(&def, 65, &CustomTheme::default());
         assert_eq!(to_hex(plain.bg), to_hex(custom.bg));
@@ -957,7 +1026,7 @@ mod tests {
 
     #[test]
     fn overrides_land_on_tokens() {
-        let def = find_def("DBDelve Dark").unwrap();
+        let def = find_def("MindVault Default Dark").unwrap();
         let custom = build_custom(&def, 65, &sample());
         assert_eq!(to_hex(custom.bg), "#17141f");
         assert_eq!(to_hex(custom.accent), "#a78bfa");
@@ -970,7 +1039,7 @@ mod tests {
 
     #[test]
     fn tint_and_accent_sliders_recolour_greys() {
-        let def = find_def("DBDelve Dark").unwrap();
+        let def = find_def("MindVault Default Dark").unwrap();
         let plain = build(&def, 65);
         let mut overrides = CustomTheme {
             tint_hue: 257.0,
@@ -989,7 +1058,7 @@ mod tests {
 
     #[test]
     fn brand_mirrors_built_theme_and_radius() {
-        let def = find_def("DBDelve Dark Glass").unwrap();
+        let def = find_def("MindVault Default Dark Glass").unwrap();
         let overrides = sample();
         let built = build_custom(&def, overrides.glass_opacity, &overrides);
         let brand = brand_for(&built, &def, &overrides);
@@ -1006,15 +1075,19 @@ mod tests {
     #[test]
     fn shot_override_parsing() {
         // Exact theme name wins over appearance; glass clamps.
-        let shot =
-            parse_shot_override(Some("DBDelve Light Glass"), Some("dark"), Some("250")).unwrap();
-        assert_eq!(shot.name, "DBDelve Light Glass");
+        let shot = parse_shot_override(
+            Some("MindVault Default Light Glass"),
+            Some("dark"),
+            Some("250"),
+        )
+        .unwrap();
+        assert_eq!(shot.name, "MindVault Default Light Glass");
         assert_eq!(shot.glass_opacity, Some(100));
         // Appearance alone maps to the default family (the light
         // shot that used to render the persisted dark theme).
         assert_eq!(
             parse_shot_override(None, Some("light"), None).unwrap().name,
-            "DBDelve Light"
+            "MindVault Default Light"
         );
         // Unknown theme falls back to appearance; neither is no override.
         assert_eq!(
@@ -1061,7 +1134,7 @@ mod tests {
     fn glass_plates_and_washes() {
         // Dark: input_bg is a white wash and must stay one;
         // dialog/input plates cover more than the content pane.
-        let def = find_def("DBDelve Dark Glass").unwrap();
+        let def = find_def("MindVault Default Dark Glass").unwrap();
         let t = build(&def, 65);
         assert!(t.vibrancy && t.glass);
         assert!(
@@ -1094,7 +1167,7 @@ mod tests {
         let ink = theme::contrast_ratio(theme::flatten(t.text, card), card);
         assert!(ink > 4.5, "todo card ink {ink:.2}");
         // Hairlines doubled against the opaque def's.
-        let opaque = build(&find_def("DBDelve Dark").unwrap(), 65);
+        let opaque = build(&find_def("MindVault Default Dark").unwrap(), 65);
         assert!(t.border.a > opaque.border.a * 1.9);
         assert!(t.element_active.a > opaque.element_active.a * 1.9);
         // Slider 0: every plate solid.
@@ -1103,7 +1176,7 @@ mod tests {
         assert_eq!(solid.content_opacity, 1.0);
         assert_eq!(solid.surface_dialog.a, 1.0);
         // Light: input_bg is an opaque plate and takes plate alpha.
-        let light = build(&find_def("DBDelve Light Glass").unwrap(), 65);
+        let light = build(&find_def("MindVault Default Light Glass").unwrap(), 65);
         assert!(light.input_bg.a > light.content_opacity);
         assert!(light.input_bg.a < 1.0);
     }
@@ -1134,7 +1207,11 @@ mod tests {
 
     #[test]
     fn brand_ink_floors() {
-        for name in ["DBDelve Dark", "DBDelve Light Glass", "Solarized Light"] {
+        for name in [
+            "MindVault Default Dark",
+            "MindVault Default Light Glass",
+            "Solarized Light",
+        ] {
             let def = find_def(name).unwrap();
             let built = build_custom(&def, 65, &CustomTheme::default());
             let brand = brand_for(&built, &def, &CustomTheme::default());

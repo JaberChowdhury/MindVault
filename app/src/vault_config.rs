@@ -1249,6 +1249,18 @@ fn load_global_from(path: &Path) -> GlobalState {
         state.commander.macros.truncate(256);
         state.saved_themes.truncate(256);
         state.enabled_snippets.truncate(256);
+        // Default-theme rename migration: saved names from before
+        // the rename resolve to the same palette under the new
+        // name (see `themes::canonical_theme_name`); rewriting
+        // here means the next persist stores only the new name.
+        if let Some(name) = &state.theme_name {
+            state.theme_name = Some(crate::themes::canonical_theme_name(name));
+        }
+        state.custom_theme.base_theme =
+            crate::themes::canonical_theme_name(&state.custom_theme.base_theme);
+        for saved in &mut state.saved_themes {
+            saved.base_theme = crate::themes::canonical_theme_name(&saved.base_theme);
+        }
         state.migrate_editor_defaults();
         if state.hotkey_overrides.len() > 1024 {
             state.hotkey_overrides = state.hotkey_overrides.into_iter().take(1024).collect();
@@ -1633,6 +1645,30 @@ mod tests {
     }
 
     #[test]
+    fn legacy_default_theme_names_migrate_on_load() {
+        let root = temp_dir("theme-rename");
+        let global = root.join("state.json");
+        write(
+            &global,
+            r#"{
+                "theme_name": "DBDelve Light Glass",
+                "custom_theme": {"base_theme": "DBDelve Dark"},
+                "saved_themes": [{"name": "Mine", "base_theme": "DBDelve Black Dark"}]
+            }"#,
+        );
+        let state = load_global_from(&global);
+        assert_eq!(
+            state.theme_name.as_deref(),
+            Some("MindVault Default Light Glass")
+        );
+        assert_eq!(state.custom_theme.base_theme, "MindVault Default Dark");
+        assert_eq!(
+            state.saved_themes[0].base_theme,
+            "MindVault Default Black Dark"
+        );
+    }
+
+    #[test]
     fn migration_copies_same_vault_state_and_keeps_global() {
         let root = temp_dir("migrate");
         let vault = root.join("vault");
@@ -1650,7 +1686,7 @@ mod tests {
                     "open_tabs": [{note:?}],
                     "left_width": 300.0,
                     "sort_alpha": true,
-                    "theme_name": "DBDelve Light",
+                    "theme_name": "MindVault Default Light",
                     "glass_opacity": 40
                 }}"#,
                 vault = vault.to_string_lossy(),
@@ -1677,7 +1713,10 @@ mod tests {
 
         // The global half still reads its own fields from the same file.
         let global_state: GlobalState = read_json(&global).unwrap();
-        assert_eq!(global_state.theme_name.as_deref(), Some("DBDelve Light"));
+        assert_eq!(
+            global_state.theme_name.as_deref(),
+            Some("MindVault Default Light")
+        );
         assert_eq!(global_state.glass_opacity, 40);
         // No `fonts` in a legacy file: restore migrates from the
         // custom-theme size rather than jumping to fresh defaults.
@@ -1774,7 +1813,7 @@ mod tests {
             vim_enabled: true,
             glass_opacity: 42,
             corner_curve: "g3".to_string(),
-            theme_name: Some("DBDelve Light Glass".to_string()),
+            theme_name: Some("MindVault Default Light Glass".to_string()),
             autosave_enabled: false,
             git_integration_enabled: false,
             diff_view_mode: "unified".to_string(),
@@ -1903,7 +1942,10 @@ mod tests {
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
-        assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Light Glass"));
+        assert_eq!(
+            loaded.theme_name.as_deref(),
+            Some("MindVault Default Light Glass")
+        );
         assert_eq!(loaded.glass_opacity, 42);
         assert_eq!(loaded.corner_curve, "g3");
         assert!(loaded.readable_line_length);
@@ -2005,11 +2047,11 @@ mod tests {
 
         // The next change overwrites immediately; nothing stale stays.
         state.autosave_enabled = true;
-        state.theme_name = Some("DBDelve Dark".to_string());
+        state.theme_name = Some("MindVault Default Dark".to_string());
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
         assert!(loaded.autosave_enabled);
-        assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Dark"));
+        assert_eq!(loaded.theme_name.as_deref(), Some("MindVault Default Dark"));
         std::fs::remove_dir_all(&root).ok();
     }
 
