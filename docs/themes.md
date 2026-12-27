@@ -2,8 +2,10 @@
 
 MindVault has three theme layers, bottom to top:
 
-1. **Bundled families** (Settings → Appearance → Themes): Bezel + DBDelve
-   families, each in dark/light and normal/glass.
+1. **Bundled families** (Settings → Appearance → Themes): MindVault Default
+   (Dark/Light, each also Glass, plus a Black dark variant), Coral, and the
+   Bezel families. Saved configs naming the default family by its pre-rename
+   name migrate automatically on load, palette unchanged.
 2. **Custom-theme editor**: tint/accent sliders, exact accent/background/text
    colours, radius, interface font size, line width. Saved themes live in the
    global state file.
@@ -41,7 +43,7 @@ metadata and a `tokens` map, so **Export JSON…** output installs as-is:
   "author": "MD",
   "version": "1.2",
   "description": "Violet accent on a slate-tinted dark base.",
-  "base_theme": "DBDelve Dark",
+  "base_theme": "MindVault Default Dark",
   "glass_opacity": 65,
   "radius": 12,
   "font_size": 14,

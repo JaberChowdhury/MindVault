@@ -1541,7 +1541,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         theme,
         "Themes",
         Some(Scope::Global),
-        Some("Bezel, DBDelve and Coral themes, each in a normal and a glass variant."),
+        Some("Bezel, MindVault Default and Coral themes, each in a normal and a glass variant."),
     ));
 
     // 2-column grid: normal | glass

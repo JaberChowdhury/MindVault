@@ -803,7 +803,7 @@ impl NotesApp {
         if let Ok(midnight) = theme(
             r##"{"name":"Midnight Violet","author":"MD","version":"1.2",
                  "description":"Violet accent on a slate-tinted dark base.",
-                 "base_theme":"DBDelve Dark","glass_opacity":65,"radius":12,
+                 "base_theme":"MindVault Default Dark","glass_opacity":65,"radius":12,
                  "accent_color":"#a78bfa","background_color":"#17141f",
                  "text_color":"#ece7f5",
                  "tokens":{"surface":"#1e1a2b","border":"#3b3355",
@@ -816,7 +816,7 @@ impl NotesApp {
         if let Ok(paper) = theme(
             r##"{"name":"Solar Paper","author":"community","version":"0.9",
                  "description":"Warm paper light theme with a brass accent.",
-                 "base_theme":"DBDelve Light","radius":6,
+                 "base_theme":"MindVault Default Light","radius":6,
                  "accent_color":"#b45309","background_color":"#faf6ee",
                  "tokens":{"surface":"#f3ecdd"}}"##,
             "solar-paper",
@@ -827,7 +827,7 @@ impl NotesApp {
         if let Ok(forest) = theme(
             r##"{"name":"Forest Glass","author":"MD",
                  "description":"Green-tinted glass for bright rooms.",
-                 "base_theme":"DBDelve Dark Glass","glass_opacity":55,
+                 "base_theme":"MindVault Default Dark Glass","glass_opacity":55,
                  "accent_color":"#4ade80",
                  "tokens":{"bg":"#0d1a12","surface":"#14261a"}}"##,
             "forest-glass",
@@ -868,7 +868,7 @@ impl NotesApp {
     pub(super) fn seed_theme_editor_shot(&mut self, cx: &mut Context<Self>) {
         let violet = crate::themes::CustomTheme {
             name: "Midnight Violet".into(),
-            base_theme: "DBDelve Dark".into(),
+            base_theme: "MindVault Default Dark".into(),
             tint_hue: 257.417,
             tint_chroma: 0.046,
             accent_hue: 276.935,
@@ -883,7 +883,7 @@ impl NotesApp {
         };
         let paper = crate::themes::CustomTheme {
             name: "Solar Paper".into(),
-            base_theme: "DBDelve Light".into(),
+            base_theme: "MindVault Default Light".into(),
             tint_hue: 58.071,
             tint_chroma: 0.013,
             accent_hue: 45.0,
@@ -901,7 +901,7 @@ impl NotesApp {
         self.settings.tab = crate::settings::SettingsTab::Appearance;
         self.theme_open_slot = Some(crate::themes::ColorSlot::Accent);
         self.theme_message = Some("Loaded theme \u{201c}Midnight Violet\u{201d}.".into());
-        self.install_theme_inner("DBDelve Dark", cx, false);
+        self.install_theme_inner("MindVault Default Dark", cx, false);
         self.sync_theme_pickers(cx);
     }
 

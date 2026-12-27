@@ -199,7 +199,7 @@ Ranked papercuts → fixed:
 2. Glass editor too transparent (muted 2.86:1, body 2.30:1 over
    white). → Separate vibrancy/content curves on effective cover:
    default editor ≈0.92 dark / 0.94 light, chrome ≈0.84/0.88;
-   max glass editor ≈0.80/0.86; slider 0 solid. After: DBDelve
+   max glass editor ≈0.80/0.86; slider 0 solid. After: MindVault Default
    Dark Glass over white text 9.98, muted 5.79 (was 5.96/2.86).
 3. Muted/faint ink under floor in every family. → Ink floors
    (muted ≥0.70, faint ≥0.52); a11y worker additionally ships

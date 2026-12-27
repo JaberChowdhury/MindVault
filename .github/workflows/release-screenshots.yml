@@ -1,7 +1,7 @@
 name: Release screenshots
 
 # Fresh website + README screenshots from the real app
-# (script/release-screenshots.py): identical DBDelve Light/Dark pairs
+# (script/release-screenshots.py): identical MindVault Default Light/Dark pairs
 # from one deterministic seed vault, rendered headlessly through the
 # `shot` example under lavapipe (same deps as visual-regression.yml),
 # converted to WebP and hosted as `website-assets-vN` prerelease

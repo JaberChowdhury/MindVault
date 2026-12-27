@@ -56,7 +56,7 @@ behind the window since the headless capture is opaque).
    override is in force.
 2. **Glass editor too transparent**: one alpha for chrome and
    editor (0.51 dark at default 65) ⇒ editor cover 0.76, muted
-   text 2.86:1 over a white backdrop (DBDelve Dark Glass),
+   text 2.86:1 over a white backdrop (MindVault Default Dark Glass),
    body text as low as 2.30:1 (Solarized Dark Glass over
    white), accent links 1.31:1 (Sentry Dark Glass over white).
    Fixed: separate vibrancy/content curves tuned on effective
@@ -127,15 +127,15 @@ behind the window since the headless capture is opaque).
 ## Numbers
 
 Before (glass slider 65): see `theme-audit-before.txt/csv` in
-wave11-shots. Headlines: DBDelve Dark Glass over white — text
+wave11-shots. Headlines: MindVault Default Dark Glass over white — text
 5.96, muted 2.86, faint 2.30, sidebar muted 3.00, border 1.14;
-DBDelve Light opaque — muted 3.63, faint 2.55.
+MindVault Default Light opaque — muted 3.63, faint 2.55.
 
 After (same slider/backdrops, `theme-audit-after.txt/csv`):
-DBDelve Dark Glass over white — text 9.98, muted 5.79, faint
-3.94, sidebar muted 5.09, border 1.41; DBDelve Light Glass over
+MindVault Default Dark Glass over white — text 9.98, muted 5.79, faint
+3.94, sidebar muted 5.09, border 1.41; MindVault Default Light Glass over
 black — text 12.46, muted 5.18, faint 3.12, sidebar muted 4.59,
-border 1.43; DBDelve Light opaque — muted 5.56, faint 3.25.
+border 1.43; MindVault Default Light opaque — muted 5.56, faint 3.25.
 Rows under floor across all defs/backdrops: content text
 23 → 14, muted 230 → 67, faint 204 → 76, dialog text 18 → 12,
 input text 22 → 10. The remaining failures concentrate in

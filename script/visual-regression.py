@@ -67,14 +67,14 @@ FIXTURE_MTIME = 1767225600  # 2026-01-01T00:00:00Z, fixed for all files
 # (app/src/themes.rs); glass variants pin the opacity slider so the
 # golden does not depend on persisted settings.
 VARIANTS = {
-    "main-dark": {"SHOT_THEME": "DBDelve Dark"},
-    "main-light": {"SHOT_THEME": "DBDelve Light"},
-    "main-dark-glass": {"SHOT_THEME": "DBDelve Dark Glass",
+    "main-dark": {"SHOT_THEME": "MindVault Default Dark"},
+    "main-light": {"SHOT_THEME": "MindVault Default Light"},
+    "main-dark-glass": {"SHOT_THEME": "MindVault Default Dark Glass",
                         "SHOT_GLASS_OPACITY": "65"},
-    "main-light-glass": {"SHOT_THEME": "DBDelve Light Glass",
+    "main-light-glass": {"SHOT_THEME": "MindVault Default Light Glass",
                          "SHOT_GLASS_OPACITY": "65"},
-    "palette-dark": {"SHOT_THEME": "DBDelve Dark", "SHOT_PALETTE": "1"},
-    "search-dark": {"SHOT_THEME": "DBDelve Dark",
+    "palette-dark": {"SHOT_THEME": "MindVault Default Dark", "SHOT_PALETTE": "1"},
+    "search-dark": {"SHOT_THEME": "MindVault Default Dark",
                     "SHOT_SEARCH": "quixotic"},
 }
 

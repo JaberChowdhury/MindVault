@@ -9,8 +9,8 @@ CI: [`.github/workflows/release-screenshots.yml`](../.github/workflows/release-s
 
 Every surface is captured twice from the **same** deterministic seed
 vault, throwaway `HOME`, window size (1600×1000 logical) and `SHOT_*`
-env. The only difference is `SHOT_THEME="DBDelve Light"` vs
-`"DBDelve Dark"`, so the website's ThemeCompare divider compares
+env. The only difference is `SHOT_THEME="MindVault Default Light"` vs
+`"MindVault Default Dark"`, so the website's ThemeCompare divider compares
 themes, never two different app states. `pair_envs()` asserts this;
 `script/test_release_screenshots.py` pins it.
 

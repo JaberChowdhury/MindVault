@@ -38,8 +38,8 @@ class PairList(unittest.TestCase):
             home = Path(tmp)
             for name in rs.PAIRS:
                 light, dark = rs.pair_envs(name, home)
-                self.assertEqual(light["SHOT_THEME"], "DBDelve Light")
-                self.assertEqual(dark["SHOT_THEME"], "DBDelve Dark")
+                self.assertEqual(light["SHOT_THEME"], "MindVault Default Light")
+                self.assertEqual(dark["SHOT_THEME"], "MindVault Default Dark")
                 diff = {k for k in set(light) | set(dark)
                         if light.get(k) != dark.get(k)}
                 self.assertEqual(diff, {"SHOT_THEME"}, name)
@@ -53,7 +53,7 @@ class PairList(unittest.TestCase):
             self.assertIn(f"{name}-dark.webp", files)
             self.assertIn(f"{name}.webp", files)  # dark single
         self.assertIn("todo.webp", files)
-        self.assertIn("theme-dbdelve-dark.webp", files)
+        self.assertIn("theme-default-dark.webp", files)
         self.assertEqual(len(files), len(set(files)))
 
 
@@ -81,12 +81,12 @@ class SeedAndManifest(unittest.TestCase):
             png = Path(tmp) / "x.png"
             png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 8
                             + struct.pack(">II", 1600, 1000))
-            entry = rs.file_entry(png, "DBDelve Dark")
+            entry = rs.file_entry(png, "MindVault Default Dark")
             self.assertEqual((entry["width"], entry["height"]), (1600, 1000))
             self.assertEqual(
                 entry["sha256"],
                 hashlib.sha256(png.read_bytes()).hexdigest())
-            self.assertEqual(entry["theme"], "DBDelve Dark")
+            self.assertEqual(entry["theme"], "MindVault Default Dark")
 
 
 class DryRunAndRewrites(unittest.TestCase):
