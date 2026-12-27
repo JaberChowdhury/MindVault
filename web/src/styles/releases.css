@@ -79,3 +79,8 @@
 @media(prefers-reduced-motion:reduce){
   .skeleton span{animation:none}
 }
+
+.asset-side{flex-wrap:wrap;justify-content:flex-end}
+.os-picker .groove{max-width:100%}
+.rel-notes summary{cursor:pointer;font-weight:600;padding:var(--space-sm) 0}
+@media(max-width:640px){.asset-side{justify-content:space-between}.groove{max-width:100%}}

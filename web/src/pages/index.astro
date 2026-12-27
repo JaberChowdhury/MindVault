@@ -56,7 +56,7 @@ const compare = [
         </div>
         <span class="pressed" aria-hidden="true">Yours</span>
       </div>
-      <figcaption>The real app, v0.0.8, demo vault. Drag the divider between the default light and dark themes. Every screenshot was captured from the app. No mockups.</figcaption>
+      <figcaption>The real app, latest release, demo vault. Drag the divider between the default light and dark themes. Every screenshot was captured from the app. No mockups.</figcaption>
     </figure>
   </div>
 </div>
@@ -113,16 +113,16 @@ const compare = [
   <section id="themes">
     <h2>90 and more themes, in the app</h2>
     <p class="sub">Dark, light and glass, with custom accent, radius and glass opacity. Pick one. The sheet below is the real app wearing it.</p>
-    <div class="groove" role="tablist" aria-label="Theme preview">
+    <div class="groove" role="group" aria-label="Theme preview">
       {themes.map(([id, label], i) => (
-        <button role="tab" data-theme={id} aria-selected={i === 0 ? 'true' : 'false'}>{label}</button>
+        <button  data-theme={id} aria-pressed={i === 0 ? 'true' : 'false'}>{label}</button>
       ))}
     </div>
     <figure data-reveal>
       <div class="stock sheet-img">
         <img id="theme-img" src={`${IMG}/theme-dbdelve-dark.webp`} alt="MindVault in the DBDelve Dark theme" width="1600" height="1000" loading="lazy" />
       </div>
-      <figcaption id="theme-cap">DBDelve Dark, the default. Captured from v0.0.8.</figcaption>
+      <figcaption id="theme-cap">DBDelve Dark, the default. Captured from the latest release.</figcaption>
     </figure>
   </section>
 
@@ -132,7 +132,7 @@ const compare = [
     <h2>Against Obsidian, plainly</h2>
     <p class="sub">MindVault exists because its author wanted Obsidian’s model with the popular plugins built in and nothing phoning home. Obsidian is still the more mature product. If you need mobile apps or a specific community plugin today, use Obsidian.</p>
     <div class="stock tablewrap"><table class="vs-table">
-      <thead><tr><th scope="col"></th><th scope="col">MindVault</th><th scope="col">Obsidian</th></tr></thead>
+      <thead><tr><th scope="col"><span class="sr-only">Feature</span></th><th scope="col">MindVault</th><th scope="col">Obsidian</th></tr></thead>
       <tbody>
         {compare.map(([k, a, b]) => <tr><th scope="row">{k}</th><td>{a}</td><td>{b}</td></tr>)}
       </tbody>
@@ -190,13 +190,14 @@ const compare = [
   (() => {
     const img = document.getElementById('theme-img'), cap = document.getElementById('theme-cap');
     document.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
-      document.querySelectorAll('[data-theme]').forEach((x) => x.setAttribute('aria-selected', 'false'));
-      b.setAttribute('aria-selected', 'true');
+      document.querySelectorAll('[data-theme]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+      b.setAttribute('aria-pressed', 'true');
       const pre = new Image();
       pre.onload = () => { img.closest('.sheet-img').classList.remove('is-loading'); img.src = pre.src; img.alt = `MindVault in the ${b.textContent.trim()} theme`; };
       img.closest('.sheet-img').classList.add('is-loading');
-      pre.src = `${IMG}/${b.dataset.theme}.webp`;
-      cap.textContent = `${b.textContent.trim()}. Captured from v0.0.8.`;
+      const v = (() => { try { return JSON.parse(localStorage.getItem('mv-img-v') ?? '{}').v ?? ''; } catch { return ''; } })();
+      pre.src = `${IMG}/${b.dataset.theme}.webp${v ? `?v=${v}` : ''}`;
+      cap.textContent = `${b.textContent.trim()}. Captured from the latest release.`;
     }));
   })();
 

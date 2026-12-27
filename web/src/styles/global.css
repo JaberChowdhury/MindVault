@@ -126,7 +126,7 @@ section.tight{padding-top:var(--space-4xl)}
   min-height:44px;padding:0 var(--space-md);font-size:15px;font-weight:500;white-space:nowrap;
   transition:transform var(--dur-short) var(--ease-out),color var(--dur-short) var(--ease-out)}
 .groove button:hover{color:var(--color-ink)}
-.groove button[aria-selected="true"]{background-color:var(--color-cotton);background-image:var(--tex-cotton);color:var(--color-print);
+.groove button[aria-pressed="true"]{background-color:var(--color-cotton);background-image:var(--tex-cotton);color:var(--color-print);
   box-shadow:var(--edge-stock),var(--cast-stock)}
 .sheet-img{padding:var(--space-sm)}
 .sheet-img img{border-radius:4px;width:100%}
@@ -190,7 +190,7 @@ details.faq .a{padding:0 0 var(--space-md);color:var(--color-muted);max-width:65
   padding:var(--space-lg);box-shadow:var(--cast-stock)}
 .cmd h3{color:var(--color-board-type);margin-bottom:var(--space-md)}
 .cmd .line{display:flex;align-items:center;gap:var(--space-md)}
-.cmd code{white-space:nowrap;overflow-x:auto;padding-bottom:var(--space-2xs)}
+.cmd code{white-space:nowrap;overflow-x:auto;min-width:0;flex:1;padding-bottom:var(--space-2xs)}
 .cmd button{margin-left:auto;flex:none}
 footer{border-top:1px solid var(--color-rule);margin-top:var(--space-5xl);padding:var(--space-xl) 0 var(--space-2xl);
   color:var(--color-muted);font-size:15px}
@@ -322,3 +322,5 @@ dialog#lightbox[open]{animation:lb-in 220ms var(--ease-out)}
   .is-loading::after{animation:none}
   dialog#lightbox[open]{animation:none}
 }
+
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

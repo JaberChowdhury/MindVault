@@ -1,0 +1,13 @@
+---
+import Base from '../layouts/Base.astro';
+import { gh } from '../data';
+---
+<Base title="Not found, MindVault" description="That page is not in this vault.">
+<main class="wrap">
+  <div class="page-head">
+    <h1>Not in this vault.</h1>
+    <p class="lede">That page does not exist. The notes, however, are all plain files.</p>
+    <p><a class="btn btn--ink" href="/">Home</a> <a class="btn btn--card" href="/features/">Features</a> <a class="btn btn--card" href="/download/">Download</a> <a class="btn btn--card" href={`${gh}/tree/main/docs`}>Docs</a></p>
+  </div>
+</main>
+</Base>

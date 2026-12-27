@@ -1,0 +1,677 @@
+{
+  "tag": "website-assets",
+  "img": "https://github.com/JaberChowdhury/MindVault/releases/download/website-assets",
+  "pairs": {
+    "hero": {
+      "light": "hero-light.webp",
+      "dark": "hero-dark.webp"
+    },
+    "editor": {
+      "light": "editor-light.webp",
+      "dark": "editor-dark.webp"
+    },
+    "core-plugins": {
+      "light": "core-plugins-light.webp",
+      "dark": "core-plugins-dark.webp"
+    },
+    "mcp-log": {
+      "light": "mcp-log-light.webp",
+      "dark": "mcp-log-dark.webp"
+    },
+    "pdf-export": {
+      "light": "pdf-export-light.webp",
+      "dark": "pdf-export-dark.webp"
+    },
+    "version-history": {
+      "light": "version-history-light.webp",
+      "dark": "version-history-dark.webp"
+    },
+    "terminal": {
+      "light": "terminal-light.webp",
+      "dark": "terminal-dark.webp"
+    },
+    "todo-board": {
+      "light": "todo-board-light.webp",
+      "dark": "todo-board-dark.webp"
+    },
+    "todo-card": {
+      "light": "todo-card-light.webp",
+      "dark": "todo-card-dark.webp"
+    },
+    "source-mode": {
+      "light": "source-mode-light.webp",
+      "dark": "source-mode-dark.webp"
+    },
+    "reading-mode": {
+      "light": "reading-mode-light.webp",
+      "dark": "reading-mode-dark.webp"
+    },
+    "graph": {
+      "light": "graph-light.webp",
+      "dark": "graph-dark.webp"
+    },
+    "dataview": {
+      "light": "dataview-light.webp",
+      "dark": "dataview-dark.webp"
+    },
+    "mermaid": {
+      "light": "mermaid-light.webp",
+      "dark": "mermaid-dark.webp"
+    },
+    "calendar": {
+      "light": "calendar-light.webp",
+      "dark": "calendar-dark.webp"
+    },
+    "search": {
+      "light": "search-light.webp",
+      "dark": "search-dark.webp"
+    },
+    "canvas": {
+      "light": "canvas-light.webp",
+      "dark": "canvas-dark.webp"
+    },
+    "settings": {
+      "light": "settings-light.webp",
+      "dark": "settings-dark.webp"
+    }
+  },
+  "manifest": {
+    "width": 1600,
+    "height": 1000,
+    "quality": 72,
+    "seed_sha256": "d28a7fba04284f265d904565fc76f5d92f627b70ad32659d18731e38aebf0acd",
+    "commit": "2f68734f6ff6c469474b87ec589caabfe2afc233",
+    "app_version": "0.0.10",
+    "pairs": {
+      "hero": {
+        "env": {},
+        "light": {
+          "file": "hero-light.webp",
+          "sha256": "4554beb417930916e4cd2b38758ba1348925cb457bfcdb74aafe2f32194d6d45",
+          "bytes": 38998,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "hero-dark.webp",
+          "sha256": "8d3ec744a17c3eaeefab8ee797d435ec15dfb26db8a18210379b209174e4ffb4",
+          "bytes": 38390,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "editor": {
+        "env": {
+          "SHOT_MODE": "live"
+        },
+        "light": {
+          "file": "editor-light.webp",
+          "sha256": "81fe2cd03cfbd7416b11da6b7ecf8286ff0e741327adac8900669ca0c7511cba",
+          "bytes": 36134,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "editor-dark.webp",
+          "sha256": "0efb1cdc65db9d0308c99345a151c50071b6f52d2b66d92816968a2d867aa669",
+          "bytes": 35364,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "core-plugins": {
+        "env": {
+          "SHOT_SETTINGS": "core-plugins"
+        },
+        "light": {
+          "file": "core-plugins-light.webp",
+          "sha256": "5f209980f06b2ea1173534d47700b64f7565a6e098c594f9429948edb1be0298",
+          "bytes": 35990,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "core-plugins-dark.webp",
+          "sha256": "a7adb154fb4df85d45537ec4dd2f835303181d8e398dfe26365844df25417d21",
+          "bytes": 32540,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "mcp-log": {
+        "env": {
+          "SHOT_MCP_LOG": "1"
+        },
+        "light": {
+          "file": "mcp-log-light.webp",
+          "sha256": "838cbb13a73a5a190802eaa664196d071ce593d97f2e21e996066efd542fb2e0",
+          "bytes": 28660,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "mcp-log-dark.webp",
+          "sha256": "6d53f43598dbadc630e25744b8d96e9ac2dfce7ff6a59149b8a898cb1b13d6d2",
+          "bytes": 24686,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "pdf-export": {
+        "env": {
+          "SHOT_PDF_EXPORT": "1"
+        },
+        "light": {
+          "file": "pdf-export-light.webp",
+          "sha256": "ffc7dabe4fa5cb4dc90ebb6adaf8eafce9afcf45b2df9bfb05650705b3a0f5e8",
+          "bytes": 29482,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "pdf-export-dark.webp",
+          "sha256": "ceb3d86707dfc485b9f20513b45cf02c70d7a8db91f13f7c3eec8b352c9d3ea0",
+          "bytes": 26064,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "version-history": {
+        "env": {
+          "SHOT_HISTORY": "1"
+        },
+        "light": {
+          "file": "version-history-light.webp",
+          "sha256": "8c1d213d3aac16195280fc14f0da1c219f59d29a29932f0855eab69b62cf0326",
+          "bytes": 44754,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "version-history-dark.webp",
+          "sha256": "865a9b766211d282bd8d82ddf1c4e593232c1eb7e4eb824634ee510548b79285",
+          "bytes": 44736,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "terminal": {
+        "env": {
+          "SHOT_TERMINAL": "1",
+          "SHOT_TERMINAL_CMD": "echo mindvault && ls *.md"
+        },
+        "light": {
+          "file": "terminal-light.webp",
+          "sha256": "6caa746736ce9cc0cd82b0acfde37479e5601c02b764adb2e5324f29e2e035c1",
+          "bytes": 36528,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "terminal-dark.webp",
+          "sha256": "2a6c18212a0939ea16bf995c2cec213e9f754167e04a884010cfda1e974129ab",
+          "bytes": 36156,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "todo-board": {
+        "env": {
+          "SHOT_TODO": "board"
+        },
+        "light": {
+          "file": "todo-board-light.webp",
+          "sha256": "b5a1c78c26591d7e103a3bdfa0dc5ba68e4fcf1baee5bb984a9f13edeb6ad30c",
+          "bytes": 53054,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "todo-board-dark.webp",
+          "sha256": "fe5e5dbcf07d0eb9aceb575d764d54c307e02606dabb293561ba81176577372c",
+          "bytes": 52288,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "todo-card": {
+        "env": {
+          "SHOT_TODO": "modal"
+        },
+        "light": {
+          "file": "todo-card-light.webp",
+          "sha256": "d0223cd7b6eb90753978fcb8825675f102e6cd0940631c1a01b25ccbb93bc75a",
+          "bytes": 44714,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "todo-card-dark.webp",
+          "sha256": "fff273295ea0e01b215c65ca6e58bb72315d52faa4c447830f6aa0cb3123675a",
+          "bytes": 39270,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "source-mode": {
+        "env": {
+          "SHOT_MODE": "source"
+        },
+        "light": {
+          "file": "source-mode-light.webp",
+          "sha256": "bb13cbf6168fe78b4b201ab1be53a6b14deaf87e26ba4b2033ebd2a40d25134c",
+          "bytes": 39072,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "source-mode-dark.webp",
+          "sha256": "3231e486e1bb6057b8208ee95c222e91e9a14a2fc5a2cb1acab8a26b7a59b414",
+          "bytes": 38032,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "reading-mode": {
+        "env": {
+          "SHOT_MODE": "reading"
+        },
+        "light": {
+          "file": "reading-mode-light.webp",
+          "sha256": "e45077232e69686cedd39eafbb8783ee17ae17227514b0597c6dbbfffdee4249",
+          "bytes": 37196,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "reading-mode-dark.webp",
+          "sha256": "9d3399ff87b781c99e29fe19fe89a3594ea4300f44b99bd87b7f1d1c2c38fe7b",
+          "bytes": 40114,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "graph": {
+        "env": {
+          "SHOT_GRAPH": "global"
+        },
+        "light": {
+          "file": "graph-light.webp",
+          "sha256": "72479e5887302fec4c30a9a3bb31659478b9eadfbe9a118f516c64eadd472ce1",
+          "bytes": 15826,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "graph-dark.webp",
+          "sha256": "ac2adf8ec0d02e129d2d0f185d57e7b1b871ec2199dfe002787165aa6bc6dabe",
+          "bytes": 15400,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "dataview": {
+        "env": {
+          "SHOT_URI": "mindvault://open?file=Queries.md"
+        },
+        "light": {
+          "file": "dataview-light.webp",
+          "sha256": "83c544377ed8086e5202e4ba1c9033632ed8b403777ead5825b3100b969bb200",
+          "bytes": 24306,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "dataview-dark.webp",
+          "sha256": "5562c56fb88b60195108ce36cba2bc62ed1da9387251087fdcefcdb28ff652dd",
+          "bytes": 23666,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "mermaid": {
+        "env": {
+          "SHOT_LPW": "1"
+        },
+        "light": {
+          "file": "mermaid-light.webp",
+          "sha256": "637b97c8a8b549988985f90a5dab7ff8291053f1b9ee55ec9a0f980a218a0e00",
+          "bytes": 31018,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "mermaid-dark.webp",
+          "sha256": "47d2f7a98dc827411fe3d82632e95f311169e22431aedd1688f9ab14cd3b7679",
+          "bytes": 30536,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "calendar": {
+        "env": {
+          "SHOT_NAV": "calendar"
+        },
+        "light": {
+          "file": "calendar-light.webp",
+          "sha256": "12c3777e3334d2d71c7564754d6b95444cc32ea8b6d954bb4cbbae1168827ba0",
+          "bytes": 53312,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "calendar-dark.webp",
+          "sha256": "f8aa47219286b2b79df39c6aa0050134517ce2c25333ce525df55de90da6d137",
+          "bytes": 55896,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "search": {
+        "env": {
+          "SHOT_SEARCH": "mindvault"
+        },
+        "light": {
+          "file": "search-light.webp",
+          "sha256": "62a6c3280b25292dbc4becb6f07349a4ef307cc7d805e9088abbadc052a94c63",
+          "bytes": 37932,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "search-dark.webp",
+          "sha256": "a7a74f5eca5521b68b7d21eea0bd1319bbd3fdcc7219fdb0d8bf8f17c99f90ca",
+          "bytes": 40414,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "canvas": {
+        "env": {
+          "MINDVAULT_OPEN_CANVAS": "{vault}/Board.canvas"
+        },
+        "light": {
+          "file": "canvas-light.webp",
+          "sha256": "c86c31fc4c58079a400c7a59da2b50950deabb29373214334844ade1aa471ee0",
+          "bytes": 28446,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "canvas-dark.webp",
+          "sha256": "6f2a49a08b0fa8b801e7b74cb87e547119589c4fcd577ad5247a0649c5d42ae5",
+          "bytes": 28060,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      },
+      "settings": {
+        "env": {
+          "SHOT_SETTINGS": "general"
+        },
+        "light": {
+          "file": "settings-light.webp",
+          "sha256": "ac08b1ab2d7f814fbb73063d0eb112f0f3f0656b5905a9f552f1e9591986d381",
+          "bytes": 34402,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Light"
+        },
+        "dark": {
+          "file": "settings-dark.webp",
+          "sha256": "37d75e35c4de5c070de8422726c22e8b206c4c57243109f968e6df95ae170a72",
+          "bytes": 30956,
+          "width": 1600,
+          "height": 1000,
+          "theme": "DBDelve Dark"
+        }
+      }
+    },
+    "singles": {
+      "hero": {
+        "file": "hero.webp",
+        "sha256": "8d3ec744a17c3eaeefab8ee797d435ec15dfb26db8a18210379b209174e4ffb4",
+        "bytes": 38390,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "editor": {
+        "file": "editor.webp",
+        "sha256": "0efb1cdc65db9d0308c99345a151c50071b6f52d2b66d92816968a2d867aa669",
+        "bytes": 35364,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "core-plugins": {
+        "file": "core-plugins.webp",
+        "sha256": "a7adb154fb4df85d45537ec4dd2f835303181d8e398dfe26365844df25417d21",
+        "bytes": 32540,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "mcp-log": {
+        "file": "mcp-log.webp",
+        "sha256": "6d53f43598dbadc630e25744b8d96e9ac2dfce7ff6a59149b8a898cb1b13d6d2",
+        "bytes": 24686,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "pdf-export": {
+        "file": "pdf-export.webp",
+        "sha256": "ceb3d86707dfc485b9f20513b45cf02c70d7a8db91f13f7c3eec8b352c9d3ea0",
+        "bytes": 26064,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "version-history": {
+        "file": "version-history.webp",
+        "sha256": "865a9b766211d282bd8d82ddf1c4e593232c1eb7e4eb824634ee510548b79285",
+        "bytes": 44736,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "terminal": {
+        "file": "terminal.webp",
+        "sha256": "2a6c18212a0939ea16bf995c2cec213e9f754167e04a884010cfda1e974129ab",
+        "bytes": 36156,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "todo-board": {
+        "file": "todo-board.webp",
+        "sha256": "fe5e5dbcf07d0eb9aceb575d764d54c307e02606dabb293561ba81176577372c",
+        "bytes": 52288,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "todo-card": {
+        "file": "todo-card.webp",
+        "sha256": "fff273295ea0e01b215c65ca6e58bb72315d52faa4c447830f6aa0cb3123675a",
+        "bytes": 39270,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "source-mode": {
+        "file": "source-mode.webp",
+        "sha256": "3231e486e1bb6057b8208ee95c222e91e9a14a2fc5a2cb1acab8a26b7a59b414",
+        "bytes": 38032,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "reading-mode": {
+        "file": "reading-mode.webp",
+        "sha256": "9d3399ff87b781c99e29fe19fe89a3594ea4300f44b99bd87b7f1d1c2c38fe7b",
+        "bytes": 40114,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "graph": {
+        "file": "graph.webp",
+        "sha256": "ac2adf8ec0d02e129d2d0f185d57e7b1b871ec2199dfe002787165aa6bc6dabe",
+        "bytes": 15400,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "dataview": {
+        "file": "dataview.webp",
+        "sha256": "5562c56fb88b60195108ce36cba2bc62ed1da9387251087fdcefcdb28ff652dd",
+        "bytes": 23666,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "mermaid": {
+        "file": "mermaid.webp",
+        "sha256": "47d2f7a98dc827411fe3d82632e95f311169e22431aedd1688f9ab14cd3b7679",
+        "bytes": 30536,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "calendar": {
+        "file": "calendar.webp",
+        "sha256": "f8aa47219286b2b79df39c6aa0050134517ce2c25333ce525df55de90da6d137",
+        "bytes": 55896,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "search": {
+        "file": "search.webp",
+        "sha256": "a7a74f5eca5521b68b7d21eea0bd1319bbd3fdcc7219fdb0d8bf8f17c99f90ca",
+        "bytes": 40414,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "canvas": {
+        "file": "canvas.webp",
+        "sha256": "6f2a49a08b0fa8b801e7b74cb87e547119589c4fcd577ad5247a0649c5d42ae5",
+        "bytes": 28060,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "settings": {
+        "file": "settings.webp",
+        "sha256": "37d75e35c4de5c070de8422726c22e8b206c4c57243109f968e6df95ae170a72",
+        "bytes": 30956,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "todo": {
+        "file": "todo.webp",
+        "sha256": "fe5e5dbcf07d0eb9aceb575d764d54c307e02606dabb293561ba81176577372c",
+        "bytes": 52288,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "theme-dbdelve-dark": {
+        "file": "theme-dbdelve-dark.webp",
+        "sha256": "8d3ec744a17c3eaeefab8ee797d435ec15dfb26db8a18210379b209174e4ffb4",
+        "bytes": 38390,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark"
+      },
+      "theme-dbdelve-light": {
+        "file": "theme-dbdelve-light.webp",
+        "sha256": "4554beb417930916e4cd2b38758ba1348925cb457bfcdb74aafe2f32194d6d45",
+        "bytes": 38998,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Light"
+      },
+      "theme-catppuccin": {
+        "file": "theme-catppuccin.webp",
+        "sha256": "c485ff92615468d83eae7d1494973d58530faaed165e8c40775c417d48760c1d",
+        "bytes": 37638,
+        "width": 1600,
+        "height": 1000,
+        "theme": "Catppuccin Dark"
+      },
+      "theme-tokyo-night": {
+        "file": "theme-tokyo-night.webp",
+        "sha256": "4750e430cc54692a052d6ac8e838d4cf83ee3d0a61e34de4bbca4e7f29e1e4f9",
+        "bytes": 38276,
+        "width": 1600,
+        "height": 1000,
+        "theme": "Tokyo Night Dark"
+      },
+      "theme-rose-pine": {
+        "file": "theme-rose-pine.webp",
+        "sha256": "0d5b6b574da3d0c1ed18e64a885cfc7b806ba333cffdb06128f70d1847707187",
+        "bytes": 37268,
+        "width": 1600,
+        "height": 1000,
+        "theme": "Ros\u00e9 Pine Dark"
+      },
+      "theme-solarized-light": {
+        "file": "theme-solarized-light.webp",
+        "sha256": "aa60e138e7d5c6937a2ffdccc043b75ed94e5f45d4bfbf70fce7925f3f8792dd",
+        "bytes": 34820,
+        "width": 1600,
+        "height": 1000,
+        "theme": "Solarized Light"
+      },
+      "theme-glass": {
+        "file": "theme-glass.webp",
+        "sha256": "0b6a616e7eb52b89ed3ca4272c574ff9de2e26d4dc6d24656b330b6f5a52ea78",
+        "bytes": 39180,
+        "width": 1600,
+        "height": 1000,
+        "theme": "DBDelve Dark Glass"
+      }
+    },
+    "carried_forward": [],
+    "tag": "website-assets"
+  }
+}

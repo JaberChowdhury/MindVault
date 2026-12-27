@@ -4,26 +4,18 @@ name: Release screenshots
 # (script/release-screenshots.py): identical DBDelve Light/Dark pairs
 # from one deterministic seed vault, rendered headlessly through the
 # `shot` example under lavapipe (same deps as visual-regression.yml),
-# converted to WebP and hosted as `website-assets-vN` prerelease
-# assets — images never enter git. The follow-up commit only bumps
-# web/src/data.ts IMG, web/src/data/screenshots.json and README.md
-# image URLs to the new tag.
+# converted to WebP and hosted under the STABLE `website-assets`
+# prerelease tag with fixed filenames, overwritten (--clobber) on
+# every run — images never enter git and README/website URLs never
+# change, so no manifest commit is needed per release. manifest.json
+# in that release records app version/commit/sha256 per file.
 #
-# Manual dispatch is the normal path (review the captures first);
-# a published app release also triggers it so screenshots track the
-# shipped build. Never runs on push/PR: uploading release assets and
-# committing URL bumps are deliberate acts.
+# A published app release triggers it automatically so screenshots
+# track the shipped build with zero manual steps; manual dispatch
+# re-captures on demand. Never runs on push/PR.
 
 on:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "website-assets-vN (blank = current IMG tag + 1)"
-        default: ""
-      update_manifest:
-        description: "Commit data.ts/screenshots.json/README URL bump"
-        type: boolean
-        default: true
   release:
     types: [published]
 
@@ -32,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write # release assets + manifest commit
+  contents: write # overwrite stable release assets
 
 env:
   CARGO_TERM_COLOR: always
@@ -44,7 +36,7 @@ jobs:
   screenshots:
     name: capture pairs + upload website-assets
     # A website-assets prerelease must not retrigger itself.
-    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'website-assets-')
+    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name != 'website-assets'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -73,19 +65,11 @@ jobs:
         run: python3 script/release-screenshots.py
       - name: Build shot example
         run: cargo build -p markdown-editor --example shot --locked
-      - name: Capture, upload, rewrite manifest URLs
+      - name: Capture + overwrite stable website-assets
         run: |
-          args=(--capture --upload
-                --shot-bin target/debug/examples/shot
-                --out /tmp/mv-release-screenshots)
-          if [ -n "${{ inputs.tag }}" ]; then
-            args+=(--tag "${{ inputs.tag }}")
-          fi
-          if [ "${{ github.event_name }}" = "release" ] || \
-             [ "${{ inputs.update_manifest }}" = "true" ]; then
-            args+=(--update-manifest)
-          fi
-          python3 script/release-screenshots.py "${args[@]}"
+          python3 script/release-screenshots.py --capture --upload \
+            --shot-bin target/debug/examples/shot \
+            --out /tmp/mv-release-screenshots
       # Captures as a build artifact too, so a human can eyeball the
       # pairs without downloading release assets. Not committed.
       - name: Upload captures artifact
@@ -95,15 +79,3 @@ jobs:
           name: release-screenshots
           path: /tmp/mv-release-screenshots/*.webp
           if-no-files-found: ignore
-      - name: Commit manifest URL bump
-        if: github.event_name == 'release' || inputs.update_manifest
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add web/src/data.ts web/src/data/screenshots.json README.md
-          if git diff --cached --quiet; then
-            echo "no manifest changes to commit"
-          else
-            git commit -m "docs: point website + README screenshots at new website-assets tag"
-            git push
-          fi

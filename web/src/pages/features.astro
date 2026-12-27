@@ -28,7 +28,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
 <main class="wrap">
   <div class="page-head">
     <h1>Everything below is in the app.</h1>
-    <p class="lede">No plugin hunting for the tools people use daily. Each feature names what it cannot do yet, beside the claim. Screenshots are the real app, v0.0.8. Latest release: <span data-latest-version data-latest-date={latestDate}>{latestTag}</span>.</p>
+    <p class="lede">No plugin hunting for the tools people use daily. Each feature names what it cannot do yet, beside the claim. Screenshots are the real app, latest release. Latest release: <span data-latest-version data-latest-date={latestDate}>{latestTag}</span>.</p>
     <div class="figure-row">
       <div data-reveal><div class="n">39</div><p>Core plugins in one registry. Turn one off and its icon, commands and panels go with it.</p></div>
       <div data-reveal><div class="n">55</div><p>MCP tools for agents, off by default, in four permission tiers you grant per vault.</p></div>
@@ -51,7 +51,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
       </div>
       <figure data-reveal>
         <div class="stock sheet-img"><ThemeCompare name="editor" alt="MindVault live preview editor with a table, callout and checklist" caption="MindVault live preview editor with a table, callout and checklist. Drag the divider between light and dark." /></div>
-        <figcaption>Live preview in v0.0.8. The same note opens in block, source or reading view.</figcaption>
+        <figcaption>Live preview, latest release. The same note opens in block, source or reading view.</figcaption>
       </figure>
     </div>
   </section>
@@ -201,9 +201,9 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
 
   <section id="screens">
     <h2>The rest of the app</h2>
-    <p class="sub">Graph, boards, queries, canvas, calendar, search. Captured from v0.0.8. Drag the divider between light and dark, or enlarge a sheet.</p>
-    <div class="groove" role="tablist" aria-label="Screenshot">
-      {views.map(([id, label], i) => <button role="tab" data-view={id} aria-selected={i === 0 ? 'true' : 'false'}>{label}</button>)}
+    <p class="sub">Graph, boards, queries, canvas, calendar, search. Captured from the latest release. Drag the divider between light and dark, or enlarge a sheet.</p>
+    <div class="groove" role="group" aria-label="Screenshot">
+      {views.map(([id, label], i) => <button  data-view={id} aria-pressed={i === 0 ? 'true' : 'false'}>{label}</button>)}
     </div>
     <figure class="screen" data-reveal>
       <div class="stock sheet-img">
@@ -236,8 +236,8 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
     const imgDark = root.querySelector('.layer-dark'), imgLight = root.querySelector('.layer-light');
     const caps = Object.fromEntries(views.map(([id, , c]) => [id, c]));
     document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
-      document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-selected', 'false'));
-      b.setAttribute('aria-selected', 'true');
+      document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+      b.setAttribute('aria-pressed', 'true');
       root.classList.remove('is-loaded');
       let pending = 2;
       const settle = () => { pending -= 1; if (!pending) root.classList.add('is-loaded'); };
@@ -245,9 +245,12 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
         const pre = new Image();
         pre.onload = () => { img.src = pre.src; img.alt = `MindVault screenshot, ${b.textContent.trim()}, ${side} theme`; settle(); };
         pre.onerror = settle;
-        pre.src = `${IMG}/${b.dataset.view}-${side}.webp`;
+        const v = (() => { try { return JSON.parse(localStorage.getItem('mv-img-v') ?? '{}').v ?? ''; } catch { return ''; } })();
+        pre.src = `${IMG}/${b.dataset.view}-${side}.webp${v ? `?v=${v}` : ''}`;
       });
       root.dataset.caption = `${b.textContent.trim()}. Drag the divider between light and dark.`;
+      root.querySelector('.expand-btn')?.setAttribute('aria-label', `Enlarge: ${root.dataset.caption}`);
+      root.setAttribute('aria-label', `MindVault screenshot, ${b.textContent.trim()}. Light theme left, dark theme right; drag the divider to compare.`);
       cap.textContent = caps[b.dataset.view];
     }));
   };

@@ -4,15 +4,22 @@
 Captures the real app headlessly through the `shot` example
 (app/examples/shot.rs) against a deterministic seed vault, converts
 PNG -> WebP (1600x1000, q72), and hosts the results as GitHub Release
-assets (`website-assets-vN`, prerelease) so no image ever lands in git.
-The website (`web/src/data.ts` IMG) and README.md point at that CDN tag.
+assets under the STABLE `website-assets` prerelease tag (fixed
+filenames, overwritten with --clobber on every capture) so no image
+ever lands in git and README/website URLs never change per release:
+  https://github.com/<repo>/releases/download/website-assets/<file>.webp
+manifest.json in that release records app version, commit and sha256
+per file, so "latest" is always auditable. The website cache-busts
+with the manifest asset updated_at from the GitHub API.
 
     script/release-screenshots.py                 # dry-run (default): plan only
     script/release-screenshots.py --capture       # render pairs + manifest.json
-    script/release-screenshots.py --capture --upload --update-manifest
-                                                  # + gh release + rewrite
-                                                  #   data.ts / screenshots.json
-                                                  #   / README.md to the new tag
+    script/release-screenshots.py --capture --upload
+                                                  # overwrite stable assets
+    script/release-screenshots.py --update-manifest
+                                                  # one-time: point data.ts /
+                                                  # screenshots.json / README
+                                                  # at the stable tag
 
 Pair identity rule (the whole point): for every surface, the light and
 dark captures share the same seed vault, HOME, window size (1600x1000
@@ -43,6 +50,7 @@ tracked files. Images stay off git: capture output defaults to
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -58,6 +66,7 @@ WIDTH, HEIGHT = 1600, 1000
 SETTLE_MS = "2000"
 FIXTURE_MTIME = 1767225600  # 2026-01-01T00:00:00Z, fixed for all files
 DEFAULT_REPO = "JaberChowdhury/MindVault"
+STABLE_TAG = "website-assets"  # fixed filenames, overwritten per release
 LIGHT_THEME = "DBDelve Light"
 DARK_THEME = "DBDelve Dark"
 
@@ -85,6 +94,7 @@ PAIRS: dict[str, dict[str, str]] = {
     "mermaid": {"SHOT_LPW": "1"},
     "calendar": {"SHOT_NAV": "calendar"},
     "search": {"SHOT_SEARCH": "mindvault"},
+    "canvas": {"MINDVAULT_OPEN_CANVAS": "{vault}/Board.canvas"},
     "settings": {"SHOT_SETTINGS": "general"},
 }
 
@@ -105,8 +115,7 @@ THEME_SINGLES: dict[str, dict[str, str]] = {
 
 # Referenced by the site/README but with no SHOT_* hook to recapture:
 # carried forward from the previous website-assets tag on --upload.
-CARRY_FORWARD_KNOWN = ["canvas-light.webp", "canvas-dark.webp",
-                       "canvas.webp"]
+CARRY_FORWARD_KNOWN = []  # canvas recaptured via SHOT_URI
 
 # README gallery (label, pair name); hero line uses hero-dark.
 README_GALLERY = [
@@ -243,8 +252,31 @@ def write_seed(root: Path) -> tuple[Path, Path]:
         "open_tabs": ["Welcome.md", "Projects/Alpha.md"],
         "expanded": ["Daily", "Projects"],
     }))
+    # Real git history so version-history photographs a diff, not an
+    # empty pane. Deterministic identity/dates; best-effort (no git
+    # in some CI images -> pane photographs sparse, never fails).
+    try:
+        genv = {**os.environ, "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+                "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+                "HOME": str(home)}
+        def git(*args):
+            subprocess.run(["git", "-C", str(vault), "-c",
+                            "user.name=MindVault Demo", "-c",
+                            "user.email=demo@mindvault.invalid", *args],
+                           check=True, capture_output=True, env=genv)
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "Seed vault")
+        welcome = vault / "Welcome.md"
+        welcome.write_text(welcome.read_text().replace(
+            "- [ ] Ship it", "- [x] Ship it"))
+        git("add", "-A")
+        git("commit", "-qm", "Ship it")
+    except Exception:
+        pass
     for path in sorted(vault.rglob("*")):
-        os.utime(path, (FIXTURE_MTIME, FIXTURE_MTIME))
+        if ".git" not in path.parts:
+            os.utime(path, (FIXTURE_MTIME, FIXTURE_MTIME))
     return vault, home
 
 
@@ -252,6 +284,8 @@ def base_env(home: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("SHOT_")}
     env.update({
         "HOME": str(home), "TZ": "UTC", "LANG": "C.UTF-8",
+        # No machine path/user in the terminal screenshot prompt.
+        "PS1": "mindvault $ ", "PROMPT_COMMAND": "", "SHELL": "/bin/sh",
         "LC_ALL": "C.UTF-8",
         "SHOT_WIDTH": str(WIDTH), "SHOT_HEIGHT": str(HEIGHT),
         "SHOT_SETTLE_MS": SETTLE_MS,
@@ -342,7 +376,7 @@ def file_entry(path: Path, theme: str | None = None) -> dict:
 
 
 def capture(shot: Path, out: Path, only: list[str] | None,
-            quality: int) -> dict:
+            quality: int, jobs: int = 4) -> dict:
     """Render every pair + theme single; write manifest.json in out."""
     out.mkdir(parents=True, exist_ok=True)
     work = out / "_work"
@@ -351,11 +385,19 @@ def capture(shot: Path, out: Path, only: list[str] | None,
         "width": WIDTH, "height": HEIGHT, "quality": quality,
         "seed_sha256": seed_hash(),
         "commit": git_head(),
+        "app_version": app_version(),
         "pairs": {}, "singles": {}, "carried_forward": [],
     }
     names = only or list(PAIRS)
 
     def render(label: str, env: dict[str, str]) -> Path:
+        # Fresh identical seed per capture: light run must not mutate
+        # vault/HOME state the dark run then photographs (todo board,
+        # graph, dataview pairs mismatched exactly this way).
+        fresh_vault, fresh_home = write_seed(work / label)
+        env = {**env, "HOME": str(fresh_home)}
+        env = {k: v.replace("{vault}", str(fresh_vault))
+               for k, v in env.items()}
         raw = work / f"{label}-raw.png"
         proc = subprocess.run([str(shot), str(raw)], env=env,
                               capture_output=True, text=True, timeout=300)
@@ -376,10 +418,19 @@ def capture(shot: Path, out: Path, only: list[str] | None,
         print(f"  {label}: {dest.name} ({dest.stat().st_size // 1024} KiB)")
         return dest
 
+    # Renders are independent (fresh seed each): run in parallel.
+    tasks: list[tuple[str, dict[str, str]]] = []
     for name in names:
         light_env, dark_env = pair_envs(name, home)
-        light = render(f"{name}-light", light_env)
-        dark = render(f"{name}-dark", dark_env)
+        tasks += [(f"{name}-light", light_env), (f"{name}-dark", dark_env)]
+    for name, extra in THEME_SINGLES.items():
+        if not only or name in only:
+            tasks.append((name, {**base_env(home), **extra}))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        rendered = dict(zip([t[0] for t in tasks],
+                            pool.map(lambda t: render(*t), tasks)))
+    for name in names:
+        light, dark = rendered[f"{name}-light"], rendered[f"{name}-dark"]
         manifest["pairs"][name] = {
             "env": PAIRS[name],
             "light": file_entry(light, LIGHT_THEME),
@@ -397,10 +448,19 @@ def capture(shot: Path, out: Path, only: list[str] | None,
     for name, extra in THEME_SINGLES.items():
         if only and name not in only:
             continue
-        dest = render(name, {**base_env(home), **extra})
-        manifest["singles"][name] = file_entry(dest, extra["SHOT_THEME"])
+        manifest["singles"][name] = file_entry(rendered[name],
+                                               extra["SHOT_THEME"])
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
+
+
+def app_version() -> str | None:
+    cargo = REPO / "app/Cargo.toml"
+    if cargo.is_file():
+        m = re.search(r'^version = "([^"]+)"', cargo.read_text(), re.M)
+        if m:
+            return m.group(1)
+    return None
 
 
 def git_head() -> str | None:
@@ -412,7 +472,7 @@ def git_head() -> str | None:
 def current_tag(repo_root: Path = REPO) -> str | None:
     data = repo_root / "web/src/data.ts"
     if data.is_file():
-        m = re.search(r"releases/download/(website-assets-v\d+)",
+        m = re.search(r"releases/download/(website-assets(?:-v\d+)?)",
                       data.read_text())
         if m:
             return m.group(1)
@@ -420,9 +480,9 @@ def current_tag(repo_root: Path = REPO) -> str | None:
 
 
 def next_tag(repo_root: Path = REPO) -> str:
-    cur = current_tag(repo_root)
-    n = int(cur.rsplit("v", 1)[1]) + 1 if cur else 1
-    return f"website-assets-v{n}"
+    # Stable tag: same URL forever, assets overwritten in place.
+    # (Kept name for callers/tests; no longer increments.)
+    return STABLE_TAG
 
 
 def cdn(repo: str, tag: str) -> str:
@@ -454,7 +514,23 @@ def upload(out: Path, tag: str, repo: str, manifest: dict,
                    if p.is_file() and p.suffix in (".webp", ".png"))
     if carry_forward:
         prev = current_tag()
-        if prev and prev != tag:
+        if prev == tag:
+            # Stable tag already live: assets we did not recapture
+            # (canvas) stay in the release untouched by --clobber;
+            # record them so manifest stays complete/accurate.
+            proc = subprocess.run(
+                ["gh", "release", "view", tag, "--repo", repo,
+                 "--json", "assets", "--jq", ".assets[].name"],
+                capture_output=True, text=True)
+            have = {p.name for p in files}
+            for name in proc.stdout.split():
+                if name.endswith(".webp") and name not in have:
+                    manifest["carried_forward"].append(
+                        {"file": name, "from_tag": tag,
+                         "note": "left in stable release, not recaptured"})
+            (out / "manifest.json").write_text(
+                json.dumps(manifest, indent=2) + "\n")
+        elif prev and prev != tag:
             carried_dir = out / "_carried"
             carried_dir.mkdir(exist_ok=True)
             proc = subprocess.run(
@@ -484,11 +560,14 @@ def upload(out: Path, tag: str, repo: str, manifest: dict,
                *[str(p) for p in files]]
     else:
         cmd = ["gh", "release", "create", tag, "--repo", repo,
-               "--prerelease", "--title", f"Website assets {tag.rsplit('-', 1)[-1]}",
-               "--notes", "Screenshots for web/ and README (not an app "
-                          "release). Captured by "
-                          "script/release-screenshots.py; see "
-                          "docs/release-screenshots.md and manifest.json.",
+               "--prerelease", "--title", "Website assets (latest screenshots)",
+               "--notes", "Latest screenshots for web/ and README "
+                          "(not an app release). Stable URLs: fixed "
+                          "filenames overwritten on every app release "
+                          "by script/release-screenshots.py; "
+                          "manifest.json records app version, commit "
+                          "and sha256 per file. See "
+                          "docs/release-screenshots.md.",
                *[str(p) for p in files]]
     print("  $", " ".join(cmd[:8]), f"... ({len(files)} files)")
     subprocess.run(cmd, check=True)
@@ -496,7 +575,7 @@ def upload(out: Path, tag: str, repo: str, manifest: dict,
 
 def rewrite_data_ts(text: str, repo: str, tag: str) -> str:
     # IMG URL and the bare tag mention in its comment alike.
-    text = re.sub(r"website-assets-v\d+", tag, text)
+    text = re.sub(r"website-assets(?:-v\d+)?", tag, text)
     if tag not in text:  # IMG line missing/foreign: rewrite it whole
         text = re.sub(r"export const IMG = '[^']*';",
                       f"export const IMG = '{cdn(repo, tag)}';", text)
@@ -515,7 +594,7 @@ def rewrite_readme(text: str, repo: str, tag: str) -> str:
     hero = (f"![MindVault editor with a populated vault]"
             f"({base}/hero-dark.webp)")
     text, n = re.subn(
-        r"!\[MindVault editor[^\]]*\]\([^)]*website-assets-v\d+/[^)]*\)",
+        r"!\[MindVault editor[^\]]*\]\([^)]*website-assets(?:-v\d+)?/[^)]*\)",
         hero, text, count=1)
     if n == 0:
         raise ValueError("README hero screenshot line not found")
@@ -566,19 +645,21 @@ def main(argv=None) -> int:
     ap.add_argument("--capture", action="store_true",
                     help="render pairs + manifest.json (needs shot binary)")
     ap.add_argument("--upload", action="store_true",
-                    help="gh release create/upload website-assets-vN "
+                    help="gh release create/upload stable website-assets (overwrite) "
                          "(implies --capture if no manifest yet)")
     ap.add_argument("--update-manifest", action="store_true",
                     help="rewrite web/src/data.ts IMG, "
                          "web/src/data/screenshots.json and README.md")
     ap.add_argument("--dry-run", action="store_true",
                     help="plan only; the default when no action flag given")
-    ap.add_argument("--tag", help="website-assets-vN (default: current+1)")
+    ap.add_argument("--tag", help="release tag (default: stable website-assets)")
     ap.add_argument("--out", type=Path,
                     default=Path("/tmp/mv-release-screenshots"))
     ap.add_argument("--shot-bin")
     ap.add_argument("--only", help="comma-separated surface names")
     ap.add_argument("--quality", type=int, default=72)
+    ap.add_argument("--jobs", type=int, default=4,
+                    help="parallel shot renders (default 4)")
     ap.add_argument("--repo", default=DEFAULT_REPO)
     ap.add_argument("--no-carry-forward", action="store_true",
                     help="do not carry previous-tag assets we cannot "
@@ -591,8 +672,8 @@ def main(argv=None) -> int:
         if unknown:
             ap.error(f"unknown surfaces: {unknown}")
     tag = args.tag or next_tag()
-    if not re.fullmatch(r"website-assets-v\d+", tag):
-        ap.error(f"--tag must look like website-assets-vN, got {tag!r}")
+    if not re.fullmatch(r"website-assets(?:-v\d+)?", tag):
+        ap.error(f"--tag must be website-assets[-vN], got {tag!r}")
     dry = args.dry_run or not (args.capture or args.upload
                                or args.update_manifest)
 
@@ -627,7 +708,7 @@ def main(argv=None) -> int:
                   file=sys.stderr)
             return 2
         print(f"capturing with {shot} …")
-        manifest = capture(shot, args.out, only, args.quality)
+        manifest = capture(shot, args.out, only, args.quality, args.jobs)
         manifest["tag"] = tag
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     elif manifest_path.is_file():

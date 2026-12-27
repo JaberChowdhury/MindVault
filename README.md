@@ -8,7 +8,7 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-lightgrey)
 
-![MindVault editor with a populated vault](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/editor.webp)
+![MindVault editor with a populated vault](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/hero-dark.webp)
 
 > **Status:** v0.0.8 — patch on the v0.0.4 final wrap-up release: Live Preview editor, `.todo` boards,
 > built-in plugin ribbon, Settings redesign, graph parity, zoom to 500%, developer
@@ -123,13 +123,15 @@ markdown tool. That's the deal, loudly.
 
 ## Screenshots
 
-| Graph | `.todo` board |
+| Editor | .todo board |
 |---|---|
-| ![Graph](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/graph.webp) | ![Todo board](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/todo.webp) |
-| Canvas | Dataview |
-| ![Canvas](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/canvas.webp) | ![Dataview](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/dataview.webp) |
+| ![Editor](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/editor-dark.webp) | ![.todo board](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/todo-board-dark.webp) |
+| Core plugins | MCP log |
+|---|---|
+| ![Core plugins](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/core-plugins-dark.webp) | ![MCP log](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/mcp-log-dark.webp) |
 | Terminal | PDF export |
-| ![Terminal](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/terminal.webp) | ![PDF export](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets-v2/pdf-export.webp) |
+|---|---|
+| ![Terminal](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/terminal-dark.webp) | ![PDF export](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/pdf-export-dark.webp) |
 
 More on the [website](https://mindvault-note.vercel.app).
 

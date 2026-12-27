@@ -195,7 +195,7 @@ export function renderMarkdown(source: string): string {
     if (table && table.length) {
       const [head, ...rows] = table;
       out.push(
-        `<div class="tablewrap stock"><table class="compare"><thead><tr>${head.map((c) => `<th>${inline(escapeHtml(c))}</th>`).join('')}</tr></thead>` +
+        `<div class="tablewrap stock"><table class="compare"><thead><tr>${head.map((c) => `<th scope="col">${inline(escapeHtml(c))}</th>`).join('')}</tr></thead>` +
         `<tbody>${rows.map((row) => `<tr>${row.map((c) => `<td>${inline(escapeHtml(c))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
       );
     }
@@ -289,7 +289,9 @@ export function releaseHtml(release: Release, latest: boolean): string {
       <h2>${escapeHtml(release.name || release.tag_name)} ${flags}</h2>
       <p class="rel-meta fig">${formatDate(release.published_at)}${totalDownloads ? ` · ${totalDownloads} downloads` : ''}${github ? ` · <a href="${escapeHtml(github)}">On GitHub</a>` : ''}</p>
     </header>
-    <div class="rel-notes">${renderMarkdown(release.body)}</div>
+    ${release.body.length > 6000
+      ? `<details class="rel-notes"><summary>Full changelog (${Math.round(release.body.length / 1000)}k characters, includes earlier history)</summary>${renderMarkdown(release.body)}</details>`
+      : `<div class="rel-notes">${renderMarkdown(release.body)}</div>`}
     <div class="rel-files"><h3 class="rel-files-title">Files</h3>${assetGroupsHtml(release)}</div>
   </article>`;
 }

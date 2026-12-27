@@ -41,10 +41,10 @@ const faqs = [
     <h2 id="files-heading" data-latest-date={latest?.published_at}>Files in {latest?.tag_name}</h2>
     <p class="sub" id="files-sub">Released {latest ? formatDate(latest.published_at) : ''}. Pick your system; the recommended file for it comes first. Verify against SHA256SUMS after downloading.</p>
     <div class="os-picker" style="margin-top:var(--space-lg)">
-      <div class="groove" role="tablist" aria-label="Operating system" id="os-groove">
-        <button type="button" role="tab" aria-selected="false" data-os-choice="linux"><Icon name="linux" size={16} /> Linux</button>
-        <button type="button" role="tab" aria-selected="false" data-os-choice="windows"><Icon name="windows" size={16} /> Windows</button>
-        <button type="button" role="tab" aria-selected="true" data-os-choice="all"><Icon name="layers" size={16} /> All files</button>
+      <div class="groove" role="group" aria-label="Operating system" id="os-groove">
+        <button type="button" aria-pressed="false" data-os-choice="linux"><Icon name="linux" size={16} /> Linux</button>
+        <button type="button" aria-pressed="false" data-os-choice="windows"><Icon name="windows" size={16} /> Windows</button>
+        <button type="button" aria-pressed="true" data-os-choice="all"><Icon name="layers" size={16} /> All files</button>
       </div>
       <p class="os-note" id="os-note">Showing every file.</p>
     </div>
@@ -85,7 +85,7 @@ const faqs = [
     const container = document.getElementById('asset-groups');
     if (!container) return;
     document.querySelectorAll('[data-os-choice]').forEach((b) => {
-      b.setAttribute('aria-selected', String((b as HTMLElement).dataset.osChoice === choice));
+      b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.osChoice === choice));
     });
     const groups = [...container.querySelectorAll<HTMLElement>('[data-os-group]')];
     groups.forEach((g) => {
