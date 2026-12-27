@@ -36,6 +36,64 @@ static CRASH_OPT_IN: AtomicBool = AtomicBool::new(false);
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static PANIC_HOOK: Once = Once::new();
+static SAFE_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Safe mode for this launch: `MINDVAULT_SAFE_MODE=1` in the
+/// environment or a `--safe-mode` command-line flag. Resolved once
+/// (env/args cannot change under a running process in any way the
+/// app should honour mid-flight) and cached, so background-feature
+/// gates can call this cheaply from any thread. Workers gate
+/// optional/background work (sync, plugins, indexing, ...) on it so
+/// a user whose install crashes seconds after launch (v0.0.10 on
+/// Windows) can still get a window up and reach Settings/logs.
+pub fn safe_mode() -> bool {
+    *SAFE_MODE.get_or_init(|| {
+        let env = std::env::var("MINDVAULT_SAFE_MODE").ok();
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        safe_mode_from(env.as_deref(), &args)
+    })
+}
+
+/// Pure core of [`safe_mode`], split out for tests. Env accepts the
+/// usual truthy spellings (`1`/`true`/`yes`/`on`, any case);
+/// `0`/`false`/`no`/`off`/empty/unset do not enable it. The flag is
+/// an exact `--safe-mode` argument (a `mindvault://` URI merely
+/// containing the text must not trip it).
+fn safe_mode_from(env: Option<&str>, args: &[String]) -> bool {
+    let env_on = env.is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    });
+    env_on || args.iter().any(|arg| arg == "--safe-mode")
+}
+
+/// One startup breadcrumb in the log file. A crash a few seconds
+/// after launch (the v0.0.10 Windows report) otherwise leaves no
+/// clue how far startup got; the last breadcrumb in
+/// `mindvault.log` names the stage that was in flight. Written
+/// unconditionally (not opt-in gated), flushed per line by
+/// [`append_line_to`].
+pub fn breadcrumb(stage: &str) {
+    record("INFO", &format!("startup: {stage}"));
+}
+
+/// The first log line of a launch: version, OS/arch and safe mode,
+/// so a pasted log tail is self-describing.
+fn startup_line() -> String {
+    format!(
+        "MindVault {} started (os={} arch={} safe_mode={} pid={})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        safe_mode(),
+        std::process::id()
+    )
+}
 
 /// `<config>/mindvault/logs/` (`MINDVAULT_LOG_DIR` overrides it, for
 /// tests and support reproductions). `None` only when the platform
@@ -91,7 +149,10 @@ fn append_line_to(path: &std::path::Path, line: &str) -> std::io::Result<()> {
         .create(true)
         .append(true)
         .open(path)?;
-    writeln!(file, "{line}")
+    writeln!(file, "{line}")?;
+    // Explicit flush: a breadcrumb/crash line that only reached a
+    // buffer is worthless when the process dies right after it.
+    file.flush()
 }
 
 fn append_line(line: &str) {
@@ -260,14 +321,19 @@ pub fn init(crash_opt_in: bool) {
                 }
             }
             previous(panic_info);
+            // The crash file is flushed+synced in
+            // `write_crash_report_to`; make sure the default
+            // hook's stderr text is not lost with the process.
+            let _ = std::io::stderr().flush();
+            let _ = std::io::stdout().flush();
         }));
     });
-    info(&format!(
-        "MindVault {} started ({} {})",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    ));
+    info(&startup_line());
+    if safe_mode() {
+        breadcrumb(
+            "safe mode on (MINDVAULT_SAFE_MODE / --safe-mode): background features gated off",
+        );
+    }
 }
 
 fn panic_payload(panic_info: &std::panic::PanicHookInfo<'_>) -> String {
@@ -289,11 +355,12 @@ pub(crate) fn format_crash_report(
     backtrace: &str,
 ) -> String {
     format!(
-        "--- MindVault crash {} ---\nversion: {}\nos: {} {}\nthread: {thread}\nlocation: {}\npanic: {payload}\nbacktrace:\n{backtrace}\n",
+        "--- MindVault crash {} ---\nversion: {}\nos: {} {}\nsafe_mode: {}\nthread: {thread}\nlocation: {}\npanic: {payload}\nbacktrace:\n{backtrace}\n",
         timestamp(),
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
+        safe_mode(),
         location.unwrap_or("unknown"),
     )
 }
@@ -307,10 +374,17 @@ fn write_crash_report_to(
     let path = dir.join("crash.log");
     let backtrace = std::backtrace::Backtrace::force_capture().to_string();
     let entry = format_crash_report(payload, location, thread, &backtrace);
-    let _guard = WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+    // try_lock, not lock: if the panic happened while a log write
+    // held WRITE_LOCK on this thread, blocking here would hang the
+    // dying process and lose the report entirely. O_APPEND keeps
+    // the unlocked write from corrupting other lines in practice.
+    let _guard = WRITE_LOCK.try_lock().ok();
     append_line_to(&path, entry.trim_end())?;
+    // Sync, not just flush: this is the last write before unwind
+    // (or abort), and the whole point is that it survives.
+    if let Ok(file) = std::fs::OpenOptions::new().append(true).open(&path) {
+        let _ = file.sync_all();
+    }
     Ok(path)
 }
 
@@ -361,6 +435,7 @@ pub(crate) fn diagnostics_report(note_count: Option<usize>) -> String {
         "MindVault diagnostics\n\
          version: {}\n\
          os: {} {}\n\
+         safe mode: {}\n\
          vault: {}\n\
          crash reporting (local only): {}\n\
          log file: {log}\n\
@@ -370,6 +445,7 @@ pub(crate) fn diagnostics_report(note_count: Option<usize>) -> String {
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
+        if safe_mode() { "on" } else { "off" },
         note_count
             .map(|count| format!("open, {count} notes"))
             .unwrap_or_else(|| "none open".to_string()),
@@ -442,6 +518,7 @@ mod tests {
         assert!(report.contains("location: app.rs:1:2"));
         assert!(report.contains("thread: main"));
         assert!(report.contains(env!("CARGO_PKG_VERSION")));
+        assert!(report.contains("safe_mode:"));
     }
 
     #[test]
@@ -511,6 +588,38 @@ mod tests {
         );
         error_on_err("saving", Err::<(), _>("full"));
         assert_eq!(last_error().as_deref(), Some("saving: full"));
+    }
+
+    #[test]
+    fn safe_mode_from_env_and_flag() {
+        let none: Vec<String> = Vec::new();
+        assert!(!safe_mode_from(None, &none));
+        assert!(!safe_mode_from(Some(""), &none));
+        assert!(!safe_mode_from(Some("0"), &none));
+        assert!(!safe_mode_from(Some("false"), &none));
+        assert!(!safe_mode_from(Some("off"), &none));
+        assert!(safe_mode_from(Some("1"), &none));
+        assert!(safe_mode_from(Some(" true "), &none));
+        assert!(safe_mode_from(Some("YES"), &none));
+        assert!(safe_mode_from(Some("on"), &none));
+        assert!(safe_mode_from(None, &["--safe-mode".to_string()]));
+        assert!(safe_mode_from(
+            Some("0"),
+            &["mindvault://open/x".to_string(), "--safe-mode".to_string()]
+        ));
+        // A URI merely containing the text is not the flag.
+        assert!(!safe_mode_from(
+            None,
+            &["mindvault://open/--safe-mode".to_string()]
+        ));
+    }
+
+    #[test]
+    fn startup_line_names_version_os_and_safe_mode() {
+        let line = startup_line();
+        assert!(line.contains(env!("CARGO_PKG_VERSION")), "{line}");
+        assert!(line.contains(std::env::consts::OS), "{line}");
+        assert!(line.contains("safe_mode="), "{line}");
     }
 
     #[test]

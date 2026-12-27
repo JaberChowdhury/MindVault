@@ -48,13 +48,24 @@ fn cli_flag(args: &[String]) -> bool {
         println!("MindVault {}", env!("CARGO_PKG_VERSION"));
     } else {
         println!(
-            "MindVault {} — Obsidian-style markdown vault\n\n             Usage: markdown-editor [mindvault:// URI]\n\n             The command-line tool is `mindvault` (try `mindvault --help`);\n             the MCP server is `mindvault-mcp`.",
+            "MindVault {} — Obsidian-style markdown vault\n\n             Usage: markdown-editor [--safe-mode] [mindvault:// URI]\n\n             --safe-mode (or MINDVAULT_SAFE_MODE=1) starts with background\n             features gated off, for diagnosing startup crashes.\n\n             The command-line tool is `mindvault` (try `mindvault --help`);\n             the MCP server is `mindvault-mcp`.",
             env!("CARGO_PKG_VERSION")
         );
     }
     true
 }
 
+/// Stack for the GUI thread. The Windows main thread gets a 1 MiB
+/// stack by default (vs 8 MiB on Linux) and GPUI view construction
+/// recurses deep enough that a plain main-thread launch is a prime
+/// suspect for the v0.0.10 crash seconds after start. 32 MiB is
+/// virtual until touched, so the cost is address space, not RAM.
+const GUI_STACK_BYTES: usize = 32 * 1024 * 1024;
+
+#[allow(
+    clippy::print_stderr,
+    reason = "GUI-thread spawn failure before diagnostics are up"
+)]
 fn main() {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -63,10 +74,51 @@ fn main() {
     if cli_flag(&args) {
         return;
     }
+    // Run the whole GUI on a spawned thread with a large stack and
+    // join it, so exit behaviour is unchanged: a normal return is
+    // exit 0, a forwarded single-instance launch still just returns,
+    // and a panic in the GUI thread is resumed on the main thread
+    // (same panic hook, same non-zero exit) instead of being
+    // swallowed by `join`. macOS/iOS are the exception: AppKit /
+    // UIKit require the UI on the main thread, so they run inline
+    // (their main-thread stack is not the 1 MiB Windows one).
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    run(args);
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        let fallback_args = args.clone();
+        match std::thread::Builder::new()
+            .name("mindvault-gui".to_string())
+            .stack_size(GUI_STACK_BYTES)
+            .spawn(move || run(args))
+        {
+            Ok(handle) => {
+                if let Err(payload) = handle.join() {
+                    std::panic::resume_unwind(payload);
+                }
+            }
+            Err(error) => {
+                // Thread spawn failing must not mean no window:
+                // fall back to running inline on the main thread.
+                // Diagnostics are not up yet at this point in the
+                // fallback path; `run` logs its own breadcrumbs.
+                eprintln!("MindVault: GUI thread spawn failed ({error}); running on main thread");
+                run(fallback_args);
+            }
+        }
+    }
+}
+
+fn run(args: Vec<String>) {
     // Local log file + opt-in-gated panic hook, before anything can
     // fail. The persisted crash-report opt-in is applied when state
     // is restored (the hook reads it live); nothing is uploaded.
     markdown_editor::diagnostics::init(false);
+    markdown_editor::diagnostics::breadcrumb(&format!(
+        "diagnostics up on thread {:?} (safe_mode={})",
+        std::thread::current().name().unwrap_or("<unnamed>"),
+        markdown_editor::diagnostics::safe_mode()
+    ));
     // mindvault:// URI handed over by the OS scheme handler
     // (Linux .desktop Exec %u; see docs/publish-uri.md). Stashed
     // until the app has a window to route it in.
@@ -89,8 +141,14 @@ fn main() {
             None => markdown_editor::single_instance::OpenRequest::Focus,
         };
         match markdown_editor::single_instance::claim_or_forward(&config_dir, &request) {
-            Ok(markdown_editor::single_instance::Claim::Forwarded) => return,
+            Ok(markdown_editor::single_instance::Claim::Forwarded) => {
+                markdown_editor::diagnostics::breadcrumb(
+                    "forwarded to the already-running instance; exiting",
+                );
+                return;
+            }
             Ok(markdown_editor::single_instance::Claim::Primary(guard)) => {
+                markdown_editor::diagnostics::breadcrumb("single-instance slot claimed");
                 _instance_guard = Some(guard);
             }
             Err(message) => {
@@ -102,7 +160,9 @@ fn main() {
     if let Some(raw) = pending_uri {
         markdown_editor::uri::set_pending_uri(raw);
     }
+    markdown_editor::diagnostics::breadcrumb("entering gpui application run loop");
     gpui_platform::application().run(|cx: &mut App| {
+        markdown_editor::diagnostics::breadcrumb("gpui run loop entered; initialising ui/editor");
         if let Err(err) = ui::init(appearance::AppearanceMode::System, cx) {
             // Font registration failure is non-fatal; UI may fall back
             // to system fonts, but it must not be silent.
@@ -112,6 +172,9 @@ fn main() {
         syntax::grammars::install();
         markdown::AppExt::set_highlighter(cx, md_highlight, syntax::registry::names());
         NotesApp::init(cx);
+        markdown_editor::diagnostics::breadcrumb(
+            "ui/editor/NotesApp init done; opening main window",
+        );
 
         // Default size, clamped to the display's visible area
         // with a small margin: on a 1366x768 / 1024x768 laptop
@@ -183,7 +246,10 @@ fn main() {
         // open_window resolves asynchronously to the window handle.
         cx.spawn(async move |cx| {
             let handle = match window_handle.await {
-                Ok(handle) => handle,
+                Ok(handle) => {
+                    markdown_editor::diagnostics::breadcrumb("main window opened");
+                    handle
+                }
                 Err(error) => {
                     markdown_editor::diagnostics::warn("opening the main window", &error);
                     return;
@@ -215,5 +281,7 @@ fn main() {
         })
         .detach();
         cx.activate(true);
+        markdown_editor::diagnostics::breadcrumb("window open requested; app activated");
     });
+    markdown_editor::diagnostics::breadcrumb("gpui run loop exited");
 }
