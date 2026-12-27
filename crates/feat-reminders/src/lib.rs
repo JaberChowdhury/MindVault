@@ -506,12 +506,12 @@ mod tests {
         state.settings.quiet_hours_enabled = false;
         let due = reminder(day, Some(10 * 60));
         // 08:59: before trigger (09:00). 09:00: fires. Again: deduped.
-        assert!(evaluate(&[due.clone()], day, 8 * 60 + 59, &mut state).is_empty());
-        assert_eq!(evaluate(&[due.clone()], day, 9 * 60, &mut state).len(), 1);
-        assert!(evaluate(&[due.clone()], day, 10 * 60, &mut state).is_empty());
+        assert!(evaluate(std::slice::from_ref(&due), day, 8 * 60 + 59, &mut state).is_empty());
+        assert_eq!(evaluate(std::slice::from_ref(&due), day, 9 * 60, &mut state).len(), 1);
+        assert!(evaluate(std::slice::from_ref(&due), day, 10 * 60, &mut state).is_empty());
         // Rescheduled to tomorrow: new dedupe key, fires then.
         let moved = reminder(day + 1, Some(10 * 60));
-        assert!(evaluate(&[moved.clone()], day, 12 * 60, &mut state).is_empty());
+        assert!(evaluate(std::slice::from_ref(&moved), day, 12 * 60, &mut state).is_empty());
         assert_eq!(evaluate(&[moved], day + 1, 9 * 60, &mut state).len(), 1);
         // Overdue (app was closed) still fires once.
         let mut fresh = ReminderState::default();
@@ -528,7 +528,7 @@ mod tests {
         assert!(!in_quiet_hours(&state.settings, 12 * 60));
         let due = reminder(day, Some(23 * 60));
         // 23:30 is quiet: deferred, not marked fired.
-        assert!(evaluate(&[due.clone()], day, 23 * 60 + 30, &mut state).is_empty());
+        assert!(evaluate(std::slice::from_ref(&due), day, 23 * 60 + 30, &mut state).is_empty());
         assert!(state.fired.is_empty());
         // Next morning it fires (overdue once).
         assert_eq!(evaluate(&[due], day + 1, 7 * 60, &mut state).len(), 1);
@@ -544,9 +544,9 @@ mod tests {
         state.settings.quiet_hours_enabled = false;
         state.settings.snooze_minutes = 30;
         let due = reminder(day, Some(10 * 60));
-        assert_eq!(evaluate(&[due.clone()], day, 10 * 60, &mut state).len(), 1);
+        assert_eq!(evaluate(std::slice::from_ref(&due), day, 10 * 60, &mut state).len(), 1);
         state.snooze("abc", stamp(day, 10 * 60));
-        assert!(evaluate(&[due.clone()], day, 10 * 60 + 15, &mut state).is_empty());
+        assert!(evaluate(std::slice::from_ref(&due), day, 10 * 60 + 15, &mut state).is_empty());
         assert_eq!(evaluate(&[due], day, 10 * 60 + 30, &mut state).len(), 1);
         let loaded = ReminderState::from_json(&state.to_json()).unwrap();
         assert_eq!(loaded.settings.snooze_minutes, 30);
@@ -558,8 +558,8 @@ mod tests {
         let mut state = ReminderState::default();
         state.settings.quiet_hours_enabled = false;
         let due = reminder(day, None);
-        assert!(evaluate(&[due.clone()], day, 8 * 60 + 59, &mut state).is_empty());
-        assert_eq!(upcoming(&[due.clone()], day, 8 * 60, &state, 120).len(), 1);
+        assert!(evaluate(std::slice::from_ref(&due), day, 8 * 60 + 59, &mut state).is_empty());
+        assert_eq!(upcoming(std::slice::from_ref(&due), day, 8 * 60, &state, 120).len(), 1);
         assert_eq!(evaluate(&[due], day, 9 * 60, &mut state).len(), 1);
     }
 }
