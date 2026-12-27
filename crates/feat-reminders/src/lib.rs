@@ -507,7 +507,10 @@ mod tests {
         let due = reminder(day, Some(10 * 60));
         // 08:59: before trigger (09:00). 09:00: fires. Again: deduped.
         assert!(evaluate(std::slice::from_ref(&due), day, 8 * 60 + 59, &mut state).is_empty());
-        assert_eq!(evaluate(std::slice::from_ref(&due), day, 9 * 60, &mut state).len(), 1);
+        assert_eq!(
+            evaluate(std::slice::from_ref(&due), day, 9 * 60, &mut state).len(),
+            1
+        );
         assert!(evaluate(std::slice::from_ref(&due), day, 10 * 60, &mut state).is_empty());
         // Rescheduled to tomorrow: new dedupe key, fires then.
         let moved = reminder(day + 1, Some(10 * 60));
@@ -544,7 +547,10 @@ mod tests {
         state.settings.quiet_hours_enabled = false;
         state.settings.snooze_minutes = 30;
         let due = reminder(day, Some(10 * 60));
-        assert_eq!(evaluate(std::slice::from_ref(&due), day, 10 * 60, &mut state).len(), 1);
+        assert_eq!(
+            evaluate(std::slice::from_ref(&due), day, 10 * 60, &mut state).len(),
+            1
+        );
         state.snooze("abc", stamp(day, 10 * 60));
         assert!(evaluate(std::slice::from_ref(&due), day, 10 * 60 + 15, &mut state).is_empty());
         assert_eq!(evaluate(&[due], day, 10 * 60 + 30, &mut state).len(), 1);
@@ -559,7 +565,10 @@ mod tests {
         state.settings.quiet_hours_enabled = false;
         let due = reminder(day, None);
         assert!(evaluate(std::slice::from_ref(&due), day, 8 * 60 + 59, &mut state).is_empty());
-        assert_eq!(upcoming(std::slice::from_ref(&due), day, 8 * 60, &state, 120).len(), 1);
+        assert_eq!(
+            upcoming(std::slice::from_ref(&due), day, 8 * 60, &state, 120).len(),
+            1
+        );
         assert_eq!(evaluate(&[due], day, 9 * 60, &mut state).len(), 1);
     }
 }
