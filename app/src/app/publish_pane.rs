@@ -254,7 +254,15 @@ impl NotesApp {
         if matches!(request, OpenRequest::Ping) {
             return;
         }
-        window.activate_window();
+        // State reads and the (currently unsupported) screenshot
+        // request must not steal focus from whatever the user is
+        // doing; only surfaces being staged come forward.
+        if !matches!(
+            request,
+            OpenRequest::UiState { .. } | OpenRequest::UiScreenshot { .. }
+        ) {
+            window.activate_window();
+        }
         match request {
             OpenRequest::Focus | OpenRequest::Ping => {}
             OpenRequest::Uri { uri } => self.route_uri(&uri, window, cx),
@@ -311,6 +319,54 @@ impl NotesApp {
                         ),
                     }
                 }
+            }
+            OpenRequest::UiOpen {
+                vault,
+                target,
+                path,
+                tab,
+                reply_id,
+            } => {
+                let outcome =
+                    self.ui_open(&vault, &target, path.as_deref(), tab.as_deref(), window, cx);
+                Self::post_ui_reply(reply_id, outcome);
+            }
+            OpenRequest::UiTheme {
+                theme,
+                appearance,
+                reply_id,
+            } => {
+                let outcome = self.ui_theme(theme.as_deref(), appearance.as_deref(), window, cx);
+                Self::post_ui_reply(reply_id, outcome);
+            }
+            OpenRequest::UiState { reply_id } => {
+                Self::post_ui_reply(reply_id, Ok(self.ui_state_json(window)));
+            }
+            OpenRequest::UiScreenshot { path, reply_id } => {
+                // Honest limit, not a stub pretending: the live
+                // platform window has no capture API to call.
+                // bezel-gpui's `Window::render_to_image` is
+                // `#[cfg(any(test, feature = "test-support"))]`
+                // and the platform default bails with
+                // "render_to_image not implemented for this
+                // platform" — only the headless renderer (the
+                // `shot` example) implements it. Shipping
+                // test-support in the GUI to get it would change
+                // the production build for one tool, and OS
+                // screenshot tools need compositor permission
+                // this process cannot grant itself. So: refuse
+                // with the working alternatives named.
+                Self::post_ui_reply(
+                    reply_id,
+                    Err(format!(
+                        "ui_screenshot cannot capture the live MindVault window to {path}: \
+                         the GUI platform layer exposes no window-capture API \
+                         (render_to_image exists only in the headless/test renderer). \
+                         Stage the surface with ui_open/ui_theme and capture with an OS \
+                         screenshot tool, or render headlessly with the shot example \
+                         (cargo run -p markdown-editor --example shot -- {path})"
+                    )),
+                );
             }
         }
         cx.notify();
@@ -650,5 +706,283 @@ impl NotesApp {
         self.show(note, cx);
         self.show_notice(format!("Created {stem} from URI"), cx);
         Ok(self.note_rel_path(note))
+    }
+    // ---- MCP UI control (admin tier; see docs/mcp.md) --------------------
+    //
+    // The MCP layer validates target/tab/theme/path before
+    // forwarding, but the GUI re-checks everything it acts on:
+    // the IPC socket is reachable by any local process that can
+    // read the config dir, not only by the MCP server.
+
+    /// Answer a UI-control request on the reply channel.
+    /// Convention: `{"ok": true, …state}` / `{"ok": false,
+    /// "error": …}` — the MCP layer turns the latter into a
+    /// tool error verbatim.
+    fn post_ui_reply(reply_id: Option<String>, outcome: Result<serde_json::Value, String>) {
+        let Some(reply_id) = reply_id else { return };
+        let payload = match outcome {
+            Ok(mut value) => {
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("ok".to_string(), serde_json::Value::Bool(true));
+                }
+                value
+            }
+            Err(error) => serde_json::json!({ "ok": false, "error": error }),
+        };
+        crate::single_instance::post_reply(&reply_id, payload.to_string());
+    }
+
+    /// The running window's UI state, for `ui_state` and as the
+    /// confirmation payload of `ui_open` / `ui_theme` (so a
+    /// caller staging a screenshot can verify the surface it
+    /// asked for is the surface that is up).
+    fn ui_state_json(&self, window: &Window) -> serde_json::Value {
+        let left_view = match self.left_view {
+            LeftView::Files => "files",
+            LeftView::Search => "search",
+            LeftView::Bookmarks => "bookmarks",
+            LeftView::Tags => "tags",
+            LeftView::Calendar => "calendar",
+            LeftView::Git => "git",
+            LeftView::Reports => "reports",
+            LeftView::Ai => "ai",
+        };
+        let right_tab = match self.right_tab {
+            RightTab::Outline => "outline",
+            RightTab::Backlinks => "backlinks",
+            RightTab::Links => "links",
+            RightTab::Related => "related",
+            RightTab::Properties => "properties",
+            RightTab::Tasks => "tasks",
+        };
+        let appearance = crate::themes::find_def(self.theme_name).map(|def| {
+            if def.appearance.is_dark() {
+                "dark"
+            } else {
+                "light"
+            }
+        });
+        serde_json::json!({
+            "gui_running": true,
+            "vault_name": self.vault_name,
+            "vault_path": self.vault_path.as_ref().map(|path| path.display().to_string()),
+            "theme_name": self.theme_name,
+            "appearance": appearance,
+            "window_width": f32::from(window.bounds().size.width),
+            "window_height": f32::from(window.bounds().size.height),
+            "active_note": self.active_note().and_then(|note| self.note_rel_path(note)),
+            "left_open": self.left_open,
+            "left_view": left_view,
+            "right_open": self.right_open,
+            "right_tab": right_tab,
+            "graph_open": self.graph.is_some(),
+            "graph_mode": self.graph.as_ref().map(|graph| match graph.mode {
+                crate::graph_view::GraphMode::Global => "global",
+                crate::graph_view::GraphMode::Local => "local",
+            }),
+            "statistics_active": self.stats_tab_active(),
+            "settings_open": self.settings.open,
+            "settings_tab": self.settings.tab.id(),
+            "palette_open": self.palette_open,
+            "switcher_open": self.switcher_open,
+            "help_open": self.help_open,
+            "mcp_log_open": self.mcp_log.is_some(),
+            "export_open": self.export_dialog.open,
+            "pdf_export_open": self.pdf_export.open,
+            "publish_open": self.publish_dialog.open,
+            "quick_capture_open": self.capture.open,
+            "terminal_open": self.terminal.open,
+            "vault_switcher_open": self.vault_switcher_open,
+        })
+    }
+
+    /// `ui_open`: stage one surface. Idempotent where the
+    /// underlying app action toggles (graph, switcher, terminal,
+    /// vault switcher): asking for an already-open surface
+    /// leaves it open, never closes it.
+    fn ui_open(
+        &mut self,
+        vault: &str,
+        target: &str,
+        path: Option<&str>,
+        tab: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        if self.vault_path.as_deref() != Some(std::path::Path::new(vault)) {
+            self.load_vault_from_path(PathBuf::from(vault), cx);
+            if self.vault_path.as_deref() != Some(std::path::Path::new(vault)) {
+                return Err(format!("could not open vault {vault} in the GUI"));
+            }
+        }
+        let file_path = |this: &Self| -> Result<PathBuf, String> {
+            let path = path.ok_or_else(|| format!("ui_open target {target:?} needs a path"))?;
+            let vault = this
+                .vault_path
+                .as_deref()
+                .ok_or_else(|| "no vault is open in the GUI".to_string())?;
+            // The MCP layer already proved this vault-relative
+            // path exists inside the vault; refuse anything that
+            // would escape if a different local caller sent it.
+            if path.starts_with('/') || path.split('/').any(|part| part == ".." || part.is_empty())
+            {
+                return Err(format!("path must be vault-relative: {path:?}"));
+            }
+            Ok(vault.join(path))
+        };
+        match target {
+            "files" => self.show_in_left(LeftView::Files, cx),
+            "search" => self.focus_search(window, cx),
+            "bookmarks" => self.show_in_left(LeftView::Bookmarks, cx),
+            "tags" => self.show_in_left(LeftView::Tags, cx),
+            "calendar" => self.show_in_left(LeftView::Calendar, cx),
+            "git" => self.show_in_left(LeftView::Git, cx),
+            "reports" => self.show_in_left(LeftView::Reports, cx),
+            "ai" => self.show_in_left(LeftView::Ai, cx),
+            "outline" => self.show_in_right(RightTab::Outline, cx),
+            "backlinks" => self.show_in_right(RightTab::Backlinks, cx),
+            "links" => self.show_in_right(RightTab::Links, cx),
+            "related" => self.show_in_right(RightTab::Related, cx),
+            "properties" => self.show_in_right(RightTab::Properties, cx),
+            "tasks" => self.show_in_right(RightTab::Tasks, cx),
+            "graph" | "graph-local" => {
+                let mode = if target == "graph-local" {
+                    crate::graph_view::GraphMode::Local
+                } else {
+                    crate::graph_view::GraphMode::Global
+                };
+                // open_graph toggles: only call it when this
+                // mode is not already up.
+                if !self.graph.as_ref().is_some_and(|graph| graph.mode == mode) {
+                    self.open_graph(mode, cx);
+                }
+                if !self.graph.as_ref().is_some_and(|graph| graph.mode == mode) {
+                    return Err(
+                        "the graph did not open (no vault, or local graph needs an open note)"
+                            .to_string(),
+                    );
+                }
+            }
+            "statistics" => self.open_stats_tab(cx),
+            "flashcards" => self.open_feat_tab(super::study_features::FeatTab::Flashcards, cx),
+            "study" => self.open_feat_tab(super::study_features::FeatTab::Study, cx),
+            "terminal" => {
+                if !self.terminal.open {
+                    self.toggle_terminal(cx);
+                }
+            }
+            "daily" => self.open_daily_note(cx),
+            "settings" => {
+                if let Some(tab) = tab {
+                    let tab = crate::settings::SettingsTab::from_id(tab)
+                        .ok_or_else(|| format!("unknown settings tab {tab:?}"))?;
+                    self.settings.tab = tab;
+                }
+                self.open_settings(cx);
+            }
+            "command-palette" => self.open_palette(window, cx),
+            "quick-switcher" => {
+                if !self.switcher_open {
+                    self.toggle_switcher(window, cx);
+                }
+            }
+            "help" => self.open_help(cx),
+            "mcp-log" => self.open_mcp_log(cx),
+            "export" => self.open_export_dialog(cx),
+            "pdf-export" => self.open_pdf_export(cx),
+            "publish" => self.open_publish_dialog(cx),
+            "vault-switcher" => {
+                if !self.vault_switcher_open {
+                    self.open_vault_switcher(cx);
+                }
+            }
+            "quick-capture" => self.open_quick_capture(cx),
+            "note" => {
+                let path =
+                    path.ok_or_else(|| "ui_open target \"note\" needs a path".to_string())?;
+                if let Some(board) = self.resolve_uri_todo(path) {
+                    self.register_todo_attachment(&board);
+                    self.open_todo_path(board, cx);
+                } else {
+                    let note = self
+                        .resolve_uri_note(path)
+                        .ok_or_else(|| format!("no note {path:?} in this vault"))?;
+                    self.show(note, cx);
+                }
+            }
+            "todo" => {
+                let board = file_path(self)?;
+                if !board.is_file() {
+                    return Err(format!("no .todo board at {path:?}"));
+                }
+                self.register_todo_attachment(&board);
+                self.open_todo_path(board, cx);
+            }
+            "canvas" => {
+                let canvas = file_path(self)?;
+                if !canvas.is_file() {
+                    return Err(format!("no .canvas board at {path:?}"));
+                }
+                self.open_canvas_path(canvas, cx);
+            }
+            "base" => {
+                let base = file_path(self)?;
+                if !base.is_file() {
+                    return Err(format!("no .base file at {path:?}"));
+                }
+                self.open_base_path(base, cx);
+            }
+            other => return Err(format!("unknown ui_open target {other:?}")),
+        }
+        cx.notify();
+        let mut state = self.ui_state_json(window);
+        if let Some(object) = state.as_object_mut() {
+            object.insert("target".to_string(), target.into());
+            object.insert(
+                "path".to_string(),
+                path.map(|path| path.into())
+                    .unwrap_or(serde_json::Value::Null),
+            );
+            object.insert(
+                "tab".to_string(),
+                tab.map(|tab| tab.into()).unwrap_or(serde_json::Value::Null),
+            );
+        }
+        Ok(state)
+    }
+
+    /// `ui_theme`: apply a bundled theme and/or appearance live
+    /// (persisted exactly like a Settings pick). The MCP layer
+    /// resolves family names to an exact theme; appearance-only
+    /// switches to the current family's counterpart.
+    fn ui_theme(
+        &mut self,
+        theme: Option<&str>,
+        appearance: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        if theme.is_none() && appearance.is_none() {
+            return Err("ui_theme needs a theme and/or an appearance".to_string());
+        }
+        if let Some(theme) = theme {
+            if crate::themes::find_def(theme).is_none() {
+                return Err(format!("unknown theme {theme:?}"));
+            }
+            self.apply_theme(theme, window, cx);
+            if self.theme_name != theme {
+                return Err(format!("theme {theme:?} did not apply"));
+            }
+        }
+        if let Some(appearance) = appearance {
+            let appearance = match appearance {
+                "dark" => theme::Appearance::Dark,
+                "light" => theme::Appearance::Light,
+                other => return Err(format!("appearance must be dark/light, got {other:?}")),
+            };
+            self.apply_appearance(appearance, window, cx);
+        }
+        cx.notify();
+        Ok(self.ui_state_json(window))
     }
 }

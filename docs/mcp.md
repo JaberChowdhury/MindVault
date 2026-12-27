@@ -4,7 +4,7 @@ MindVault ships a [Model Context Protocol](https://modelcontextprotocol.io)
 server so MCP clients — Claude Code, Claude Desktop, and other agents —
 can control the whole app: search/read/write the vault, manage tasks and
 `.todo` boards, canvas/base/kanban files, settings, and (at the admin
-tier) execute any app command in the running GUI.
+tier) execute any app command and drive the UI of the running GUI.
 
 The server is the separate **`mindvault-mcp`** binary, launched by the
 client over stdio, one process per vault:
@@ -27,7 +27,7 @@ off revokes it immediately without restarting the client.
 | read | Enable MCP server for this vault | search/read/list/graph/stats, settings read, commands list, git status/history, diagnostics, resources, prompts |
 | write | Allow MCP clients to write | create/update notes, folders, properties, tasks, templates, todo/canvas/base/kanban edits, exports, open notes in the GUI |
 | destructive | Allow destructive MCP actions | delete (to the OS trash, never permanent), rename/move with link rewriting, todo card delete, git commit |
-| admin | Allow MCP admin control | write any setting, execute any app command in the running GUI, update check |
+| admin | Allow MCP admin control | write any setting, execute any app command in the running GUI, drive its UI (`ui_open`/`ui_theme`/`ui_state`/`ui_screenshot`), update check |
 
 Toggles persist in `<vault>/.mindvault/state.json` (under `mcp`) and
 travel with the vault. Enabling one vault never exposes another. There
@@ -84,7 +84,7 @@ In `claude_desktop_config.json`:
 (Omit `env` when no token is set.) Any stdio MCP client works the same
 way; add one entry per vault you want to expose.
 
-## Tools (55)
+## Tools (59)
 
 Arguments marked `!` are required. Note paths are vault-relative
 (`Projects/Plan.md`); a bare title or frontmatter alias also resolves
@@ -147,6 +147,10 @@ when unique, Obsidian-style.
 | `settings_set` | admin | `scope`, `key!`, `value!` | Write app settings: scope=global|vault, key (dotted for nested, e.g. fonts.zoom, periodic.daily.folder), value (any JSON). Covers theme, editor mode/alignment, zoom, icon size, dev overlay, plugin order/on-off, ribbon, hotkeys… Refuses mcp.* capability keys. Running GUI picks changes up on next launch/vault reload; use command_execute for live actions. |
 | `command_execute` | admin | `command!` | Execute any app command by id (see commands_list) in the running GUI via single-instance IPC. Fails honestly if the GUI is not running. |
 | `update_check` | admin | — | Check for a MindVault update (network). Reports current/latest; never installs. |
+| `ui_open` | admin | `target!`, `path`, `tab` | Open/stage a surface in the running GUI and confirm with its live UI state. Targets: left views `files`/`search`/`bookmarks`/`tags`/`calendar`/`git`/`reports`/`ai`, right panes `outline`/`backlinks`/`links`/`related`/`properties`/`tasks`, `graph`/`graph-local`, `statistics`, `flashcards`, `study`, `terminal`, `daily`, modals `settings` (optional `tab`), `command-palette`, `quick-switcher`, `help`, `mcp-log`, `export`, `pdf-export`, `publish`, `vault-switcher`, `quick-capture`, and files `note`/`todo`/`canvas`/`base` (vault-relative `path` required). Idempotent: an already-open surface stays open. |
+| `ui_theme` | admin | `theme`, `appearance` | Set the running GUI's theme and/or appearance live (persisted like a Settings pick), confirmed with its UI state. `theme` is an exact bundled name (`"Coral Dark"`, `"DBDelve Light Glass"`) or a family name (`"Coral"`) with `appearance` `dark`/`light`; appearance alone switches the current family to its counterpart. |
+| `ui_state` | admin | — | Whether the GUI is running and, when it answers, its live UI state (vault, theme/appearance, window size, active note, panels, open modals, settings tab). Never activates the window; no GUI is reported structurally (`gui_running: false`, `state: null`), not as an error. |
+| `ui_screenshot` | admin | `path!` | Capture the running GUI window to a `.png` path (absolute or vault-relative). **Currently always fails honestly** — see below. The path is validated first. |
 
 Notes on specific tools:
 
@@ -168,8 +172,40 @@ Notes on specific tools:
 - **`export_note`** writes html/pdf/text inside the vault.
 - **`.todo` tools** operate on the plain-JSON board format
   (`docs/todo-format.md`), preserving unknown fields.
-- There is no screenshot tool: the MCP process has no window to
-  capture. Use `export_note` (pdf/html) for rendered output.
+- **`ui_open` / `ui_theme` / `ui_state`** talk to the running GUI
+  over the single-instance IPC with a reply channel: the GUI
+  confirms with its live UI state (`confirmed: true`), so a caller
+  staging a surface can verify what is actually up before
+  capturing it. Validation (target, settings tab, theme name,
+  file existence) happens before forwarding, so bad arguments fail
+  identically with or without a GUI. `ui_open` switches the GUI to
+  this server's vault first when needed, and is idempotent where
+  the underlying app action toggles (graph, quick switcher,
+  terminal, vault switcher). Settings tabs are the ids
+  `general`, `appearance`, `editor`, `files-links`, `hotkeys`,
+  `migration`, `core-plugins`, `templates`, `canvas`, `linter`,
+  `ai`, `plugins`, `updates`, `sync`, `about` (also accepted as
+  `target: "settings/<tab>"`). If the GUI does not answer within
+  8 s the call reports the timeout and the request may still
+  apply; a GUI build too old to understand UI requests drops them
+  without acking, which is indistinguishable from not running and
+  reported as such.
+- **`ui_screenshot` cannot capture the live window (yet).** The
+  GUI platform layer exposes no window-capture API: bezel-gpui's
+  `Window::render_to_image` is test/`test-support`-only and the
+  platform default bails ("render_to_image not implemented for
+  this platform") — only the headless renderer implements it, and
+  shipping `test-support` in the production GUI for one tool (or
+  shelling out to OS screenshot tools that need compositor
+  permission) was not a trade worth making silently. The tool
+  exists so the refusal is explicit and discoverable: it
+  validates the `.png` path, asks the GUI, and returns its honest
+  error. To photograph the app: stage the surface with
+  `ui_open`/`ui_theme`, verify with `ui_state`, then capture with
+  an OS screenshot tool — or render headlessly with the `shot`
+  example (`cargo run -p markdown-editor --example shot --
+  /tmp/shot.png`, `SHOT_*` env seeds). Use `export_note`
+  (pdf/html) for rendered note output.
 
 ## Resources
 
@@ -229,6 +265,9 @@ diagnostics go to stderr.
   token is set and `MINDVAULT_MCP_TOKEN` is missing/wrong. Some clients
   cache the tool list; reconnect after changing tiers.
 - **“the MindVault GUI is not running”** — `open_note` /
-  `command_execute` need the app open.
+  `command_execute` / `ui_open` / `ui_theme` need the app open
+  (for the `ui_*` tools, a GUI build too old to understand UI
+  requests looks the same). `ui_state` reports it instead of
+  failing.
 - **Note not found / ambiguous** — use the vault-relative path from
   `search_notes`/`list_notes`.

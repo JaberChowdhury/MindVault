@@ -24,7 +24,9 @@
 //! * `allow_destructive` — delete (to the OS trash, never permanent),
 //!   rename/move, todo card delete, git commit.
 //! * `allow_admin` — write settings (theme/editor/plugins/zoom/…),
-//!   execute any app command in the running GUI, update check. This is
+//!   execute any app command in the running GUI, drive its UI
+//!   (`ui_open` / `ui_theme` / `ui_state` / `ui_screenshot`), update
+//!   check. This is
 //!   the "control the entire app" tier; `settings_set` still refuses to
 //!   touch the `mcp.*` capability keys themselves, so no tier can widen
 //!   its own access.
@@ -500,7 +502,81 @@ const TOOLS: &[ToolSpec] = &[
         "Check for a MindVault update (network). Reports current/latest; never installs.",
         &[],
     ),
+    tool(
+        "ui_open",
+        Admin,
+        "Open/stage a surface in the running GUI and confirm with its UI state: target is a sidebar view (files/search/bookmarks/tags/calendar/git/reports/ai), right pane (outline/backlinks/links/related/properties/tasks), graph/graph-local, statistics, flashcards, study, terminal, daily, a modal (settings with optional tab, command-palette, quick-switcher, help, mcp-log, export, pdf-export, publish, vault-switcher, quick-capture), or a file (note/todo/canvas/base with vault-relative path). Idempotent: an already-open surface stays open. Fails honestly if the GUI is not running.",
+        &["target!", "path", "tab"],
+    ),
+    tool(
+        "ui_theme",
+        Admin,
+        "Set the running GUI's theme and/or appearance live (persisted like a Settings pick) and confirm with its UI state. theme is an exact bundled theme name (e.g. \"Coral Dark\", \"DBDelve Light Glass\") or a family name (\"Coral\") combined with appearance dark/light; appearance alone switches the current family to its dark/light counterpart. Fails honestly if the GUI is not running.",
+        &["theme", "appearance"],
+    ),
+    tool(
+        "ui_state",
+        Admin,
+        "Report whether the GUI is running and, when it answers on the reply channel, its live UI state (vault, theme/appearance, window size, active note, panels, open modals, settings tab). Never activates the window. When no GUI answers, gui_running is false and state is null — that is the honest answer, not an error.",
+        &[],
+    ),
+    tool(
+        "ui_screenshot",
+        Admin,
+        "Capture the running GUI window to a .png path (absolute, or vault-relative). Currently always fails honestly: the live platform window exposes no capture API (render_to_image exists only in the headless/test renderer). Stage with ui_open/ui_theme and capture with an OS screenshot tool, or use the headless shot example. The path is validated first.",
+        &["path!"],
+    ),
 ];
+
+/// Canonical `ui_open` targets (the GUI handler in
+/// `app/publish_pane.rs` matches the same ids). Aliases a caller
+/// might naturally type are folded onto these by
+/// [`normalize_ui_target`].
+const UI_OPEN_TARGETS: &[&str] = &[
+    // Left sidebar views.
+    "files",
+    "search",
+    "bookmarks",
+    "tags",
+    "calendar",
+    "git",
+    "reports",
+    "ai",
+    // Right inspector panes.
+    "outline",
+    "backlinks",
+    "links",
+    "related",
+    "properties",
+    "tasks",
+    // Center surfaces.
+    "graph",
+    "graph-local",
+    "statistics",
+    "flashcards",
+    "study",
+    "terminal",
+    "daily",
+    // Modals / overlays.
+    "settings",
+    "command-palette",
+    "quick-switcher",
+    "help",
+    "mcp-log",
+    "export",
+    "pdf-export",
+    "publish",
+    "vault-switcher",
+    "quick-capture",
+    // Files (vault-relative `path` required).
+    "note",
+    "todo",
+    "canvas",
+    "base",
+];
+
+/// Targets that open a vault file and therefore require `path`.
+const UI_FILE_TARGETS: &[&str] = &["note", "todo", "canvas", "base"];
 
 fn tool_spec(name: &str) -> Option<&'static ToolSpec> {
     TOOLS.iter().find(|spec| spec.name == name)
@@ -541,6 +617,20 @@ fn arg_schema(name: &str) -> Value {
         "split" => json!({ "type": "string", "enum": ["right", "down"] }),
         "scope" => json!({ "type": "string", "enum": ["global", "vault"], "default": "global" }),
         "extension" => string("File extension filter, e.g. \"md\", \"canvas\", \"todo\"."),
+        "target" => json!({
+            "type": "string",
+            "description": "UI surface to open (see ui_open description for the full list).",
+            "enum": UI_OPEN_TARGETS,
+        }),
+        "tab" => json!({
+            "type": "string",
+            "description": "Settings tab id for ui_open target=settings.",
+            "enum": crate::settings::SettingsTab::ALL.iter().map(|tab| tab.id()).collect::<Vec<_>>(),
+        }),
+        "theme" => {
+            string("Exact bundled theme name (e.g. \"Coral Dark\") or family name (\"Coral\").")
+        }
+        "appearance" => json!({ "type": "string", "enum": ["dark", "light"] }),
         "labels" | "columns" => {
             json!({ "type": "array", "items": { "type": "string" }, "description": name })
         }
@@ -710,7 +800,8 @@ impl McpServer {
                  vault-relative like \"Projects/Plan.md\"; a bare title or alias \
                  also resolves. Start with vault_info, search_notes or list_notes; \
                  graph/stats for structure; commands_list + command_execute (admin) \
-                 and open_note (write) drive the running GUI; settings_get/set \
+                 and open_note (write) drive the running GUI; ui_open/ui_theme/\
+                 ui_state (admin) stage and verify its surfaces; settings_get/set \
                  cover theme/editor/plugins. Resources: mindvault://vault, \
                  mindvault://note/{{path}}, mindvault://tags, mindvault://graph, \
                  mindvault://stats, mindvault://daily, mindvault://settings, \
@@ -1752,8 +1843,9 @@ Usage: mindvault-mcp <vault-folder>
        mindvault-mcp --vault <vault-folder>
 
 Speaks MCP (JSON-RPC 2.0, newline-delimited) over stdio for clients
-such as Claude Desktop / Claude Code: 55 tools (vault, tasks, todo
-boards, canvas/base/kanban, settings, commands), resources and
+such as Claude Desktop / Claude Code: 59 tools (vault, tasks, todo
+boards, canvas/base/kanban, settings, commands, GUI UI control),
+resources and
 prompts. The server is off by default: enable it per vault in
 MindVault Settings → General → MCP server, where read / write /
 destructive / admin are separate tier toggles and an optional access
@@ -1907,6 +1999,10 @@ impl McpServer {
             "settings_set" => self.settings_set(args),
             "command_execute" => self.command_execute(args),
             "update_check" => self.update_check(),
+            "ui_open" => self.ui_open(args),
+            "ui_theme" => self.ui_theme(args),
+            "ui_state" => Ok(self.ui_state()),
+            "ui_screenshot" => self.ui_screenshot(args),
             _ => Err(format!("unknown tool: {name}")),
         }
     }
@@ -3769,6 +3865,163 @@ impl McpServer {
         }))
     }
 
+    // ---- admin: GUI UI control ---------------------------------------
+    //
+    // ui_open/ui_theme/ui_state/ui_screenshot forward a UI request
+    // over the single-instance IPC with a reply_id, so the GUI
+    // confirms what it actually did (its live UI state) instead
+    // of the bare ack command_execute settles for. All argument
+    // validation happens here, before forwarding, so a bad call
+    // fails the same way whether or not the GUI is running.
+
+    fn ui_open(&mut self, args: &Value) -> Result<Value, String> {
+        let (target, tab_from_target) = normalize_ui_target(required_str(args, "target")?)?;
+        let tab = match (optional_str(args, "tab")?, tab_from_target) {
+            (Some(tab), Some(from_target)) if normalize_id(tab) != from_target => {
+                return Err(format!(
+                    "tab given twice and disagreeing: {tab:?} vs target tab {from_target:?}"
+                ));
+            }
+            (Some(tab), _) => Some(normalize_id(tab)),
+            (None, from_target) => from_target,
+        };
+        let path = optional_str(args, "path")?;
+        let (target, path, tab) = validate_ui_open(&target, path, tab.as_deref())?;
+        // File targets resolve (and prove existence) in this
+        // vault before the GUI is asked to switch to it.
+        let path = match (target.as_str(), path) {
+            ("note", Some(path)) => Some(self.relative(&self.resolve_existing(&path)?)),
+            ("todo", Some(path)) => Some(self.relative(&self.resolve_file(&path, &["todo"])?)),
+            ("canvas", Some(path)) => Some(self.relative(&self.resolve_file(&path, &["canvas"])?)),
+            ("base", Some(path)) => Some(self.relative(&self.resolve_file(&path, &["base"])?)),
+            (_, path) => path,
+        };
+        let request = crate::single_instance::OpenRequest::UiOpen {
+            vault: self.vault.display().to_string(),
+            target: target.clone(),
+            path: path.clone(),
+            tab: tab.clone(),
+            reply_id: Some(new_id("ui")),
+        };
+        let mut state = self.forward_ui(request, "ui_open")?;
+        if let Some(object) = state.as_object_mut() {
+            object.insert("requested_target".to_string(), target.into());
+            object.insert(
+                "requested_path".to_string(),
+                path.map(Value::from).unwrap_or(Value::Null),
+            );
+            object.insert(
+                "requested_tab".to_string(),
+                tab.map(Value::from).unwrap_or(Value::Null),
+            );
+        }
+        Ok(state)
+    }
+
+    fn ui_theme(&mut self, args: &Value) -> Result<Value, String> {
+        let (theme, appearance) = validate_ui_theme(
+            optional_str(args, "theme")?,
+            optional_str(args, "appearance")?,
+        )?;
+        let request = crate::single_instance::OpenRequest::UiTheme {
+            theme: theme.clone(),
+            appearance: appearance.clone(),
+            reply_id: Some(new_id("ui")),
+        };
+        let mut state = self.forward_ui(request, "ui_theme")?;
+        if let Some(object) = state.as_object_mut() {
+            object.insert(
+                "requested_theme".to_string(),
+                theme.map(Value::from).unwrap_or(Value::Null),
+            );
+            object.insert(
+                "requested_appearance".to_string(),
+                appearance.map(Value::from).unwrap_or(Value::Null),
+            );
+        }
+        Ok(state)
+    }
+
+    fn ui_state(&self) -> Value {
+        let request = crate::single_instance::OpenRequest::UiState {
+            reply_id: Some(new_id("ui")),
+        };
+        match self.forward_ui(request, "ui_state") {
+            Ok(state) => json!({
+                "gui_running": true,
+                "confirmed": state.get("confirmed").cloned().unwrap_or(json!(true)),
+                "state": state,
+            }),
+            // No answer is itself the answer for ui_state: report
+            // it structurally instead of as a tool error.
+            Err(message) => json!({
+                "gui_running": false,
+                "confirmed": false,
+                "state": Value::Null,
+                "note": message,
+            }),
+        }
+    }
+
+    fn ui_screenshot(&mut self, args: &Value) -> Result<Value, String> {
+        let path = validate_screenshot_path(required_str(args, "path")?, &self.vault)?;
+        let request = crate::single_instance::OpenRequest::UiScreenshot {
+            path: path.display().to_string(),
+            reply_id: Some(new_id("ui")),
+        };
+        // The GUI replies with the honest capture-API error (see
+        // the handler); forward_ui surfaces it verbatim. If no
+        // GUI answers, that error names both possibilities.
+        self.forward_ui(request, "ui_screenshot")
+    }
+
+    /// Forward one UI request and interpret the reply channel.
+    /// `Ok` carries the GUI's state payload plus `gui_running` /
+    /// `confirmed`; an ack without a payload (a GUI that does
+    /// not speak the reply channel) is dispatched-but-unconfirmed,
+    /// never dressed up as verified.
+    fn forward_ui(
+        &self,
+        request: crate::single_instance::OpenRequest,
+        tool: &str,
+    ) -> Result<Value, String> {
+        use crate::single_instance::ForwardReply;
+        let config_dir = crate::single_instance::default_config_dir()
+            .ok_or_else(|| "no config directory to reach the GUI through".to_string())?;
+        match crate::single_instance::forward_with_reply(
+            &config_dir,
+            &request,
+            std::time::Duration::from_secs(8),
+        ) {
+            ForwardReply::Replied(payload) => {
+                let mut value: Value = serde_json::from_str(&payload).map_err(|error| {
+                    format!("the GUI replied to {tool} with unreadable JSON: {error}")
+                })?;
+                if value.get("ok").and_then(Value::as_bool) == Some(false) {
+                    return Err(value
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("the GUI refused the UI request")
+                        .to_string());
+                }
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("gui_running".to_string(), json!(true));
+                    object.insert("confirmed".to_string(), json!(true));
+                }
+                Ok(value)
+            }
+            ForwardReply::Acked => Ok(json!({
+                "gui_running": true,
+                "confirmed": false,
+                "note": "the running GUI acknowledged the request but sent no                          reply (no UI reply channel), so the resulting state                          is unconfirmed; verify with ui_state or visually",
+            })),
+            ForwardReply::Unreachable => Err(
+                "the MindVault GUI is not running (or is a build too old to                  understand UI requests, which drops them without acking);                  open MindVault first, then retry"
+                    .to_string(),
+            ),
+        }
+    }
+
     // ---- resources & prompts ----
 
     fn resource_list(&self) -> Vec<Value> {
@@ -4002,6 +4255,224 @@ impl McpServer {
             }
             other => Err(format!("unknown prompt: {other}")),
         }
+    }
+}
+
+// ---- ui_* argument validation (pure; unit-tested) --------------------
+
+/// Lowercase, trim, and fold `_`/spaces to `-`: the spelling
+/// tolerance every ui_* id argument gets.
+fn normalize_id(raw: &str) -> String {
+    raw.trim().to_lowercase().replace(['_', ' '], "-")
+}
+
+/// Fold a `ui_open` target onto its canonical id. Also accepts
+/// `settings/<tab>` / `settings:<tab>` as target+tab in one.
+/// Returns (target, tab-from-target).
+fn normalize_ui_target(raw: &str) -> Result<(String, Option<String>), String> {
+    let normalized = normalize_id(raw);
+    if let Some(tab) = normalized
+        .strip_prefix("settings/")
+        .or_else(|| normalized.strip_prefix("settings:"))
+    {
+        if tab.is_empty() {
+            return Err("settings target needs a tab after the separator".to_string());
+        }
+        return Ok(("settings".to_string(), Some(tab.to_string())));
+    }
+    let target = match normalized.as_str() {
+        "stats" | "vault-statistics" => "statistics",
+        "palette" => "command-palette",
+        "switcher" => "quick-switcher",
+        "daily-note" => "daily",
+        "local-graph" => "graph-local",
+        "global-graph" => "graph",
+        "study-mode" => "study",
+        "capture" => "quick-capture",
+        other => other,
+    };
+    if UI_OPEN_TARGETS.contains(&target) {
+        Ok((target.to_string(), None))
+    } else {
+        Err(format!(
+            "unknown ui_open target {raw:?}; valid targets: {}",
+            UI_OPEN_TARGETS.join(", ")
+        ))
+    }
+}
+
+/// Cross-field `ui_open` validation: file targets require
+/// `path`, other targets refuse it (never silently ignored),
+/// `tab` belongs to settings alone and must be a real tab id.
+fn validate_ui_open(
+    target: &str,
+    path: Option<&str>,
+    tab: Option<&str>,
+) -> Result<(String, Option<String>, Option<String>), String> {
+    let path = path.map(str::trim).filter(|path| !path.is_empty());
+    if UI_FILE_TARGETS.contains(&target) {
+        if path.is_none() {
+            return Err(format!(
+                "ui_open target {target:?} requires a vault-relative path"
+            ));
+        }
+    } else if path.is_some() {
+        return Err(format!(
+            "ui_open target {target:?} does not take a path              (only {} do); drop it instead of it being ignored",
+            UI_FILE_TARGETS.join("/")
+        ));
+    }
+    let tab = match (target, tab) {
+        ("settings", Some(tab)) => {
+            let tab = normalize_id(tab);
+            if crate::settings::SettingsTab::from_id(&tab).is_none() {
+                return Err(format!(
+                    "unknown settings tab {tab:?}; valid tabs: {}",
+                    crate::settings::SettingsTab::ALL
+                        .iter()
+                        .map(|tab| tab.id())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            Some(tab)
+        }
+        ("settings", None) => None,
+        (_, Some(tab)) => {
+            return Err(format!(
+                "tab {tab:?} only applies to ui_open target \"settings\""
+            ));
+        }
+        (_, None) => None,
+    };
+    Ok((target.to_string(), path.map(str::to_string), tab))
+}
+
+/// Resolve `ui_theme` arguments to (exact theme name, appearance)
+/// to forward. `theme` may be an exact bundled name
+/// (case-insensitive) or a family name, which needs `appearance`
+/// to pick its dark/light (non-glass) variant when the family
+/// has both. An exact theme plus a conflicting appearance
+/// resolves through the family's counterpart, so what is
+/// forwarded is always one exact theme — except appearance-only,
+/// which the GUI resolves against its current family.
+fn validate_ui_theme(
+    theme: Option<&str>,
+    appearance: Option<&str>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let appearance = match appearance.map(normalize_id).as_deref() {
+        None => None,
+        Some("dark") => Some("dark".to_string()),
+        Some("light") => Some("light".to_string()),
+        Some(other) => {
+            return Err(format!(
+                "appearance must be \"dark\" or \"light\", got {other:?}"
+            ));
+        }
+    };
+    let Some(theme) = theme.map(str::trim).filter(|theme| !theme.is_empty()) else {
+        if appearance.is_none() {
+            return Err(
+                "ui_theme needs a theme and/or an appearance (both were empty)".to_string(),
+            );
+        }
+        return Ok((None, appearance));
+    };
+    let wanted_appearance = appearance.as_deref().map(|appearance| {
+        if appearance == "dark" {
+            ::theme::Appearance::Dark
+        } else {
+            ::theme::Appearance::Light
+        }
+    });
+    // Exact bundled name, case-insensitive.
+    if let Some(def) = crate::themes::all()
+        .iter()
+        .find(|def| def.name.eq_ignore_ascii_case(theme))
+    {
+        let resolved = match wanted_appearance {
+            Some(wanted) if def.appearance != wanted => {
+                crate::themes::counterpart(def.name, wanted).ok_or_else(|| {
+                    format!(
+                        "theme family {:?} has no {} variant",
+                        def.family,
+                        appearance.as_deref().unwrap_or_default()
+                    )
+                })?
+            }
+            _ => def.name,
+        };
+        return Ok((Some(resolved.to_string()), appearance));
+    }
+    // Family name: pick the variant the appearance names.
+    let family: Vec<_> = crate::themes::all()
+        .iter()
+        .filter(|def| def.family.eq_ignore_ascii_case(theme))
+        .collect();
+    if !family.is_empty() {
+        let Some(wanted) = wanted_appearance else {
+            let variants: Vec<&str> = family.iter().map(|def| def.name).collect();
+            return Err(format!(
+                "{theme:?} is a theme family, not an exact theme; pass                  appearance dark/light or one exact name: {}",
+                variants.join(", ")
+            ));
+        };
+        // Prefer the non-glass variant; glass stays an exact-name pick.
+        let def = family
+            .iter()
+            .find(|def| def.appearance == wanted && !def.glass)
+            .or_else(|| family.iter().find(|def| def.appearance == wanted))
+            .ok_or_else(|| {
+                format!(
+                    "theme family {theme:?} has no {} variant",
+                    appearance.as_deref().unwrap_or_default()
+                )
+            })?;
+        return Ok((Some(def.name.to_string()), appearance));
+    }
+    Err(format!(
+        "unknown theme {theme:?}; pass an exact bundled theme name          (e.g. \"Coral Dark\", \"DBDelve Light\", \"DBDelve Dark Glass\")          or a family name with appearance"
+    ))
+}
+
+/// Validate a `ui_screenshot` output path: a `.png` file, either
+/// absolute (admin tier staging shots outside the vault) or
+/// vault-relative without escapes. The parent folder must
+/// already exist — creating directories is not this tool's job,
+/// and failing here beats failing after a capture that cannot
+/// happen anyway.
+fn validate_screenshot_path(raw: &str, vault: &Path) -> Result<PathBuf, String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.contains('\0') {
+        return Err("ui_screenshot path must not be empty".to_string());
+    }
+    let path = Path::new(raw);
+    if !raw.to_lowercase().ends_with(".png") {
+        return Err(format!("ui_screenshot path must end in .png, got {raw:?}"));
+    }
+    let resolved = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        if raw.contains('\\') || raw.split('/').any(|part| part == ".." || part.is_empty()) {
+            return Err(format!(
+                "vault-relative screenshot path must not escape the vault: {raw:?}"
+            ));
+        }
+        vault.join(path)
+    };
+    if resolved.is_dir() {
+        return Err(format!(
+            "ui_screenshot path is a folder: {}",
+            resolved.display()
+        ));
+    }
+    match resolved.parent() {
+        Some(parent) if parent.is_dir() => Ok(resolved),
+        Some(parent) => Err(format!(
+            "ui_screenshot parent folder does not exist: {}",
+            parent.display()
+        )),
+        None => Err(format!("ui_screenshot path has no parent folder: {raw:?}")),
     }
 }
 
@@ -4980,6 +5451,188 @@ mod tests {
         // Tool-level failure is an isError result, not a protocol error.
         let missing = call(&mut server, "read_note", json!({ "path": "Nope.md" }));
         assert_eq!(missing["isError"], true);
+        std::fs::remove_dir_all(&vault).ok();
+    }
+    #[test]
+    fn ui_tools_are_admin_tier_and_registered_once() {
+        // Registry: exactly the four ui_* tools, all admin, no
+        // duplicate names anywhere, count matches the docs.
+        let mut names: Vec<&str> = TOOLS.iter().map(|spec| spec.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), TOOLS.len(), "duplicate tool names");
+        assert_eq!(TOOLS.len(), 59);
+        for name in ["ui_open", "ui_theme", "ui_state", "ui_screenshot"] {
+            let spec = tool_spec(name).unwrap_or_else(|| panic!("{name} registered"));
+            assert_eq!(spec.tier, Tier::Admin, "{name} must be admin tier");
+            // Every declared argument has a schema.
+            for arg in spec.args {
+                let schema = arg_schema(arg.trim_end_matches('!'));
+                assert!(schema.is_object(), "{name} arg {arg} schema");
+            }
+        }
+        // Hidden below admin, listed at admin.
+        let (vault, mut server) = seeded("ui-tier", true, true);
+        let names = tool_names(&mut server);
+        for name in ["ui_open", "ui_theme", "ui_state", "ui_screenshot"] {
+            assert!(!names.iter().any(|listed| listed == name), "{name} hidden");
+            assert_eq!(
+                call(&mut server, name, json!({}))["isError"],
+                true,
+                "{name} refused below admin"
+            );
+        }
+        set_all_tiers(&vault);
+        let names = tool_names(&mut server);
+        for name in ["ui_open", "ui_theme", "ui_state", "ui_screenshot"] {
+            assert!(names.iter().any(|listed| listed == name), "{name} listed");
+        }
+        std::fs::remove_dir_all(&vault).ok();
+    }
+
+    #[test]
+    fn ui_open_target_and_cross_field_validation() {
+        // Canonical + alias + spelling tolerance.
+        assert_eq!(
+            normalize_ui_target(" Graph ").unwrap(),
+            ("graph".to_string(), None)
+        );
+        assert_eq!(normalize_ui_target("stats").unwrap().0, "statistics");
+        assert_eq!(
+            normalize_ui_target("command_palette").unwrap().0,
+            "command-palette"
+        );
+        assert_eq!(
+            normalize_ui_target("settings/appearance").unwrap(),
+            ("settings".to_string(), Some("appearance".to_string()))
+        );
+        assert!(normalize_ui_target("settings/").is_err());
+        let err = normalize_ui_target("nope").unwrap_err();
+        assert!(err.contains("graph") && err.contains("settings"), "{err}");
+        // Every canonical target validates with its required args.
+        for target in UI_OPEN_TARGETS {
+            let (path, tab) = if UI_FILE_TARGETS.contains(target) {
+                (Some("Plan.md"), None)
+            } else if *target == "settings" {
+                (None, Some("general"))
+            } else {
+                (None, None)
+            };
+            assert!(validate_ui_open(target, path, tab).is_ok(), "{target}");
+        }
+        // File targets need path; others refuse it; tab is
+        // settings-only and must be a real tab id.
+        assert!(validate_ui_open("note", None, None).is_err());
+        assert!(validate_ui_open("todo", Some("  "), None).is_err());
+        assert!(validate_ui_open("graph", Some("Plan.md"), None).is_err());
+        assert!(validate_ui_open("graph", None, Some("general")).is_err());
+        assert!(validate_ui_open("settings", None, Some("nope")).is_err());
+        assert_eq!(
+            validate_ui_open("settings", None, Some("Files-Links"))
+                .unwrap()
+                .2,
+            Some("files-links".to_string())
+        );
+    }
+
+    #[test]
+    fn ui_theme_validation_resolves_exact_names() {
+        // Exact name, case-insensitive.
+        assert_eq!(
+            validate_ui_theme(Some("coral dark"), None).unwrap(),
+            (Some("Coral Dark".to_string()), None)
+        );
+        // Family + appearance picks the non-glass variant.
+        assert_eq!(
+            validate_ui_theme(Some("Coral"), Some("light")).unwrap(),
+            (Some("Coral Light".to_string()), Some("light".to_string()))
+        );
+        // Exact theme + conflicting appearance -> counterpart,
+        // keeping glass.
+        assert_eq!(
+            validate_ui_theme(Some("DBDelve Dark Glass"), Some("light"))
+                .unwrap()
+                .0,
+            Some("DBDelve Light Glass".to_string())
+        );
+        // Appearance alone forwards unresolved (GUI's family).
+        assert_eq!(
+            validate_ui_theme(None, Some("Dark")).unwrap(),
+            (None, Some("dark".to_string()))
+        );
+        // Family without appearance, unknown theme, bad
+        // appearance, and empty call all fail with guidance.
+        assert!(validate_ui_theme(Some("Coral"), None).is_err());
+        assert!(validate_ui_theme(Some("Nope Dark"), None).is_err());
+        assert!(validate_ui_theme(None, Some("sepia")).is_err());
+        assert!(validate_ui_theme(None, None).is_err());
+        assert!(validate_ui_theme(Some("  "), Some("")).is_err());
+    }
+
+    #[test]
+    fn ui_screenshot_path_validation() {
+        let vault = temp_vault("ui-shot");
+        assert_eq!(
+            validate_screenshot_path("shots/home.png", &vault).unwrap_err(),
+            format!(
+                "ui_screenshot parent folder does not exist: {}",
+                vault.join("shots").display()
+            )
+        );
+        std::fs::create_dir_all(vault.join("shots")).unwrap();
+        assert_eq!(
+            validate_screenshot_path("shots/home.png", &vault).unwrap(),
+            vault.join("shots/home.png")
+        );
+        let absolute = vault.join("abs.PNG");
+        assert_eq!(
+            validate_screenshot_path(absolute.to_str().unwrap(), &vault).unwrap(),
+            absolute
+        );
+        assert!(validate_screenshot_path("shots/home.jpg", &vault).is_err());
+        assert!(validate_screenshot_path("../escape.png", &vault).is_err());
+        assert!(validate_screenshot_path("", &vault).is_err());
+        std::fs::remove_dir_all(&vault).ok();
+    }
+
+    #[test]
+    fn ui_dispatch_validation_fails_before_gui_contact() {
+        // Bad arguments are tool errors regardless of whether a
+        // GUI happens to be running on this machine: validation
+        // precedes forwarding. (Valid ui_open/ui_theme calls are
+        // not dispatched here — they would drive a real GUI.)
+        let (vault, mut server) = seeded("ui-dispatch", true, true);
+        set_all_tiers(&vault);
+        for (name, args) in [
+            ("ui_open", json!({ "target": "nope" })),
+            ("ui_open", json!({ "target": "note" })),
+            ("ui_open", json!({ "target": "note", "path": "Missing.md" })),
+            (
+                "ui_open",
+                json!({ "target": "todo", "path": "Missing.todo" }),
+            ),
+            ("ui_open", json!({ "target": "settings", "tab": "nope" })),
+            (
+                "ui_open",
+                json!({ "target": "graph", "path": "Projects/Plan.md" }),
+            ),
+            ("ui_theme", json!({})),
+            ("ui_theme", json!({ "theme": "Nope Dark" })),
+            ("ui_theme", json!({ "appearance": "sepia" })),
+            ("ui_screenshot", json!({ "path": "shot.jpg" })),
+            ("ui_screenshot", json!({ "path": "../shot.png" })),
+        ] {
+            let result = call(&mut server, name, args.clone());
+            assert_eq!(result["isError"], true, "{name} {args}: {result}");
+        }
+        // ui_state never errors: no GUI (or an answering one)
+        // both report structurally.
+        let state = structured(&mut server, "ui_state", json!({}));
+        assert!(state["gui_running"].is_boolean(), "{state}");
+        if state["gui_running"] == false {
+            assert_eq!(state["state"], Value::Null);
+            assert!(state["note"].as_str().is_some_and(|note| !note.is_empty()));
+        }
         std::fs::remove_dir_all(&vault).ok();
     }
 }
