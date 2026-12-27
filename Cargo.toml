@@ -32,6 +32,7 @@ members = [
     "crates/feat-citation",
     "crates/feat-share",
     "crates/feat-suggest",
+    "crates/feat-links",
     "app",
 ]
 

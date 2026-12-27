@@ -739,6 +739,13 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         &["clip-url", "copy-clip-bookmarklet"],
     ),
     plugin(
+        "link-bucket",
+        "Link bucket",
+        "Save a link in two clicks (Ctrl+Shift+L): fetched in the background into links/ with title, description and readable body, indexed in links/index.md, retried until it lands.",
+        glyph::BookmarkPlus,
+        &["save-link", "open-link-bucket"],
+    ),
+    plugin(
         "citations",
         "Citations",
         "DOI/arXiv/ISBN/URL lookup into references.bib with [@citekey] insertion.",

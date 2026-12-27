@@ -20,6 +20,7 @@ pub(super) enum FeatWebKind {
     Clip,
     Citation,
     Share,
+    LinkBucket,
 }
 
 pub(super) struct FeatWebModal {
@@ -33,6 +34,9 @@ pub(super) struct FeatWebModal {
     gist_id: Option<String>,
     gist_url: Option<String>,
     token_saved: bool,
+    /// Recent saved links shown under the bucket input.
+    links: Vec<feat_links::LinkEntry>,
+    queued: usize,
 }
 
 impl NotesApp {
@@ -47,6 +51,7 @@ impl NotesApp {
             FeatWebKind::Clip => ("https://example.com/article", ""),
             FeatWebKind::Citation => ("DOI, arXiv id, ISBN or URL — e.g. 10.1038/…", ""),
             FeatWebKind::Share => ("", "GitHub token (gist scope) — stored in OS keychain"),
+            FeatWebKind::LinkBucket => ("Paste a link to read later — https://…", ""),
         };
         let field = cx.new(|cx| {
             TextField::new(cx)
@@ -77,6 +82,16 @@ impl NotesApp {
             gist_id,
             gist_url,
             token_saved,
+            links: self
+                .vault_path
+                .as_ref()
+                .map(|vault| feat_links::scan_links(vault))
+                .unwrap_or_default(),
+            queued: self
+                .vault_path
+                .as_ref()
+                .map(|vault| feat_links::load_queue(vault).entries.len())
+                .unwrap_or(0),
         });
         if let (Some(modal), Some(window)) = (&self.feat_web, window) {
             let focus = if kind == FeatWebKind::Share {
@@ -94,6 +109,7 @@ impl NotesApp {
         let kind = match kind {
             "citation" => FeatWebKind::Citation,
             "share" => FeatWebKind::Share,
+            "links" => FeatWebKind::LinkBucket,
             _ => FeatWebKind::Clip,
         };
         self.open_feat_web(kind, seed, None, cx);
@@ -106,6 +122,29 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         self.open_feat_web(FeatWebKind::Clip, seed, Some(window), cx);
+    }
+
+    pub(crate) fn open_link_bucket(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Two clicks: the button, then Save — seed from clipboard
+        // when it already holds a URL.
+        let seed = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text().map(str::to_string))
+            .filter(|text| feat_clipper::validate_url(text.trim()).is_ok())
+            .unwrap_or_default();
+        self.open_feat_web(FeatWebKind::LinkBucket, seed.trim(), Some(window), cx);
+        self.process_link_queue(cx);
+    }
+
+    pub(crate) fn open_link_index(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        match feat_links::write_index(&vault) {
+            Ok(path) => self.open_path(&path, cx),
+            Err(message) => self.show_notice(message, cx),
+        }
     }
 
     pub(crate) fn open_citation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -154,6 +193,7 @@ impl NotesApp {
             FeatWebKind::Clip => self.clip_submit(cx),
             FeatWebKind::Citation => self.citation_submit(cx),
             FeatWebKind::Share => self.share_upload(cx),
+            FeatWebKind::LinkBucket => self.link_bucket_submit(cx),
         }
     }
 
@@ -240,6 +280,137 @@ impl NotesApp {
             .ok();
         })
         .detach();
+    }
+
+
+    // ---- link bucket ------------------------------------------------------
+
+    fn link_bucket_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(modal) = &self.feat_web else { return };
+        let input = modal.field.read(cx).content().to_string();
+        let url = match feat_clipper::validate_url(&input) {
+            Ok(url) => url,
+            Err(message) => {
+                self.feat_web_set(None, Some(message), false, cx);
+                return;
+            }
+        };
+        let Some(vault) = self.vault_path.clone() else {
+            self.feat_web_set(None, Some("Open a vault before saving links".into()), false, cx);
+            return;
+        };
+        if let Some(existing) = feat_links::find_duplicate(&vault, &url) {
+            self.feat_web = None;
+            self.show_notice(format!("Already in your link bucket: {}", existing.title), cx);
+            self.open_path(&existing.path.clone(), cx);
+            return;
+        }
+        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        match feat_links::enqueue(&vault, &url, &date, now) {
+            Ok(_) => {
+                // Two clicks done: close now, fetch in background.
+                self.feat_web = None;
+                self.show_notice("Saving link to your bucket…", cx);
+                self.process_link_queue(cx);
+            }
+            Err(message) => self.feat_web_set(None, Some(message), false, cx),
+        }
+    }
+
+    /// Drain due queue entries in the background; failures keep
+    /// their link-only note and retry with backoff (a timer
+    /// re-arms while entries remain). Safe to call repeatedly.
+    pub(crate) fn process_link_queue(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        if feat_links::load_queue(&vault).entries.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let vault_bg = vault.clone();
+            let outcomes = cx
+                .background_spawn(async move {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    feat_links::process_due(&vault_bg, now)
+                })
+                .await;
+            let remaining = feat_links::load_queue(&vault).entries.len();
+            this.update(cx, |this, cx| {
+                for outcome in outcomes {
+                    match outcome {
+                        Ok(processed) if processed.fallback => {
+                            this.show_notice(
+                                format!(
+                                    "Link saved; fetch failed ({}), will retry automatically",
+                                    processed.error.as_deref().unwrap_or("network error")
+                                ),
+                                cx,
+                            );
+                        }
+                        Ok(processed) => {
+                            this.show_toast(
+                                crate::toast::ToastKind::Success,
+                                format!("Saved to link bucket: {}", processed.title),
+                                Some("In links/ — unread".into()),
+                                Some(processed.path),
+                                cx,
+                            );
+                        }
+                        Err(message) => this.show_notice(message, cx),
+                    }
+                }
+                if let Some(modal) = &mut this.feat_web
+                    && modal.kind == FeatWebKind::LinkBucket
+                {
+                    modal.links = feat_links::scan_links(&vault);
+                    modal.queued = remaining;
+                }
+                cx.notify();
+            })
+            .ok();
+            if remaining > 0 {
+                // Re-check after the shortest backoff; entries not
+                // yet due are skipped by process_due.
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(65))
+                    .await;
+                this.update(cx, |this, cx| this.process_link_queue(cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn link_bucket_set_status(
+        &mut self,
+        path: PathBuf,
+        status: feat_links::Status,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        match feat_links::update_status(&vault, &path, status) {
+            Ok(()) => {
+                if let Some(modal) = &mut self.feat_web {
+                    modal.links = feat_links::scan_links(&vault);
+                }
+                cx.notify();
+            }
+            Err(message) => self.show_notice(message, cx),
+        }
+    }
+
+    fn link_bucket_open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.feat_web = None;
+        self.open_path(&path, cx);
     }
 
     pub(crate) fn copy_clip_bookmarklet(&mut self, cx: &mut Context<Self>) {
@@ -568,6 +739,11 @@ impl NotesApp {
                 "Look up a DOI, arXiv id, ISBN or URL, add it to references.bib and insert [@citekey] at the caret.",
                 "Insert",
             ),
+            FeatWebKind::LinkBucket => (
+                "Save link",
+                "Paste a link and hit Save — it is fetched in the background into links/ with title, description and readable text, ready to read later. Offline? It queues and retries; the link itself is never lost.",
+                "Save link",
+            ),
             FeatWebKind::Share => (
                 "Share note",
                 "One standalone HTML file, no external resources. Upload as a secret (unlisted) gist with your GitHub token, or just copy the HTML.",
@@ -604,6 +780,81 @@ impl NotesApp {
             }
         } else {
             body = body.child(modal.field.clone());
+        }
+        if modal.kind == FeatWebKind::LinkBucket {
+            if modal.queued > 0 {
+                body = body.child(
+                    gpui::div()
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
+                        .text_color(theme.text_faint)
+                        .child(format!("{} link(s) queued / retrying", modal.queued)),
+                );
+            }
+            for entry in modal.links.iter().take(8) {
+                let path = entry.path.clone();
+                let path_read = entry.path.clone();
+                let path_archive = entry.path.clone();
+                let status_label = entry.status.as_str();
+                body = body.child(
+                    stack::row()
+                        .gap(px(8.0))
+                        .items_center()
+                        .child(
+                            gpui::div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
+                                .text_color(theme.text)
+                                .child(format!("{}  ·  {}  ·  {}", entry.date, entry.title, status_label)),
+                        )
+                        .child(
+                            gpui::div()
+                                .id(SharedString::from(format!("link-open-{}", entry.path.display())))
+                                .cursor_pointer()
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
+                                .text_color(theme.accent)
+                                .child("Open")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.link_bucket_open(path.clone(), cx)
+                                })),
+                        )
+                        .when(entry.status != feat_links::Status::Read, |row| {
+                            row.child(
+                                gpui::div()
+                                    .id(SharedString::from(format!("link-read-{}", entry.path.display())))
+                                    .cursor_pointer()
+                                    .text_size(crate::ui_tokens::TEXT_LABEL)
+                                    .text_color(theme.text_muted)
+                                    .child("Mark read")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.link_bucket_set_status(
+                                            path_read.clone(),
+                                            feat_links::Status::Read,
+                                            cx,
+                                        )
+                                    })),
+                            )
+                        })
+                        .when(entry.status != feat_links::Status::Archived, |row| {
+                            row.child(
+                                gpui::div()
+                                    .id(SharedString::from(format!("link-archive-{}", entry.path.display())))
+                                    .cursor_pointer()
+                                    .text_size(crate::ui_tokens::TEXT_LABEL)
+                                    .text_color(theme.text_muted)
+                                    .child("Archive")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.link_bucket_set_status(
+                                            path_archive.clone(),
+                                            feat_links::Status::Archived,
+                                            cx,
+                                        )
+                                    })),
+                            )
+                        }),
+                );
+            }
         }
         if let Some(status) = &modal.status {
             body = body.child(
@@ -671,6 +922,16 @@ impl NotesApp {
                             .on_click(cx.listener(|this, _, _, cx| this.share_revoke(cx))),
                     );
             }
+        }
+        if modal.kind == FeatWebKind::LinkBucket {
+            actions = actions.child(
+                button("feat-web-open-bucket", "Open bucket", false).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.feat_web = None;
+                        this.open_link_index(cx);
+                    },
+                )),
+            );
         }
         actions = actions.child(
             button(

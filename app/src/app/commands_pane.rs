@@ -589,6 +589,8 @@ impl NotesApp {
             "open-web-viewer" => self.open_web_viewer(None, window, cx),
             "save-web-clip" => self.web_save_clip(cx),
             "clip-url" => self.open_clip_url("", window, cx),
+            "save-link" => self.open_link_bucket(window, cx),
+            "open-link-bucket" => self.open_link_index(cx),
             "copy-clip-bookmarklet" => self.copy_clip_bookmarklet(cx),
             "insert-citation" => self.open_citation(window, cx),
             "insert-reference-list" => self.insert_reference_list(cx),

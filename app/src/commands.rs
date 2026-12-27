@@ -247,6 +247,8 @@ actions!(
         CmdSaveWebClip,
         CmdClipUrl,
         CmdCopyClipBookmarklet,
+        CmdSaveLink,
+        CmdOpenLinkBucket,
         CmdInsertCitation,
         CmdInsertReferenceList,
         CmdShareNote,
@@ -1567,6 +1569,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::BookmarkPlus,
         CmdCopyClipBookmarklet
+    ),
+    command!(
+        "save-link",
+        "Save link to bucket…",
+        "Capture",
+        "Paste a URL; it is fetched in the background into links/ to read later",
+        "link bucket save url read later bookmark pocket",
+        Some("primary-shift-l"),
+        glyph::BookmarkPlus,
+        CmdSaveLink
+    ),
+    command!(
+        "open-link-bucket",
+        "Open link bucket",
+        "Capture",
+        "Open links/index.md — every saved link with date, title and status",
+        "link bucket saved links read later index",
+        None,
+        glyph::Inbox,
+        CmdOpenLinkBucket
     ),
     command!(
         "insert-citation",
@@ -4100,6 +4122,8 @@ where
     let root = on!(root, CmdMediaCopyPath, "media-copy-path");
     let root = on!(root, CmdMediaPlayPause, "media-play-pause");
     let root = on!(root, CmdRecordAudio, "record-audio");
+    let root = on!(root, CmdSaveLink, "save-link");
+    let root = on!(root, CmdOpenLinkBucket, "open-link-bucket");
     let root = on!(root, CmdGlobalCapture, "global-capture");
     let root = on!(root, CmdInboxTriage, "inbox-triage");
     let root = on!(root, CmdVoiceToText, "voice-to-text");

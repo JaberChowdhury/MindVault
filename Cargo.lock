@@ -2972,6 +2972,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-links"
+version = "0.1.0"
+dependencies = [
+ "feat-clipper",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "feat-ocr"
 version = "0.1.0"
 dependencies = [
@@ -4765,6 +4774,7 @@ dependencies = [
  "feat-clipper",
  "feat-duplicates",
  "feat-flashcards",
+ "feat-links",
  "feat-ocr",
  "feat-related",
  "feat-reminders",

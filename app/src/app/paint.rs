@@ -1394,6 +1394,37 @@ impl NotesApp {
                     .items_center()
                     .gap(px(4.0))
                     .pr(px(4.0))
+                    // Link bucket: first button in the top-right
+                    // cluster, before pins/tabs/window controls.
+                    .when(
+                        crate::builtin_plugins::enabled(
+                            &self.settings.core_disabled,
+                            "link-bucket",
+                        ),
+                        |row| {
+                            row.child(
+                                self.tab_press(
+                                    theme,
+                                    "save-link-top",
+                                    shell::icon(
+                                        theme,
+                                        painter,
+                                        "save-link-top",
+                                        glyph::BookmarkPlus,
+                                        false,
+                                    )
+                                    .id("save-link-top")
+                                    .tooltip(shell::command_tip(
+                                        "Save link to bucket",
+                                        "save-link",
+                                        &self.hotkey_overrides,
+                                    )),
+                                    cx,
+                                    |this, window, cx| this.open_link_bucket(window, cx),
+                                ),
+                            )
+                        },
+                    )
                     .children(titlebar_pins)
                     .child(tabs_dropdown)
                     .child(

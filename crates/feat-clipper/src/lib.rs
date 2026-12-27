@@ -453,6 +453,8 @@ pub struct Article {
     pub markdown: String,
     /// Absolute image URLs referenced by the body, in order.
     pub images: Vec<String>,
+    /// Hero image (`og:image` / `twitter:image`), absolute URL.
+    pub hero_image: Option<String>,
 }
 
 const DROP_TAGS: &[&str] = &[
@@ -493,6 +495,9 @@ pub fn extract(page_url: &str, html: &str) -> Article {
     } else {
         decode_entities(title.trim())
     };
+    let hero_image = meta(html, "og:image")
+        .or_else(|| meta(html, "twitter:image"))
+        .and_then(|src| resolve_url(page_url, decode_entities(src.trim()).trim()));
     Article {
         title,
         author: author.map(|a| decode_entities(a.trim())),
@@ -500,6 +505,7 @@ pub fn extract(page_url: &str, html: &str) -> Article {
         description: description.map(|d| decode_entities(d.trim())),
         markdown,
         images: walker.images,
+        hero_image,
     }
 }
 
