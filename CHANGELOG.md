@@ -12,6 +12,23 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-27
+
+### Bug fixes
+
+- **hotfix:** gate OCR auto-scan + reminders on Windows/safe mode (`cf2e52a`)
+- **hotfix:** run GUI on 32MiB-stack thread, safe mode, startup breadcrumbs (`e139a30`)
+- **hotfix:** cap ghost-suggest index, catch provider panics, safe-mode gate (`67c0207`)
+
+### Documentation
+
+- stable latest screenshot URLs for README and website (`209b2dc`)
+
+### Chores
+
+- **release:** update.json for v0.0.10 (`1e40c4f`)
+- **web:** releases snapshot for v0.0.10 (`2f68734`)
+
 ## [0.0.10] - 2026-12-27
 
 ### Features
