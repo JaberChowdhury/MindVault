@@ -1,0 +1,109 @@
+name: Release screenshots
+
+# Fresh website + README screenshots from the real app
+# (script/release-screenshots.py): identical DBDelve Light/Dark pairs
+# from one deterministic seed vault, rendered headlessly through the
+# `shot` example under lavapipe (same deps as visual-regression.yml),
+# converted to WebP and hosted as `website-assets-vN` prerelease
+# assets — images never enter git. The follow-up commit only bumps
+# web/src/data.ts IMG, web/src/data/screenshots.json and README.md
+# image URLs to the new tag.
+#
+# Manual dispatch is the normal path (review the captures first);
+# a published app release also triggers it so screenshots track the
+# shipped build. Never runs on push/PR: uploading release assets and
+# committing URL bumps are deliberate acts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "website-assets-vN (blank = current IMG tag + 1)"
+        default: ""
+      update_manifest:
+        description: "Commit data.ts/screenshots.json/README URL bump"
+        type: boolean
+        default: true
+  release:
+    types: [published]
+
+concurrency:
+  group: release-screenshots
+  cancel-in-progress: false
+
+permissions:
+  contents: write # release assets + manifest commit
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  CARGO_INCREMENTAL: "0"
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  screenshots:
+    name: capture pairs + upload website-assets
+    # A website-assets prerelease must not retrigger itself.
+    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'website-assets-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-ubuntu-latest
+      # GPUI system deps (same set as visual-regression.yml) +
+      # lavapipe software Vulkan + cwebp for PNG -> WebP.
+      - name: Install GPUI + lavapipe + webp dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libvulkan1 mesa-vulkan-drivers libdbus-1-dev \
+            webp
+      - name: Unit tests (pair identity, manifest, dry-run)
+        run: python3 script/test_release_screenshots.py
+      - name: Dry-run plan
+        run: python3 script/release-screenshots.py
+      - name: Build shot example
+        run: cargo build -p markdown-editor --example shot --locked
+      - name: Capture, upload, rewrite manifest URLs
+        run: |
+          args=(--capture --upload
+                --shot-bin target/debug/examples/shot
+                --out /tmp/mv-release-screenshots)
+          if [ -n "${{ inputs.tag }}" ]; then
+            args+=(--tag "${{ inputs.tag }}")
+          fi
+          if [ "${{ github.event_name }}" = "release" ] || \
+             [ "${{ inputs.update_manifest }}" = "true" ]; then
+            args+=(--update-manifest)
+          fi
+          python3 script/release-screenshots.py "${args[@]}"
+      # Captures as a build artifact too, so a human can eyeball the
+      # pairs without downloading release assets. Not committed.
+      - name: Upload captures artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-screenshots
+          path: /tmp/mv-release-screenshots/*.webp
+          if-no-files-found: ignore
+      - name: Commit manifest URL bump
+        if: github.event_name == 'release' || inputs.update_manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/src/data.ts web/src/data/screenshots.json README.md
+          if git diff --cached --quiet; then
+            echo "no manifest changes to commit"
+          else
+            git commit -m "docs: point website + README screenshots at new website-assets tag"
+            git push
+          fi

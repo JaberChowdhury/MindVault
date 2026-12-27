@@ -7,7 +7,11 @@
 //! forwards its request and exits). Later GUI launches and
 //! `mindvault open` connect to that port, present the token, and
 //! hand over one [`OpenRequest`]; the running app queues it and
-//! the window poll in `main.rs` activates + routes it.
+//! the window poll in `main.rs` activates + routes it. UI-control
+//! requests (MCP admin tier) additionally carry a `reply_id`: the
+//! IPC thread then holds the connection open until the GUI posts
+//! its JSON reply with [`post_reply`] (or a timeout), so the
+//! caller learns what actually happened instead of a bare ack.
 //!
 //! Loopback TCP + a token file is used instead of a Unix socket /
 //! named pipe so the same code works on Linux, macOS and Windows
@@ -17,11 +21,11 @@
 //! crashed) is detected by a failed/refused handshake and claimed
 //! by renaming it aside — only one contender wins the rename.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// One request handed to the already-running GUI.
@@ -51,6 +55,53 @@ pub enum OpenRequest {
         mode: Option<String>,
         heading: Option<String>,
     },
+    /// Open a UI surface in the running window (MCP admin tier,
+    /// `ui_open`): a sidebar view, modal, settings tab, note /
+    /// `.todo` / canvas / base file, graph, … `target` is the
+    /// canonical id validated by the MCP layer; `path` is
+    /// vault-relative for file targets, `tab` a settings-tab id.
+    UiOpen {
+        vault: String,
+        target: String,
+        path: Option<String>,
+        tab: Option<String>,
+        reply_id: Option<String>,
+    },
+    /// Apply a theme and/or appearance live (MCP admin tier,
+    /// `ui_theme`). `theme` is an exact bundled theme name
+    /// (validated by the MCP layer); `appearance` is
+    /// `dark` / `light`.
+    UiTheme {
+        theme: Option<String>,
+        appearance: Option<String>,
+        reply_id: Option<String>,
+    },
+    /// Report the running window's UI state (MCP admin tier,
+    /// `ui_state`). Never activates the window.
+    UiState { reply_id: Option<String> },
+    /// Capture the running window to `path` (MCP admin tier,
+    /// `ui_screenshot`). The live platform window has no capture
+    /// API (see the GUI handler), so this currently always
+    /// replies with that honest error; the variant exists so the
+    /// answer comes from the GUI that would have to do it.
+    UiScreenshot {
+        path: String,
+        reply_id: Option<String>,
+    },
+}
+
+impl OpenRequest {
+    /// Correlation id for the reply channel, when this request
+    /// asked for a GUI reply instead of a bare ack.
+    pub fn reply_id(&self) -> Option<&str> {
+        match self {
+            OpenRequest::UiOpen { reply_id, .. }
+            | OpenRequest::UiTheme { reply_id, .. }
+            | OpenRequest::UiState { reply_id }
+            | OpenRequest::UiScreenshot { reply_id, .. } => reply_id.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -64,6 +115,11 @@ struct InstanceState {
 struct WireRequest {
     token: String,
     request: OpenRequest,
+    /// How long the IPC thread may hold the connection waiting
+    /// for the GUI's reply (only with a `reply_id` on the
+    /// request). Absent from older clients.
+    #[serde(default)]
+    reply_timeout_ms: Option<u64>,
 }
 
 static QUEUE: Mutex<VecDeque<OpenRequest>> = Mutex::new(VecDeque::new());
@@ -78,6 +134,73 @@ fn queue() -> std::sync::MutexGuard<'static, VecDeque<OpenRequest>> {
 /// Requests forwarded to this process since the last drain.
 pub fn take_requests() -> Vec<OpenRequest> {
     queue().drain(..).collect()
+}
+
+/// Pending GUI replies, keyed by `reply_id`: `None` while the
+/// IPC thread waits, `Some(json)` once the GUI posts. Entries
+/// exist only between a request being queued and its waiter
+/// waking, so a late reply (after the timeout) is dropped
+/// instead of leaking.
+static REPLIES: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+static REPLY_READY: Condvar = Condvar::new();
+
+fn replies() -> std::sync::MutexGuard<'static, Option<HashMap<String, Option<String>>>> {
+    match REPLIES.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Post the GUI's JSON reply for a UI-control request. Called by
+/// the window handler; a no-op when nobody is waiting any more
+/// (the caller already timed out).
+pub fn post_reply(reply_id: &str, payload: String) {
+    let mut guard = replies();
+    if let Some(map) = guard.as_mut()
+        && let Some(slot) = map.get_mut(reply_id)
+    {
+        *slot = Some(payload);
+        REPLY_READY.notify_all();
+    }
+}
+
+/// Register a waiter, run `queue_it`, then block for the reply.
+/// Registering first closes the race where the GUI answers
+/// before the waiter exists.
+fn wait_for_reply(reply_id: &str, timeout: Duration, queue_it: impl FnOnce()) -> Option<String> {
+    {
+        let mut guard = replies();
+        guard
+            .get_or_insert_with(HashMap::new)
+            .insert(reply_id.to_string(), None);
+    }
+    queue_it();
+    let deadline = std::time::Instant::now() + timeout;
+    let mut guard = replies();
+    loop {
+        // Peek before removing: removing a still-pending slot
+        // would make the GUI's post_reply find nobody waiting.
+        let ready = guard
+            .as_ref()
+            .and_then(|map| map.get(reply_id))
+            .is_some_and(|slot| slot.is_some());
+        if ready
+            && let Some(Some(payload)) = guard.as_mut().and_then(|map| map.remove(reply_id))
+        {
+            return Some(payload);
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            if let Some(map) = guard.as_mut() {
+                map.remove(reply_id);
+            }
+            return None;
+        }
+        guard = match REPLY_READY.wait_timeout(guard, remaining) {
+            Ok((guard, _)) => guard,
+            Err(poisoned) => poisoned.into_inner().0,
+        };
+    }
 }
 
 /// The per-user config directory the GUI publishes its instance
@@ -131,6 +254,61 @@ pub fn forward(config_dir: &Path, request: &OpenRequest) -> bool {
     forward_to(&state, request)
 }
 
+/// Outcome of [`forward_with_reply`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForwardReply {
+    /// The GUI handled the request and replied with this JSON
+    /// payload (convention: `{"ok": bool, …}`).
+    Replied(String),
+    /// The running instance acknowledged the request but sent
+    /// no reply payload (it does not speak the reply channel):
+    /// dispatched, outcome unconfirmed.
+    Acked,
+    /// No instance answered: not running, stale state file, or
+    /// a build too old to parse this request kind (it drops the
+    /// connection without acking). The three are indistinguishable
+    /// from here and callers must say so.
+    Unreachable,
+}
+
+/// Like [`forward`], but for requests carrying a `reply_id`:
+/// waits up to `timeout` for the GUI's reply payload instead of
+/// settling for the bare ack. The server side holds the
+/// connection for the same span (capped there), so the socket
+/// read timeout gets slack on top.
+pub fn forward_with_reply(
+    config_dir: &Path,
+    request: &OpenRequest,
+    timeout: Duration,
+) -> ForwardReply {
+    let Some(state) = read_state(config_dir) else {
+        return ForwardReply::Unreachable;
+    };
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], state.port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(750)) else {
+        return ForwardReply::Unreachable;
+    };
+    let _ = stream.set_read_timeout(Some(timeout + Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let Ok(payload) = serde_json::to_string(&WireRequest {
+        token: state.token.clone(),
+        request: request.clone(),
+        reply_timeout_ms: Some(timeout.as_millis().min(u128::from(u64::MAX)) as u64),
+    }) else {
+        return ForwardReply::Unreachable;
+    };
+    if writeln!(stream, "{payload}").is_err() {
+        return ForwardReply::Unreachable;
+    }
+    let mut line = String::new();
+    let mut reader = BufReader::new(&stream);
+    match reader.read_line(&mut line) {
+        Ok(read) if read > 0 && line.trim() == "ok" => ForwardReply::Acked,
+        Ok(read) if read > 0 => ForwardReply::Replied(line.trim().to_string()),
+        _ => ForwardReply::Unreachable,
+    }
+}
+
 fn forward_to(state: &InstanceState, request: &OpenRequest) -> bool {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], state.port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(750)) else {
@@ -141,6 +319,7 @@ fn forward_to(state: &InstanceState, request: &OpenRequest) -> bool {
     let Ok(payload) = serde_json::to_string(&WireRequest {
         token: state.token.clone(),
         request: request.clone(),
+        reply_timeout_ms: None,
     }) else {
         return false;
     };
@@ -290,7 +469,13 @@ fn try_claim(config_dir: &Path) -> Result<InstanceGuard, ClaimError> {
 fn serve(listener: TcpListener, expected_token: String) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        handle(stream, &expected_token);
+        // One thread per connection: a UI-control request holds
+        // its connection open waiting for the GUI reply, and
+        // that must not block pings / focus forwards meanwhile.
+        let expected_token = expected_token.clone();
+        let _ = std::thread::Builder::new()
+            .name("mindvault-single-instance-conn".to_string())
+            .spawn(move || handle(stream, &expected_token));
     }
 }
 
@@ -306,9 +491,35 @@ fn handle(stream: TcpStream, expected_token: &str) {
     if read.is_err() || wire.token != expected_token {
         return;
     }
-    queue().push_back(wire.request);
     let mut writer = &stream;
-    let _ = writeln!(writer, "ok");
+    match wire.request.reply_id().map(str::to_string) {
+        Some(reply_id) => {
+            // Hold the connection until the window handler posts
+            // its reply (the window polls the queue every
+            // ~200 ms), capped so a wedged GUI cannot pin this
+            // thread — or the caller — forever. The read timeout
+            // set above only guards the request line; clear it
+            // for the wait (the write below is one small line).
+            let _ = stream.set_read_timeout(None);
+            let timeout =
+                Duration::from_millis(wire.reply_timeout_ms.unwrap_or(8_000).clamp(100, 30_000));
+            let request = wire.request;
+            let reply = wait_for_reply(&reply_id, timeout, || queue().push_back(request));
+            let payload = reply.unwrap_or_else(|| {
+                serde_json::json!({
+                    "ok": false,
+                    "error": "timed out waiting for the MindVault GUI to                               handle the UI request; it may still apply",
+                    "timeout": true,
+                })
+                .to_string()
+            });
+            let _ = writeln!(writer, "{payload}");
+        }
+        None => {
+            queue().push_back(wire.request);
+            let _ = writeln!(writer, "ok");
+        }
+    }
     let _ = stream.shutdown(Shutdown::Both);
 }
 
@@ -401,6 +612,85 @@ mod tests {
         assert!(forward(&config, &OpenRequest::Focus));
         let _ = take_requests();
         drop(guard);
+        let _ = std::fs::remove_dir_all(&config);
+    }
+    #[test]
+    fn ui_request_reply_round_trip_and_timeout() {
+        let _serial = serial();
+        let config = temp_config("ui-reply");
+        let _ = take_requests();
+        let guard = match claim_or_forward(&config, &OpenRequest::Focus).unwrap() {
+            Claim::Primary(guard) => guard,
+            Claim::Forwarded => panic!("first claim must be primary"),
+        };
+        // The GUI side: drain the queue and post the reply, like
+        // the window handler does.
+        let gui = std::thread::spawn(|| {
+            for _ in 0..200 {
+                for request in take_requests() {
+                    if let Some(id) = request.reply_id() {
+                        post_reply(id, r#"{"ok":true,"theme_name":"Coral Dark"}"#.to_string());
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("UI request never queued");
+        });
+        let outcome = forward_with_reply(
+            &config,
+            &OpenRequest::UiState {
+                reply_id: Some("test-1".to_string()),
+            },
+            Duration::from_secs(5),
+        );
+        gui.join().unwrap();
+        assert_eq!(
+            outcome,
+            ForwardReply::Replied(r#"{"ok":true,"theme_name":"Coral Dark"}"#.to_string())
+        );
+        // No reply_id: bare ack, exactly like the old protocol.
+        assert_eq!(
+            forward_with_reply(
+                &config,
+                &OpenRequest::UiState { reply_id: None },
+                Duration::from_secs(5),
+            ),
+            ForwardReply::Acked
+        );
+        let _ = take_requests();
+        // Nobody posts: the server answers with a timeout payload
+        // instead of hanging or dropping the connection.
+        let outcome = forward_with_reply(
+            &config,
+            &OpenRequest::UiScreenshot {
+                path: "/tmp/shot.png".to_string(),
+                reply_id: Some("test-2".to_string()),
+            },
+            Duration::from_millis(200),
+        );
+        let ForwardReply::Replied(payload) = outcome else {
+            panic!("timeout must still reply, got {outcome:?}");
+        };
+        let payload: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(payload["ok"], false);
+        assert_eq!(payload["timeout"], true);
+        // A late reply after the timeout is dropped, not leaked
+        // into the next request with a fresh id.
+        post_reply("test-2", r#"{"ok":true}"#.to_string());
+        let _ = take_requests();
+        drop(guard);
+        // Nothing listening any more.
+        assert_eq!(
+            forward_with_reply(
+                &config,
+                &OpenRequest::UiState {
+                    reply_id: Some("test-3".to_string()),
+                },
+                Duration::from_millis(200),
+            ),
+            ForwardReply::Unreachable
+        );
         let _ = std::fs::remove_dir_all(&config);
     }
 }
