@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 // Gate render harness: cargo run -p florilegium --example gate -- <outdir>
 // Emits SVG + PPM (rasterized here, no external converter needed)
 // per subsystem/theme/seed + shape counts. Convert PPM with PIL.
