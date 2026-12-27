@@ -123,7 +123,12 @@ fn find_datetime(text: &str, from: usize) -> Option<(i64, Option<u32>, usize, us
     let bytes = text.as_bytes();
     let mut i = from;
     while i + 10 <= text.len() {
-        let window = &text[i..i + 10];
+        // Byte-window only: slicing &str here panics when i+10
+        // lands inside a multibyte char (Bengali/CJK/emoji notes).
+        let Some(window) = text.get(i..i + 10) else {
+            i += text[i..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        };
         let shape = window.as_bytes()[4] == b'-'
             && window.as_bytes()[7] == b'-'
             && window
@@ -136,8 +141,9 @@ fn find_datetime(text: &str, from: usize) -> Option<(i64, Option<u32>, usize, us
             // Optional time: separator then HH:MM.
             let rest = &text[end..];
             let time_at = if rest.starts_with([' ', 'T']) { 1 } else { 0 };
-            if rest.len() >= time_at + 5 {
-                let candidate = &rest[time_at..time_at + 5];
+            if rest.len() >= time_at + 5
+                && let Some(candidate) = rest.get(time_at..time_at + 5)
+            {
                 let cb = candidate.as_bytes();
                 if cb[2] == b':'
                     && cb
@@ -184,9 +190,11 @@ pub fn parse_tasks(source: &str, body: &str) -> Vec<Reminder> {
             .find('📅')
             .and_then(|at| find_datetime(line, at + '📅'.len_utf8()))
             .or_else(|| {
-                line.to_lowercase()
-                    .find("due::")
-                    .and_then(|at| find_datetime(line, at + 5))
+                // Offsets must come from the original string:
+                // lowercasing can expand chars (İ) and shift them.
+                line.char_indices()
+                    .find(|(at, _)| line[*at..].to_lowercase().starts_with("due::"))
+                    .and_then(|(at, _)| find_datetime(line, at + 5))
             });
         let Some((due_day, due_minute, _, _)) = found else {
             continue;
@@ -237,7 +245,14 @@ fn clean_title(text: &str) -> String {
             title = format!("{}{}", &title[..at], &tail[skip..]);
         }
     }
-    if let Some(at) = title.to_lowercase().find("due::") {
+    // Case-insensitive search on the original: offsets from a
+    // lowercased copy shift when lowercase expands (e.g. İ) and
+    // truncate() would panic mid-char.
+    if let Some(at) = title
+        .char_indices()
+        .find(|(at, _)| title[*at..].to_lowercase().starts_with("due::"))
+        .map(|(at, _)| at)
+    {
         title.truncate(at);
     }
     title.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -459,6 +474,14 @@ pub fn upcoming(
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multibyte_titles_do_not_panic() {
+        // Regression: byte-window slicing panicked mid-char.
+        let body = "- [ ] 日本語テスト বাংলা কাজ 📅 2027-01-15\n- [ ] İ İ İ due:: 2027-01-16\n";
+        let reminders = parse_tasks("Tasks.md", body);
+        assert_eq!(reminders.len(), 2);
+    }
 
     #[test]
     fn parses_emoji_and_inline_due_skips_done() {

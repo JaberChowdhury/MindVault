@@ -271,7 +271,7 @@ fn cloze_cards(line: &str) -> Vec<(String, String)> {
     let bytes = line.as_bytes();
     let mut i = 0;
     while i + 4 < line.len() {
-        if &line[i..i + 2] == "{{" && bytes[i + 2] == b'c' {
+        if bytes[i] == b'{' && bytes[i + 1] == b'{' && bytes[i + 2] == b'c' {
             let mut j = i + 3;
             while j < line.len() && bytes[j].is_ascii_digit() {
                 j += 1;
@@ -598,6 +598,15 @@ fn csv_field(text: &str) -> String {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloze_scan_survives_multibyte_lines() {
+        // Regression: &line[i..i+2] panicked mid-char on Bengali /
+        // emoji lines, crashing the app from the reminder snapshot.
+        let cards = parse_note("n.md", "বাংলা নোট 🎓 {{c1::ঢাকা}} শহর\n日本語テスト\n", &[]);
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].front.contains("[...]"));
+    }
 
     #[test]
     fn dates_round_trip_and_reject_impossible() {

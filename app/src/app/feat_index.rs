@@ -1006,7 +1006,7 @@ fn scan_attachments(
                 feat_ocr::Source::PdfText,
             )
         } else if let Some(binary) = tesseract {
-            let output = std::process::Command::new(binary)
+            let output = crate::platform::hidden_command(binary)
                 .arg(&job.path)
                 .arg("stdout")
                 .output();

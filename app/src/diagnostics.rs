@@ -236,7 +236,11 @@ pub fn init(crash_opt_in: bool) {
     PANIC_HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |panic_info| {
-            if crash_reporting_enabled() {
+            // Always log locally: opt-in gates upload/sharing,
+            // never the local crash file (v0.0.9 Windows crash
+            // left no trace with the default opt-out).
+            {
+                let _ = crash_reporting_enabled();
                 let payload = panic_payload(panic_info);
                 let location = panic_info.location().map(|location| {
                     format!(
