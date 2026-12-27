@@ -80,6 +80,17 @@ fn main() {
     if let Some(v) = env("BACKGROUND") {
         opts.background = markdown_editor::pdf_watermark::BackgroundSettings::decode(&v);
     }
+    // PDF_PASSWORD / PDF_OWNER_PASSWORD: AES-256 lock for proofs.
+    if env("PDF_PASSWORD").is_some() || env("PDF_OWNER_PASSWORD").is_some() {
+        opts.security = Some(markdown_editor::pdf_security::PdfSecurity {
+            enabled: true,
+            user_password: env("PDF_PASSWORD").unwrap_or_default(),
+            owner_password: env("PDF_OWNER_PASSWORD").unwrap_or_default(),
+            allow_print: env("PDF_ALLOW_PRINT").as_deref() != Some("0"),
+            allow_copy: env("PDF_ALLOW_COPY").as_deref() != Some("0"),
+            allow_edit: env("PDF_ALLOW_EDIT").as_deref() != Some("0"),
+        });
+    }
     opts.base_dir = std::path::Path::new(input)
         .parent()
         .map(|p| p.to_path_buf());

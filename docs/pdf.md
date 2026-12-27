@@ -47,3 +47,22 @@ Export PDF (command palette: "Export to PDF") gains:
 
 Failures are per-note: the status line reports how many PDFs/pages
 were written and names any notes that failed.
+
+## Export: password lock (Security tab)
+
+The export dialog's **Security** tab encrypts the exported PDF with
+**AES-256, PDF 2.0 security handler revision 6** (V5/R6). Off by
+default; plain exports are unchanged.
+
+- **Open password** (user password): required to open the file.
+  Confirm field, show/hide, and a strength hint. Leave it empty for
+  a permissions-only lock that opens without asking.
+- **Owner password**: lifts the permission restrictions. Leave empty
+  to reuse the open password.
+- **Permissions**: allow printing / copying text / editing. Honoured
+  by compliant readers; the open password is the real lock.
+- The password is **never saved**: it lives in the dialog's secure
+  fields for one export and is cleared after a successful export.
+  Nothing is written to vault config.
+- Applies to single-note export, batch (each file), and book (the
+  merged file). Passwords are UTF-8, max 127 bytes (the R6 limit).

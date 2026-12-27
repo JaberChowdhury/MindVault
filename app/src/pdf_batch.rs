@@ -272,6 +272,7 @@ fn options_for(base: &PdfExportOptions, note: &BatchNote) -> PdfExportOptions {
         watermark: base.watermark.clone(),
         page_numbers: base.page_numbers.clone(),
         background: base.background.clone(),
+        security: None,
     }
 }
 
@@ -483,6 +484,10 @@ pub(crate) fn build_book(
     let mut parts: Vec<(String, Vec<u8>)> = vec![("Contents".to_string(), toc_bytes)];
     parts.extend(exported.into_iter().map(|(name, bytes, _)| (name, bytes)));
     let merged = merge_pdfs(&parts)?;
+    let merged = match &base.security {
+        Some(sec) if sec.enabled => crate::pdf_security::encrypt_pdf(merged, sec)?,
+        _ => merged,
+    };
     Ok((merged, report))
 }
 
@@ -501,6 +506,10 @@ pub(crate) fn export_separate(
         let target = dir.join(&rel);
         let result =
             crate::pdf_export::export_markdown_to_pdf(&note.markdown, &options_for(base, note))
+                .and_then(|bytes| match &base.security {
+                    Some(sec) if sec.enabled => crate::pdf_security::encrypt_pdf(bytes, sec),
+                    _ => Ok(bytes),
+                })
                 .and_then(|bytes| {
                     let pages = page_count(&bytes).unwrap_or(1);
                     if let Some(parent) = target.parent() {
@@ -554,6 +563,12 @@ pub(crate) fn dialog_options(state: &PdfExportState, cx: &Context<NotesApp>) -> 
         watermark: Some(state.watermark.clone()),
         page_numbers: Some(state.page_numbers.clone()),
         background: Some(state.background.clone()),
+        security: Some({
+            let mut sec = state.security.clone();
+            sec.user_password = state.security_user.read(cx).content().to_string();
+            sec.owner_password = state.security_owner.read(cx).content().to_string();
+            sec
+        }),
     }
 }
 
@@ -564,6 +579,15 @@ pub(crate) fn run_batch(app: &mut NotesApp, cx: &mut Context<NotesApp>) {
     let scope = state.batch.scope;
     let mode = state.batch.mode;
     let base = dialog_options(state, cx);
+    if let Some(sec) = &base.security
+        && let Err(err) = sec.validate(&state.security_confirm.read(cx).content())
+    {
+        let st = app.pdf_export_state_mut();
+        st.error = Some(err);
+        st.tab = crate::pdf_export::PdfTab::Security;
+        cx.notify();
+        return;
+    }
     let notes = app.pdf_batch_notes(scope);
     if notes.is_empty() {
         let st = app.pdf_export_state_mut();

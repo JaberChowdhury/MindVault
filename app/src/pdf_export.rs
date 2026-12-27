@@ -101,6 +101,7 @@ pub enum PdfTab {
     Layout,
     Florilegium,
     Watermark,
+    Security,
     Batch,
 }
 
@@ -112,6 +113,7 @@ impl PdfTab {
             PdfTab::Layout => "Layout",
             PdfTab::Florilegium => "Florilegium",
             PdfTab::Watermark => "Watermark & Pages",
+            PdfTab::Security => "Security",
             PdfTab::Batch => "Batch / Book",
         }
     }
@@ -122,7 +124,8 @@ impl PdfTab {
             PdfTab::Layout => 2,
             PdfTab::Florilegium => 3,
             PdfTab::Watermark => 4,
-            PdfTab::Batch => 5,
+            PdfTab::Security => 5,
+            PdfTab::Batch => 6,
         }
     }
 }
@@ -149,6 +152,14 @@ pub struct PdfExportState {
     pub page_numbers: crate::pdf_watermark::PageNumberSettings,
     pub background: crate::pdf_watermark::BackgroundSettings,
     pub watermark_text: Entity<TextField>,
+    /// Password lock for this export only; never persisted.
+    pub security: crate::pdf_security::PdfSecurity,
+    pub security_user: Entity<TextField>,
+    pub security_confirm: Entity<TextField>,
+    pub security_owner: Entity<TextField>,
+    pub security_show_user: bool,
+    pub security_show_confirm: bool,
+    pub security_show_owner: bool,
     pub picking_body_font: bool,
     pub picking_code_font: bool,
     /// Set by the dialog's explicit "Save as…" button: only then
@@ -233,6 +244,24 @@ impl PdfExportState {
         })
         .detach();
 
+        let secure_field = |cx: &mut Context<NotesApp>, placeholder: &str| {
+            let field = cx.new(|cx| {
+                TextField::new(cx)
+                    .with_placeholder(placeholder)
+                    .with_secure(true)
+            });
+            cx.subscribe(&field, |_, _, event, cx| {
+                if let FieldEvent::Changed(_) = event {
+                    cx.notify();
+                }
+            })
+            .detach();
+            field
+        };
+        let security_user = secure_field(cx, "Password to open the PDF");
+        let security_confirm = secure_field(cx, "Type it again");
+        let security_owner = secure_field(cx, "Optional; lifts restrictions");
+
         let system_fonts = load_system_fonts();
 
         Self {
@@ -257,6 +286,13 @@ impl PdfExportState {
             page_numbers: crate::pdf_watermark::PageNumberSettings::default(),
             background: crate::pdf_watermark::BackgroundSettings::default(),
             watermark_text,
+            security: crate::pdf_security::PdfSecurity::new(),
+            security_user,
+            security_confirm,
+            security_owner,
+            security_show_user: false,
+            security_show_confirm: false,
+            security_show_owner: false,
             picking_body_font: false,
             picking_code_font: false,
             save_as_next: false,
@@ -2342,6 +2378,8 @@ pub struct PdfExportOptions {
     pub watermark: Option<crate::pdf_watermark::WatermarkSettings>,
     pub page_numbers: Option<crate::pdf_watermark::PageNumberSettings>,
     pub background: Option<crate::pdf_watermark::BackgroundSettings>,
+    /// AES-256 password lock (None/off = plain PDF).
+    pub security: Option<crate::pdf_security::PdfSecurity>,
 }
 
 impl Default for PdfExportOptions {
@@ -2365,6 +2403,7 @@ impl Default for PdfExportOptions {
             watermark: None,
             page_numbers: None,
             background: None,
+            security: None,
         }
     }
 }
@@ -2532,7 +2571,12 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
         page_numbers: opts.page_numbers.clone(),
         body_font: opts.body_font.clone(),
     };
-    result.map(|bytes| post_process_pdf(bytes, &replacements, overlay.as_ref(), &marks))
+    let bytes =
+        result.map(|bytes| post_process_pdf(bytes, &replacements, overlay.as_ref(), &marks))?;
+    match &opts.security {
+        Some(sec) if sec.enabled => crate::pdf_security::encrypt_pdf(bytes, sec),
+        _ => Ok(bytes),
+    }
 }
 
 pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Context<NotesApp>) {
@@ -2579,6 +2623,17 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
     let mb = parse_f32(&field_value(&state.margin_bottom, cx), 22.6);
     let ml = parse_f32(&field_value(&state.margin_left, cx), 22.6);
     let florilegium = state.florilegium.clone();
+    let mut security = state.security.clone();
+    security.user_password = field_value(&state.security_user, cx);
+    security.owner_password = field_value(&state.security_owner, cx);
+    if let Err(err) = security.validate(&field_value(&state.security_confirm, cx)) {
+        let st = app.pdf_export_state_mut();
+        st.exporting = false;
+        st.error = Some(err);
+        st.tab = PdfTab::Security;
+        cx.notify();
+        return;
+    }
     let marks = MarkOverlays {
         background: Some(state.background.clone()),
         watermark: Some(state.watermark.clone()),
@@ -2810,7 +2865,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                     let fonts = font_config(&body_font, &code_font);
                     markdown2pdf::parse_into_bytes_with_style(markdown, style, Some(&fonts))
                         .map_err(|e| e.to_string())
-                        .map(|bytes| {
+                        .and_then(|bytes| {
                             let overlay = if florilegium.enabled {
                                 Some(FlOverlay {
                                     settings: florilegium.clone(),
@@ -2822,7 +2877,13 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                             } else {
                                 None
                             };
-                            post_process_pdf(bytes, &replacements, overlay.as_ref(), &marks)
+                            let bytes =
+                                post_process_pdf(bytes, &replacements, overlay.as_ref(), &marks);
+                            if security.enabled {
+                                crate::pdf_security::encrypt_pdf(bytes, &security)
+                            } else {
+                                Ok(bytes)
+                            }
                         })
                 })();
                 // Temp diagram files are no longer needed after parsing.
@@ -2870,6 +2931,17 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
             st.progress_label.clear();
             match save_result {
                 Ok(()) => {
+                    // Passwords are single-export: clear fields + state.
+                    st.security.user_password.clear();
+                    st.security.owner_password.clear();
+                    let fields = [
+                        st.security_user.clone(),
+                        st.security_confirm.clone(),
+                        st.security_owner.clone(),
+                    ];
+                    for field in fields {
+                        field.update(cx, |f, cx| f.set_content(String::new(), cx));
+                    }
                     st.error = None;
                     st.status = Some(format!("Exported PDF to {}", path_for_save.display()));
                     st.last_path = Some(path_for_save.clone());
@@ -3632,6 +3704,10 @@ pub fn render(
             "Watermark & Pages",
             "Page background, watermark behind the text, and printed page numbers.",
         ),
+        PdfTab::Security => (
+            "Security",
+            "Password-lock the exported PDF with AES-256. The password is never saved.",
+        ),
         PdfTab::Batch => (
             "Batch / Book",
             "Export a folder or the whole vault — separate PDFs, or one book with a contents page.",
@@ -3848,6 +3924,13 @@ pub fn render(
         ))
         .child(nav_item(
             theme,
+            PdfTab::Security,
+            active_tab == PdfTab::Security,
+            ui::icons::glyph::Lock,
+            cx,
+        ))
+        .child(nav_item(
+            theme,
             PdfTab::Batch,
             active_tab == PdfTab::Batch,
             ui::icons::glyph::BookOpen,
@@ -3875,6 +3958,7 @@ pub fn render(
             PdfTab::Layout => layout_tab.into_any_element(),
             PdfTab::Florilegium => crate::pdf_florilegium::render_tab(st, theme, cx),
             PdfTab::Watermark => crate::pdf_watermark::render_tab(st, theme, cx),
+            PdfTab::Security => crate::pdf_security::render_tab(st, theme, cx),
             PdfTab::Batch => crate::pdf_batch::render_batch_tab(app, theme, cx),
         })
         .with_animation(

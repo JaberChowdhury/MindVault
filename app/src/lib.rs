@@ -60,6 +60,7 @@ mod organise;
 pub mod pdf_batch;
 pub mod pdf_export;
 pub mod pdf_florilegium;
+pub mod pdf_security;
 mod pdf_text;
 pub mod pdf_viewer;
 pub mod pdf_watermark;

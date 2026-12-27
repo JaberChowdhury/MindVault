@@ -101,6 +101,8 @@ syntax = { workspace = true, features = [
 ] }
 svg2pdf = "0.13"
 lopdf = "0.48"
+# File-encryption key for AES-256 PDF password lock; already in lockfile.
+rand = "0.9"
 # In-app PDF viewer: pure-Rust PDF rasterizer (no pdfium/native lib).
 # Default features embed the standard-14 fonts + predefined CMaps so
 # unembedded-font PDFs still paint offline.
