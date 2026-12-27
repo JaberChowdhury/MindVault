@@ -12,6 +12,24 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-27
+
+### Features
+
+- **screenshots:** identical light/dark release pairs, CDN upload, README+website manifest bump (`b3f0ffb`)
+- **mcp:** ui_open/ui_theme/ui_state/ui_screenshot UI control tools (`75fdd4c`)
+
+### Bug fixes
+
+- **crash:** multibyte slicing panics in flashcards/reminders snapshot (`50cdfda`)
+- **crash:** revert Windows Mica backdrop, Trie default root, ocr test (`a4ed3f2`)
+- **web:** todo divider, vs-table class clash, mobile overflow, identical light/dark pairs (`0faeb31`)
+
+### Chores
+
+- **release:** update.json for v0.0.9 (`8152bd0`)
+- **web:** releases snapshot for v0.0.9 (`92deac7`)
+
 ## [0.0.9] - 2026-12-27
 
 ### Features

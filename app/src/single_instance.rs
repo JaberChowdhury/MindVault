@@ -99,7 +99,11 @@ impl OpenRequest {
             | OpenRequest::UiTheme { reply_id, .. }
             | OpenRequest::UiState { reply_id }
             | OpenRequest::UiScreenshot { reply_id, .. } => reply_id.as_deref(),
-            _ => None,
+            OpenRequest::Focus
+            | OpenRequest::Ping
+            | OpenRequest::Uri { .. }
+            | OpenRequest::Command { .. }
+            | OpenRequest::OpenNote { .. } => None,
         }
     }
 }
@@ -184,9 +188,7 @@ fn wait_for_reply(reply_id: &str, timeout: Duration, queue_it: impl FnOnce()) ->
             .as_ref()
             .and_then(|map| map.get(reply_id))
             .is_some_and(|slot| slot.is_some());
-        if ready
-            && let Some(Some(payload)) = guard.as_mut().and_then(|map| map.remove(reply_id))
-        {
+        if ready && let Some(Some(payload)) = guard.as_mut().and_then(|map| map.remove(reply_id)) {
             return Some(payload);
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
@@ -291,7 +293,7 @@ pub fn forward_with_reply(
     let _ = stream.set_read_timeout(Some(timeout + Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let Ok(payload) = serde_json::to_string(&WireRequest {
-        token: state.token.clone(),
+        token: state.token,
         request: request.clone(),
         reply_timeout_ms: Some(timeout.as_millis().min(u128::from(u64::MAX)) as u64),
     }) else {
@@ -305,7 +307,7 @@ pub fn forward_with_reply(
     match reader.read_line(&mut line) {
         Ok(read) if read > 0 && line.trim() == "ok" => ForwardReply::Acked,
         Ok(read) if read > 0 => ForwardReply::Replied(line.trim().to_string()),
-        _ => ForwardReply::Unreachable,
+        Ok(_) | Err(_) => ForwardReply::Unreachable,
     }
 }
 
