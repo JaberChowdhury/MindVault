@@ -318,7 +318,7 @@ impl<'a> Painter<'a> {
         let cup = sp.trait_num("cup", 0.5);
         let bilateral = sp.trait_choice("symmetry") == "bilateral";
         if sp.trait_int("fused", 0) == 1 {
-            self.fill(circle_path(c, r * 0.72), self.tone(t0 + 0.04));
+            self.fill(circle_path(c, r * 0.72), self.tone(t0));
         }
         for k in 0..np {
             let a = spin + k as f32 / np as f32 * TAU + rng.sym(0.10);
@@ -1130,104 +1130,147 @@ impl<'a> Painter<'a> {
     }
 
     fn compound_leaf(&mut self, base: Pt, angle: f32, len: f32, sp: &Species, rng: &mut Rng) {
-        // All leaflets merge into base + dark-half + vein shapes
-        // (per-leaflet painting was ~40 shapes a leaf).
-        let tip = polar(base, len, angle);
-        self.stem(&[base, base.add(tip).scale(0.5), tip], 1.2, 0.5);
-        let n = sp.leaflets.clamp(3, 6);
-        let palmate = sp.trait_choice("compound") == "palmate";
-        let division = sp.trait_int("division", 0);
+        // Upstream compoundleaf/pinnate/bipinnate/palmate/trifoliate
+        // (florilegium-native.lua): leaflets are sized from the gap
+        // between pairs (pmax formula) so neighbouring leaflets keep
+        // white space between them instead of overlapping into a
+        // solid chevron band. A frond is its own organ (M.frond):
+        // pinnae cut into separated pinnules (fecomb), never a
+        // stack of full leaflets.
         let t0 = self.pal.leaf_t(sp, rng, true);
-        let w = (sp.leaf_width / 0.85).clamp(0.11, 0.20);
-        let mut outlines = Vec::new();
-        let mut veins = Vec::new();
-        let add_leaflet = |outlines: &mut Vec<Vec<Seg>>,
-                           veins: &mut Vec<Vec<Seg>>,
-                           at: Pt,
-                           a: f32,
-                           ll: f32,
-                           rng: &mut Rng| {
-            let bend = rng.sym(0.15) * ll;
-            outlines.push(blade2(
-                at,
-                polar(at, ll, a),
-                bend,
-                0.0,
-                ll * 0.004,
-                rng.range(0.0, 20.0),
-                |v| leaf_half(w * ll, v, true),
-            ));
-            veins.push(streak_path(
-                at,
-                polar(at, ll * 0.4, a),
-                polar(at, ll * 0.75, a),
-                polar(at, ll * 0.96, a),
-                0.65,
-                0.08,
-            ));
-        };
-        for i in 0..n {
-            if palmate {
-                let f = i as f32 / (n - 1).max(1) as f32 * 2.0 - 1.0;
-                add_leaflet(
-                    &mut outlines,
-                    &mut veins,
-                    base,
-                    angle + f * 0.85,
-                    len * (0.95 - 0.3 * f.abs()),
-                    rng,
-                );
-            } else {
-                let t = (i as f32 + 1.0) / (n as f32 + 0.5);
-                let at = base.add(tip.sub(base).scale(t));
-                let ll = len * 0.36 * (1.0 - t * 0.3);
-                for s in [-1.0, 1.0] {
-                    if division >= 2 {
-                        let sub_tip = polar(at, ll, angle + s * 0.8);
-                        for j in 1..=3 {
-                            let p = at.add(sub_tip.sub(at).scale(j as f32 / 3.5));
-                            add_leaflet(
-                                &mut outlines,
-                                &mut veins,
-                                p,
-                                angle + s * 0.8 + 0.7,
-                                ll * 0.42,
-                                rng,
-                            );
-                            add_leaflet(
-                                &mut outlines,
-                                &mut veins,
-                                p,
-                                angle + s * 0.8 - 0.7,
-                                ll * 0.42,
-                                rng,
-                            );
-                        }
-                    } else {
-                        add_leaflet(&mut outlines, &mut veins, at, angle + s * 0.72, ll, rng);
-                    }
-                }
-            }
-        }
-        if !palmate {
-            add_leaflet(
+        // Upstream grows a compound leaf longer so leaflets read.
+        let len = len * 1.18;
+        let mut outlines: Vec<Vec<Seg>> = Vec::new();
+        let mut veins: Vec<Vec<Seg>> = Vec::new();
+        let mut rachises: Vec<Vec<Pt>> = Vec::new();
+        match sp.trait_choice("compound") {
+            "frond" => self.frond(
+                base,
+                angle,
+                len,
+                sp,
+                rng,
                 &mut outlines,
                 &mut veins,
-                base.add(tip.sub(base).scale(0.8)),
-                angle,
-                len * 0.36,
-                rng,
-            );
+                &mut rachises,
+            ),
+            "palmate" => {
+                let pp = rng.range(0.30, 0.38);
+                rachises.push(vec![base, polar(base, len * pp, angle)]);
+                let n = sp.leaflets.clamp(3, 9);
+                let hs = (20.0 * n as f32 - 10.0).min(135.0) * PI / 180.0;
+                for q in 1..=n {
+                    let j = if q % 2 == 1 {
+                        q.div_ceil(2)
+                    } else {
+                        n + 1 - q / 2
+                    };
+                    let f = (j as f32 - (n as f32 + 1.0) / 2.0) / ((n as f32 - 1.0) / 2.0).max(1.0);
+                    let ll = len * (1.0 - pp) * (1.0 - 0.45 * f * f);
+                    Self::compound_leaflet(
+                        &mut outlines,
+                        &mut veins,
+                        polar(base, len * pp, angle),
+                        angle - f * hs + rng.sym(0.10),
+                        ll,
+                        sp,
+                        rng,
+                    );
+                }
+            }
+            "trifoliate" => {
+                let pp = rng.range(0.30, 0.40);
+                let ps = rng.range(0.0, 0.10);
+                rachises.push(vec![base, polar(base, len * (pp + ps), angle)]);
+                for k in 0..3 {
+                    let (a, ll, pv) = if k < 2 {
+                        let s = if k == 0 { 1.0 } else { -1.0 };
+                        (
+                            angle + s * rng.range(0.84, 1.19),
+                            len * 0.8 * (1.0 - pp),
+                            pp,
+                        )
+                    } else {
+                        (angle, len * (1.0 - pp - ps), pp + ps)
+                    };
+                    Self::compound_leaflet(
+                        &mut outlines,
+                        &mut veins,
+                        polar(base, len * pv, angle),
+                        a,
+                        ll,
+                        sp,
+                        rng,
+                    );
+                }
+            }
+            "bipinnate" => {
+                let bk = ((sp.leaflets + 1) / 3).clamp(2, 3);
+                let bl = sp.leaflets.clamp(3, 7);
+                rachises.push(vec![base, polar(base, len * 0.70, angle)]);
+                for m in 1..=bk {
+                    let v = 0.16 + 0.44 * (m - 1) as f32 / (bk - 1).max(1) as f32;
+                    let s = 0.48 * (1.0 - 0.5 * (m - 1) as f32 / bk as f32);
+                    let n = (bl + 1).saturating_sub(m).max(2);
+                    for side in [-1.0f32, 1.0] {
+                        let a = angle
+                            + side * (rng.range(0.84, 1.12) - 0.21 * (m - 1) as f32 / bk as f32);
+                        Self::pinnate(
+                            &mut outlines,
+                            &mut veins,
+                            &mut rachises,
+                            polar(base, len * v, angle),
+                            a,
+                            len * s,
+                            n,
+                            sp,
+                            rng,
+                        );
+                    }
+                }
+                Self::pinnate(
+                    &mut outlines,
+                    &mut veins,
+                    &mut rachises,
+                    polar(base, len * 0.66, angle),
+                    angle,
+                    len * 0.34,
+                    (bl - bk).max(2),
+                    sp,
+                    rng,
+                );
+            }
+            _ => {
+                let n = sp.leaflets.clamp(3, 7);
+                Self::pinnate(
+                    &mut outlines,
+                    &mut veins,
+                    &mut rachises,
+                    base,
+                    angle,
+                    len,
+                    n,
+                    sp,
+                    rng,
+                );
+            }
+        }
+        for r in &rachises {
+            self.stem(r, 1.0, 0.45);
+        }
+        if outlines.is_empty() {
+            return;
         }
         self.fill(merge(outlines.clone()), self.tone(t0));
         self.out.push(Shape {
             path: merge(outlines),
             fill: None,
-            stroke: Some(self.tone(0.06).alpha(0.22)),
-            width: 0.7,
+            stroke: Some(self.tone(0.06).alpha(0.18)),
+            width: 0.6,
         });
-        self.fill(merge(veins), WHITE.alpha(0.68));
+        self.fill(merge(veins), WHITE.alpha(0.55));
         if sp.trait_choice("sori") == "dots" {
+            let tip = polar(base, len, angle);
             let mut dots = Vec::new();
             for _ in 0..14 {
                 let t = rng.range(0.15, 0.95);
@@ -1238,6 +1281,259 @@ impl<'a> Painter<'a> {
             }
             self.fill(merge(dots), self.pal.accent_k(-0.1).alpha(0.8));
         }
+    }
+
+    fn compound_leaflet(
+        outlines: &mut Vec<Vec<Seg>>,
+        veins: &mut Vec<Vec<Seg>>,
+        at: Pt,
+        a: f32,
+        ll: f32,
+        sp: &Species,
+        rng: &mut Rng,
+    ) {
+        if ll < 2.0 {
+            return;
+        }
+        // Leaflet half-width from leafaspect (upstream plw), capped
+        // so a leaflet stays a slender blade, not a filled wedge.
+        let w = sp.leaf_width.clamp(0.13, 0.28);
+        let bend = rng.sym(0.12) * ll;
+        outlines.push(blade2(
+            at,
+            polar(at, ll, a),
+            bend,
+            0.0,
+            ll * 0.003,
+            rng.range(0.0, 20.0),
+            |v| leaf_half(w * ll, v, true),
+        ));
+        veins.push(streak_path(
+            at,
+            polar(at, ll * 0.4, a),
+            polar(at, ll * 0.75, a),
+            polar(at, ll * 0.94, a),
+            0.45,
+            0.06,
+        ));
+    }
+
+    /// Upstream pinnate(): n pairs along a rachis, leaflet length
+    /// pmax derived from pair spacing and leaflet width, terminal
+    /// leaflet; angles 50-68 degrees easing toward the tip.
+    #[allow(clippy::too_many_arguments)]
+    fn pinnate(
+        outlines: &mut Vec<Vec<Seg>>,
+        veins: &mut Vec<Vec<Seg>>,
+        rachises: &mut Vec<Vec<Pt>>,
+        base: Pt,
+        angle: f32,
+        len: f32,
+        n: usize,
+        sp: &Species,
+        rng: &mut Rng,
+    ) {
+        let n = n.max(1);
+        let plw = sp.leaf_width.clamp(0.035, 0.6);
+        let pmax = 0.4f32.min(0.3465 / ((n - 1).max(1) as f32 * plw + 0.495));
+        let pterm = 0.4f32.min(1.1 * pmax);
+        let pend = 1.0 - pterm;
+        let gap = (pend - 0.23) / (n - 1).max(1) as f32;
+        rachises.push(vec![base, polar(base, len * pend, angle)]);
+        for j in 1..=n {
+            let v = 0.20 + gap * (j - 1) as f32;
+            let ll = len * pmax * (0.72 + 0.28 * (PI * (j as f32 - 0.5) / n as f32).sin());
+            for side in [-1.0f32, 1.0] {
+                let a = angle + side * (rng.range(0.87, 1.19) - 0.24 * (j - 1) as f32 / n as f32);
+                let at = polar(base, len * (v + rng.sym(0.015)), angle);
+                Self::compound_leaflet(outlines, veins, at, a, ll, sp, rng);
+            }
+        }
+        Self::compound_leaflet(
+            outlines,
+            veins,
+            polar(base, len * pend, angle),
+            angle,
+            len * pterm,
+            sp,
+            rng,
+        );
+    }
+
+    /// Upstream M.frond (unrolled): arching rachis, pinnae sized by
+    /// the frond outline envelope, each pinna a comb of separated
+    /// pinnules (fecomb, division > 1) or a toothed blade
+    /// (fepinna). Pinna half-width FE.W comes from pinna spacing,
+    /// so pinnae never merge into a solid band.
+    #[allow(clippy::too_many_arguments)]
+    fn frond(
+        &mut self,
+        base: Pt,
+        angle: f32,
+        len: f32,
+        sp: &Species,
+        rng: &mut Rng,
+        outlines: &mut Vec<Vec<Seg>>,
+        veins: &mut Vec<Vec<Seg>>,
+        rachises: &mut Vec<Vec<Pt>>,
+    ) {
+        let stipe = sp.trait_num("stipe", 0.18).clamp(0.0, 0.6);
+        let np = sp.trait_int("pinnae", 14).clamp(6, 30) as usize;
+        let div = sp.trait_int("division", 2);
+        let (bm, lo, kx, wr) = match sp.trait_choice("outline") {
+            "oblong" => (0.12, 0.70, 0.35, 0.20),
+            "ovate" => (0.20, 0.75, 0.90, 0.32),
+            "deltoid" => (0.04, 0.90, 1.30, 0.42),
+            _ => (0.30, 0.45, 0.80, 0.26),
+        };
+        let arch = rng.sym(1.0) * (0.35 + 1.22 * sp.trait_num("curl", 0.3));
+        let spine = |s: f32| -> Pt {
+            // Integrate the arching heading in 16 steps (upstream 32).
+            let mut p = base;
+            let steps = 16;
+            for k in 1..=steps {
+                let t = s * (k as f32 - 0.5) / steps as f32;
+                p = polar(p, len * s / steps as f32, angle + arch * t.powf(1.5));
+            }
+            p
+        };
+        rachises.push((0..=12).map(|i| spine(i as f32 / 12.0)).collect());
+        let pm = (1.0 - stipe) * wr * rng.range(0.9, 1.1);
+        for g in 1..=np {
+            for e in 0..2 {
+                let b = 0.93 * ((g as f32 - 0.5 + 0.42 * e as f32) / np as f32).powf(0.85);
+                let s = stipe + (1.0 - stipe) * b;
+                let ee = if b < bm {
+                    lo + (1.0 - lo) * (PI / 2.0 * b / bm).sin()
+                } else {
+                    ((PI / 2.0 * (b - bm) / (1.0 - bm)).cos().max(0.0001)).powf(kx)
+                };
+                let l = len * pm * ee * rng.range(0.92, 1.06);
+                if l < 3.0 {
+                    continue;
+                }
+                let al = (70.0 - 30.0 * b) * PI / 180.0 + rng.sym(0.07);
+                let spacing = 0.93
+                    * (1.0 - stipe)
+                    * (((g as f32 + 0.5) / np as f32).powf(0.85)
+                        - ((g as f32 - 0.5) / np as f32).powf(0.85));
+                let w = (0.34 * spacing * al.sin() * len / l).clamp(0.10, 0.22);
+                let side = if e == 0 { 1.0 } else { -1.0 };
+                let a = angle + arch * s.powf(1.5) + side * al;
+                Self::pinna(outlines, veins, spine(s), a, l, w, div, rng);
+            }
+        }
+        // Pinna-like tip.
+        let s = stipe + 0.91 * (1.0 - stipe);
+        Self::pinna(
+            outlines,
+            veins,
+            spine(s),
+            angle + arch * s.powf(1.5),
+            len * 0.10 * (1.0 - stipe),
+            0.13,
+            1,
+            rng,
+        );
+    }
+
+    /// One pinna: fecomb outline (pinnules separated by white
+    /// notches reaching near the midrib) or fepinna toothed blade.
+    /// Local +y along the pinna, half-width w * len.
+    #[allow(clippy::too_many_arguments)]
+    fn pinna(
+        outlines: &mut Vec<Vec<Seg>>,
+        veins: &mut Vec<Vec<Seg>>,
+        base: Pt,
+        angle: f32,
+        len: f32,
+        w: f32,
+        div: i32,
+        rng: &mut Rng,
+    ) {
+        if len < 3.0 {
+            return;
+        }
+        let dir = Pt::new(angle.sin(), -angle.cos());
+        let side = Pt::new(angle.cos(), angle.sin());
+        let fb = rng.range(0.04, 0.14);
+        let at = |x: f32, y: f32| {
+            base.add(side.scale(x * len))
+                .add(dir.scale(y * len))
+                .add(side.scale(fb * y * y * len))
+        };
+        let mut pts: Vec<Pt> = Vec::new();
+        if div > 1 {
+            // fecomb: n pinnules a side, notch floor at 0.12W.
+            let n = ((len / CM / 0.15) as usize).clamp(3, 9);
+            let d = 0.9 / n as f32;
+            let sd = 0.35 * d;
+            let mut left: Vec<(f32, f32)> = vec![(0.0, 0.0)];
+            for k in 1..=n {
+                let v = 0.05 + d * (k as f32 - 0.5);
+                let l = w * (1.0 - 0.72 * v.powf(1.5)) * rng.range(0.9, 1.06);
+                if div > 2 {
+                    left.push((-0.12 * w, v - 0.5 * d));
+                    left.push((-0.5 * l, v - 0.4 * d + 0.3 * sd));
+                    left.push((-0.62 * l, v - 0.2 * d + 0.55 * sd));
+                    left.push((-l, v + sd));
+                    left.push((-0.66 * l, v + 0.24 * d + 0.7 * sd));
+                    left.push((-0.52 * l, v + 0.38 * d + 0.5 * sd));
+                } else {
+                    left.push((-0.12 * w, v - 0.5 * d));
+                    left.push((-0.58 * l, v - 0.36 * d + 0.5 * sd));
+                    left.push((-l, v + sd));
+                    left.push((-0.62 * l, v + 0.36 * d + 0.6 * sd));
+                }
+            }
+            for (x, y) in &left {
+                pts.push(at(*x, *y));
+            }
+            pts.push(at(0.0, 1.0));
+            for (x, y) in left.iter().skip(1).rev() {
+                pts.push(at(-*x, *y));
+            }
+        } else {
+            // fepinna: blade, alternating teeth pinch the margin.
+            let n = 10usize;
+            let nar = 0.15;
+            for i in 0..=n {
+                let v = i as f32 / n as f32;
+                let mut hw = if v > 0.0 && v < 1.0 {
+                    w * (v / 0.12).min(1.0).powf(0.45)
+                        * (1.0 - v.powf(1.6)).max(0.0001).powf(0.9)
+                        * (1.0 - nar * v)
+                } else {
+                    0.0
+                };
+                if i % 2 == 0 && i > 0 && i < n {
+                    hw *= 0.74;
+                }
+                pts.push(at(-hw, v));
+            }
+            for i in (1..n).rev() {
+                let v = i as f32 / n as f32;
+                let mut hw = w
+                    * (v / 0.12).min(1.0).powf(0.45)
+                    * (1.0 - v.powf(1.6)).max(0.0001).powf(0.9)
+                    * (1.0 - nar * v);
+                if i % 2 == 0 {
+                    hw *= 0.74;
+                }
+                pts.push(at(hw, v));
+            }
+        }
+        let mut path = curve_path(&pts);
+        path.push(Seg::Close);
+        outlines.push(path);
+        veins.push(streak_path(
+            at(0.0, 0.0),
+            at(0.0, 0.35),
+            at(0.0, 0.65),
+            at(0.0, 0.92),
+            0.4,
+            0.05,
+        ));
     }
 
     /// Forget-me-not cyme (upstream M.cyme).
