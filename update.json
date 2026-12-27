@@ -1,47 +1,47 @@
 {
   "schema": 1,
-  "version": "0.0.10",
-  "tag": "v0.0.10",
-  "name": "MindVault v0.0.10",
-  "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.10",
+  "version": "0.0.11",
+  "tag": "v0.0.11",
+  "name": "MindVault v0.0.11",
+  "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.11",
   "draft": false,
   "prerelease": false,
-  "notes": "## What's new in v0.0.10\n\nAll changes since v0.0.9 (8 commits).\n\n### ✨ Features\n\n- **screenshots:** identical light/dark release pairs, CDN upload, README+website manifest bump (`b3f0ffb`)\n- **mcp:** ui_open/ui_theme/ui_state/ui_screenshot UI control tools (`75fdd4c`)\n\n### 🐛 Bug fixes\n\n- **crash:** multibyte slicing panics in flashcards/reminders snapshot (`50cdfda`)\n- **crash:** revert Windows Mica backdrop, Trie default root, ocr test (`a4ed3f2`)\n- **web:** todo divider, vs-table class clash, mobile overflow, identical light/dark pairs (`0faeb31`)\n\n### 🧹 Chores\n\n- **release:** update.json for v0.0.9 (`8152bd0`)\n- **web:** releases snapshot for v0.0.9 (`92deac7`)\n- **release:** v0.0.10 hotfix, fmt/clippy gate fixes (`3cafbe9`)\n\n### Contributors\n\ngithub-actions[bot], Muse\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.9...v0.0.10",
+  "notes": "## What's new in v0.0.11\n\nAll changes since v0.0.10 (7 commits).\n\n### 🐛 Bug fixes\n\n- **hotfix:** gate OCR auto-scan + reminders on Windows/safe mode (`cf2e52a`)\n- **hotfix:** run GUI on 32MiB-stack thread, safe mode, startup breadcrumbs (`e139a30`)\n- **hotfix:** cap ghost-suggest index, catch provider panics, safe-mode gate (`67c0207`)\n\n### 📚 Documentation\n\n- stable latest screenshot URLs for README and website (`209b2dc`)\n\n### 🧹 Chores\n\n- **release:** update.json for v0.0.10 (`1e40c4f`)\n- **web:** releases snapshot for v0.0.10 (`2f68734`)\n- **release:** v0.0.11 Windows crash hotfix (`6530090`)\n\n### Contributors\n\ngithub-actions[bot], MD, Muse\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.10...v0.0.11",
   "assets": [
     {
       "name": "SHA256SUMS",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.10/SHA256SUMS",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/SHA256SUMS",
       "size": 624
     },
     {
-      "name": "mindvault-v0.0.10-linux-x86_64.AppImage",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.10/mindvault-v0.0.10-linux-x86_64.AppImage",
-      "size": 57170424
+      "name": "mindvault-v0.0.11-linux-x86_64.AppImage",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.AppImage",
+      "size": 57211384
     },
     {
-      "name": "mindvault-v0.0.10-linux-x86_64.deb",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.10/mindvault-v0.0.10-linux-x86_64.deb",
-      "size": 47311130
+      "name": "mindvault-v0.0.11-linux-x86_64.deb",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.deb",
+      "size": 47325710
     },
     {
-      "name": "mindvault-v0.0.10-linux-x86_64.rpm",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.10/mindvault-v0.0.10-linux-x86_64.rpm",
-      "size": 47339784
+      "name": "mindvault-v0.0.11-linux-x86_64.rpm",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.rpm",
+      "size": 47339335
     },
     {
-      "name": "mindvault-v0.0.10-linux-x86_64.tar.gz",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.10/mindvault-v0.0.10-linux-x86_64.tar.gz",
-      "size": 61534404
+      "name": "mindvault-v0.0.11-linux-x86_64.tar.gz",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.tar.gz",
+      "size": 61543952
     },
     {
-      "name": "mindvault-v0.0.10-windows-x86_64-setup.exe",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.10/mindvault-v0.0.10-windows-x86_64-setup.exe",
-      "size": 40286295
+      "name": "mindvault-v0.0.11-windows-x86_64-setup.exe",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-windows-x86_64-setup.exe",
+      "size": 40291995
     },
     {
-      "name": "mindvault-v0.0.10-windows-x86_64.zip",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.10/mindvault-v0.0.10-windows-x86_64.zip",
-      "size": 56664942
+      "name": "mindvault-v0.0.11-windows-x86_64.zip",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-windows-x86_64.zip",
+      "size": 56677417
     }
   ]
 }
