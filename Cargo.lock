@@ -4742,7 +4742,7 @@ dependencies = [
 
 [[package]]
 name = "markdown-editor"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "bezel-canvas",
  "bezel-editor",
