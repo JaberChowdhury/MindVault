@@ -10,7 +10,6 @@
       "main": true
     }
   },
-  "ignoredBuildStep": "git diff --quiet HEAD^ HEAD -- .",
   "headers": [
     {
       "source": "/(.*)",
