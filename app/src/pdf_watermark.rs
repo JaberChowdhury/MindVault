@@ -1750,7 +1750,7 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
     let mut bg_card = card(theme, "Page background")
         .child(note(
             theme,
-            "Off by default (None). Procedural vector paper under everything — background, then watermark, then your text, then florilegium, page numbers on top.",
+            "Add a paper texture or pattern behind your pages.",
         ))
         .child(preset_row)
         .child(
@@ -1935,7 +1935,7 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
                 .child(note(
                     theme,
                     if wm.kind == WatermarkKind::Svg {
-                        "SVG embeds as vector; raster images embed once with their transparency."
+                        "Images stay sharp and keep their transparency."
                     } else {
                         "Raster images embed once, shared by every page, transparency kept."
                     },

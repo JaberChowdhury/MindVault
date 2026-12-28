@@ -3921,7 +3921,7 @@ pub fn render(
         ),
         PdfTab::Security => (
             "Security",
-            "Password-lock the exported PDF with AES-256. The password is never saved.",
+            "Protect the exported PDF with a password. It is never saved.",
         ),
         PdfTab::Batch => (
             "Batch / Book",

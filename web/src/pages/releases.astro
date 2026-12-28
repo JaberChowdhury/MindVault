@@ -8,11 +8,11 @@ import { formatDate, releaseHtml } from '../lib/releases';
 const { releases, source, fetchedAt } = await getReleases();
 const latest = releases[0];
 ---
-<Base title="Releases, MindVault" description="Every MindVault release: changelog, files, sizes and download counts, fetched from GitHub at build time." current="releases">
+<Base title="Releases, MindVault" description="What’s new in MindVault — every release, with downloads for Linux and Windows." current="releases">
 <main class="wrap">
   <div class="page-head">
-    <h1>Releases.</h1>
-    <p class="lede">Every version, what changed, and the files that shipped with it. Linux and Windows are the reliable downloads. Builds are unsigned and every release carries SHA256SUMS.</p>
+    <h1>What’s new</h1>
+    <p class="lede">Every version, what changed, and the downloads for Linux and Windows.</p>
   </div>
 
   <p class="rel-status" id="rel-status">
@@ -27,7 +27,7 @@ const latest = releases[0];
   </div>
   </div>
 
-  <p class="ledger-note">Older or missing something? The same list lives on <a href={`${gh}/releases`}>GitHub Releases</a>. Website screenshot bundles are not app releases, so they are not listed here.</p>
+  <p class="ledger-note">The same list lives on <a href={`${gh}/releases`}>GitHub Releases</a>.</p>
 </main>
 </Base>
 
@@ -44,7 +44,7 @@ const latest = releases[0];
     await refreshReleases((releases, fresh) => {
       if (list.dataset.latestDate && releases[0].published_at < list.dataset.latestDate) return; /* stale cache must not downgrade the built page */
       list.innerHTML = releases.map((r, i) => releaseHtml(r, i === 0)).join('');
-      status.textContent = `${releases.length} releases, latest ${releases[0].tag_name} on ${formatDate(releases[0].published_at)}. ${fresh ? 'Refreshed from GitHub just now; next check in six hours.' : 'Updated automatically; checked at most once every six hours.'}`;
+      status.textContent = `${releases.length} releases · Latest ${releases[0].tag_name}, ${formatDate(releases[0].published_at)}.`;
     });
     skeleton?.setAttribute('hidden', '');
   };

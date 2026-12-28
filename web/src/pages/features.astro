@@ -13,26 +13,26 @@ const views = [
   ['editor', 'Editor', 'Live preview, with a table, callout and checklist in the note.'],
   ['source-mode', 'Source', 'Source mode, left aligned like a code editor.'],
   ['reading-mode', 'Reading', 'Reading view, the finished page.'],
-  ['graph', 'Graph', 'The vault graph. Every wikilink, drawn live.'],
-  ['todo-board', '.todo board', 'A kanban board stored as a plain .todo file.'],
-  ['dataview', 'Dataview', 'A Dataview query table rendered in the note.'],
-  ['canvas', 'Canvas', 'An infinite canvas, compatible with Obsidian .canvas files.'],
+  ['graph', 'Graph', 'See how your ideas connect.'],
+  ['todo-board', 'Board', 'Plan projects on a board.'],
+  ['dataview', 'Live tables', 'Live tables built from your notes.'],
+  ['canvas', 'Canvas', 'An infinite canvas for ideas.'],
   ['mermaid', 'Mermaid', 'Diagrams render in the note and zoom to 500%.'],
   ['calendar', 'Calendar', 'Calendar and periodic notes, built in.'],
   ['search', 'Search', 'Ranked vault search with highlighted matches.'],
-  ['settings', 'Settings', 'Grouped settings. Search jumps to the exact row.'],
+  ['settings', 'Settings', 'Settings you can search.'],
 ];
 const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawings, Daily notes, Quick capture, Command palette, Calendar, Templates, Outline, Backlinks, Links, Related notes, Tags view, Git, Random note, Vault reports, AI panel, Vault statistics, Workspaces, Properties view, Page preview, Quick switcher, Bases, Kanban, Slides, Mind map, Terminal, Linter, Audio recorder, Tasks, Dataview, File recovery, Web viewer, and the essential vault switcher, Settings and Help.';
 ---
-<Base title="Features, MindVault" description="Four editor modes, 39 core plugins, an MCP server with a live log, vector PDF export, version history, terminal and LAN sync. Built in, with the limits stated." current="features">
+<Base title="Features, MindVault" description="Four ways to write, 39 built-in tools, polished PDF export, version history and private Wi-Fi sync — all included, no plugins required." current="features">
 <main class="wrap">
   <div class="page-head">
-    <h1>Everything below is in the app.</h1>
-    <p class="lede">No plugin hunting for the tools people use daily. Each feature names what it cannot do yet, beside the claim. Screenshots are the real app, latest release. Latest release: <span data-latest-version data-latest-date={latestDate}>{latestTag}</span>.</p>
+    <h1>Everything included. Nothing to install.</h1>
+    <p class="lede">The tools people usually add as plugins are part of MindVault. Latest release: <span data-latest-version data-latest-date={latestDate}>{latestTag}</span>.</p>
     <div class="figure-row">
-      <div data-reveal><div class="n">39</div><p>Core plugins in one registry. Turn one off and its icon, commands and panels go with it.</p></div>
-      <div data-reveal><div class="n">55</div><p>MCP tools for agents, off by default, in four permission tiers you grant per vault.</p></div>
-      <div data-reveal><div class="n">4</div><p>Editor modes over the same plain .md file. Block, live preview, source, reading.</p></div>
+      <div data-reveal><div class="n">39</div><p>Built-in tools. Switch any of them off and it disappears cleanly.</p></div>
+      <div data-reveal><div class="n">55</div><p>Ways for AI assistants to help with your vault — off until you turn them on.</p></div>
+      <div data-reveal><div class="n">4</div><p>Ways to write the same note: block, live preview, source and reading.</p></div>
     </div>
   </div>
 
@@ -42,26 +42,25 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
         <h2><Icon name="pen" size={22} /> Four editors, one file</h2>
         <p><strong>Block</strong> edits the note as blocks. <strong>Live preview</strong> renders markdown as you type, Obsidian style. <strong>Source</strong> is left aligned like a code editor, with line numbers if you want them. <strong>Reading</strong> is the finished page. Pick a default, switch per note, and the file on disk stays plain markdown either way.</p>
         <ul>
-          <li>Wikilinks, embeds, callouts, math, Mermaid and SVG, footnotes, tables.</li>
+          <li>Links between notes, embeds, callouts, maths, diagrams, footnotes and tables.</li>
           <li>Multi-cursor, vim mode, offline spellcheck, zoom to 500%.</li>
           <li>Inline title editing renames the file and rewrites links.</li>
           <li>Line height and note spacing are settings, applied live.</li>
         </ul>
-        <div class="limit"><p>Honest limit: editor depth is where years of papercuts live. IME, accessibility labels and clipboard edge cases are improved and still being hardened.</p></div>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><ThemeCompare name="editor" alt="MindVault live preview editor with a table, callout and checklist" caption="MindVault live preview editor with a table, callout and checklist. Drag the divider between light and dark." /></div>
-        <figcaption>Live preview, latest release. The same note opens in block, source or reading view.</figcaption>
+        <div class="stock sheet-img"><ThemeCompare name="editor" alt="MindVault live preview editor with a table, callout and checklist" caption="MindVault live preview editor with a table, callout and checklist." /></div>
+        <figcaption>Live preview. The same note opens in block, source or reading view.</figcaption>
       </figure>
     </div>
   </section>
 
   <section id="todo">
-    <h2>The board is a file: <code>.todo</code></h2>
-    <p class="sub">Most kanban tools keep your board in their database, or hide it inside a markdown table that only one plugin can read. MindVault gives the board its own file type. A <code>.todo</code> file in the vault opens as a kanban tab, and the file itself is plain JSON you can read, diff and repair by hand.</p>
+    <h2>Boards you actually own</h2>
+    <p class="sub">Most board apps lock your plans in their database. A MindVault board is one file in your vault — readable, portable, and yours even if you stop using the app.</p>
     <figure data-reveal style="margin-top:var(--space-xl)">
-      <div class="stock sheet-img"><ThemeCompare name="todo-board" alt="MindVault .todo board at full width, Todo, In Progress and Finished columns" caption="MindVault .todo board at full width. Drag the divider between light and dark." /></div>
-      <figcaption>The board takes the whole tab. Drag the divider between light and dark. Columns, counts, filter, sort and export sit above the cards.</figcaption>
+      <div class="stock sheet-img"><ThemeCompare name="todo-board" alt="MindVault .todo board at full width, Todo, In Progress and Finished columns" caption="MindVault .todo board at full width." /></div>
+      <figcaption>The board takes the whole tab, with filter, sort and export above the cards.</figcaption>
     </figure>
     <div class="feature-row" style="margin-top:var(--space-2xl)">
       <div class="copy" data-reveal>
@@ -74,40 +73,11 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
           <li>Filter cards, sort, archive, export. Search finds card titles, descriptions and labels like note text.</li>
           <li>Cards wear your theme, glass included. Accent colour stays a small edge, never full paint.</li>
         </ul>
-        <p>Start one by making a file. An empty <code>.todo</code> gets its basic structure written and validated on open, then renders as a board. The CLI works on the same file: <code>mindvault todo list</code>, <code>add</code>, <code>move</code>, <code>done</code>, <code>export</code>. MCP clients can read and move cards too, inside the tiers you granted.</p>
+        <p>Start a board in seconds, then manage it by drag and drop — or from scripts and AI assistants, if you allow it. Boards stay readable as plain text, so they back up and sync like your notes.</p>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><ThemeCompare name="todo-card" alt="MindVault .todo card editor with markdown description, date and colour pickers" caption="MindVault .todo card editor. Drag the divider between light and dark." /></div>
-        <figcaption>One card, opened. Drag the divider between light and dark. Description, checklist, due date, labels and colour in one modal.</figcaption>
-      </figure>
-    </div>
-    <div class="feature-row" style="margin-top:var(--space-2xl)">
-      <div class="copy" data-reveal>
-        <h3>Plain JSON, on purpose</h3>
-        <p>Pretty-printed, two-space indent, defaults omitted. A move rewrites one card, so git diffs stay small and two people moving different cards rarely conflict. Unknown fields from a newer version round-trip untouched. Compression was measured and rejected: git already compresses, and a blob cannot be merged line by line.</p>
-        <p>Against the Obsidian Kanban plugin, whose board is a markdown file full of tables and plugin settings, a <code>.todo</code> file is a format of its own: any editor opens it, any script reads it, and deleting MindVault leaves a board you can still parse.</p>
-        <div class="limit"><p>Honest limit: board search does not index assignees or subtasks yet, and Trello import skips checklists and comments. The format is version 1 and documented in the repo.</p></div>
-      </div>
-      <figure data-reveal>
-        <div class="stock todo-json"><pre>{`{
-  "version": 1,
-  "title": "MindVault launch",
-  "columns": [
-    { "id": "c2", "title": "In progress" }
-  ],
-  "cards": [
-    {
-      "id": "card-3",
-      "column_id": "c2",
-      "title": "Benchmark page",
-      "description": "- [x] five reps\\n- [ ] publish",
-      "priority": "high",
-      "due": "2026-12-27",
-      "labels": ["website"]
-    }
-  ]
-}`}</pre></div>
-        <figcaption>The same board, as it sits on disk. This is the whole format.</figcaption>
+        <div class="stock sheet-img"><ThemeCompare name="todo-card" alt="MindVault .todo card editor with markdown description, date and colour pickers" caption="MindVault .todo card editor." /></div>
+        <figcaption>One card, opened: description, checklist, due date, labels and colour.</figcaption>
       </figure>
     </div>
   </section>
@@ -115,14 +85,13 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="core-plugins">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2><Icon name="plug" size={22} /> Core plugins, not a plugin hunt</h2>
-        <p>Every ribbon tool is a core plugin with its own settings page. Off means gone: icon removed, commands leave the palette, open panels close, nothing deleted. On restores it in its saved place. Drag to reorder the ribbon.</p>
+        <h2><Icon name="plug" size={22} /> Built in, not bolted on</h2>
+        <p>Every tool has its own settings page. Switch one off and it disappears cleanly; switch it back on and it returns where you left it. Community plugins are supported too, each with only the permissions you grant.</p>
         <p>{corePlugins}</p>
-        <div class="limit"><p>Honest limit: community plugins exist too, sandboxed JavaScript with permission gates, commands, ribbon icons and an editor API. They cannot draw custom panels yet, and the ecosystem is small beside Obsidian.</p></div>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><ThemeCompare name="core-plugins" alt="MindVault settings, core plugins list with toggles" caption="MindVault settings, core plugins list with toggles. Drag the divider between light and dark." /></div>
-        <figcaption>Settings, core plugins. Each row opens that plugin’s own page.</figcaption>
+        <div class="stock sheet-img"><ThemeCompare name="core-plugins" alt="MindVault settings, core plugins list with toggles" caption="MindVault settings, core plugins list with toggles." /></div>
+        <figcaption>Built-in tools, each with its own settings.</figcaption>
       </figure>
     </div>
   </section>
@@ -130,21 +99,21 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="mcp">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2><Icon name="terminal" size={22} /> Agents get a door, with a lock and a log</h2>
-        <p>The <code>mindvault-mcp</code> server gives MCP clients such as Claude Code 55 tools over your vault: search, read, write, tasks, boards, canvas, settings, git. It is off by default, per vault, and tools above the tier you granted are not even listed. Turning a tier off revokes it on the next request. No client can widen its own access.</p>
+        <h2><Icon name="terminal" size={22} /> Let AI help — on your terms</h2>
+        <p>Connect assistants like Claude Code to search, organise and update your vault. You choose what each assistant may do — read only, edit, or more — and can switch it off at any time.</p>
         <table class="tiers">
           <tbody>
-            <tr><th scope="row">Read</th><td>Search, read, graph, stats, git status, diagnostics.</td></tr>
+            <tr><th scope="row">Read</th><td>Search and read notes, explore connections.</td></tr>
             <tr><th scope="row">Write</th><td>Create and update notes, tasks, boards, exports.</td></tr>
-            <tr><th scope="row">Destructive</th><td>Delete to the OS trash, rename with link rewriting, git commit.</td></tr>
-            <tr><th scope="row">Admin</th><td>Write settings, run app commands in the GUI.</td></tr>
+            <tr><th scope="row">Manage</th><td>Delete to the trash, rename notes and update links.</td></tr>
+            <tr><th scope="row">Full access</th><td>Change settings and run app commands.</td></tr>
           </tbody>
         </table>
-        <p>Every call lands in a live log inside the app: tool, client, tier, duration, status, redacted arguments. Filter it, pause it, export it. An optional token gates the server, stored only as a hash.</p>
+        <p>Every action is recorded in a log you can review at any time.</p>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><ThemeCompare name="mcp-log" alt="MindVault MCP log modal listing tool calls with tiers and durations" caption="MindVault MCP log modal listing tool calls with tiers and durations. Drag the divider between light and dark." /></div>
-        <figcaption>The MCP log, live. A refused call is shown as refused.</figcaption>
+        <div class="stock sheet-img"><ThemeCompare name="mcp-log" alt="MindVault MCP log modal listing tool calls with tiers and durations" caption="MindVault MCP log modal listing tool calls with tiers and durations." /></div>
+        <figcaption>Every assistant action, recorded.</figcaption>
       </figure>
     </div>
   </section>
@@ -152,14 +121,13 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="pdf">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2><Icon name="file" size={22} /> PDF in, PDF out, vectors kept</h2>
-        <p>Export renders text, Mermaid and SVG as vectors, so diagrams stay crisp at any zoom. Presets for academic, compact, book and presentation layouts, page size, margins, fonts, table of contents, page numbers and metadata. Batch export a folder or the whole vault, one PDF per note or one bound book.</p>
-        <p>PDFs also open inside the app: page thumbnails, zoom, search over the text layer, copy page text, and <code>![[file.pdf#page=3]]</code> embeds. Region highlights and comments sit beside the page.</p>
-        <div class="limit"><p>Honest limit: search hits are listed, not highlighted on the rendered page, and there is no drag-select over the page image yet. Decorative Florilegium margins, watermarks and page backgrounds are optional and off by default.</p></div>
+        <h2><Icon name="file" size={22} /> Beautiful PDFs, in and out</h2>
+        <p>Export notes as polished PDFs that stay sharp at any zoom — with contents pages, page numbers and print-ready layouts. Export one note, a folder, or your whole vault as a book. Add decorative margins, watermarks, backgrounds and a password when you want them.</p>
+        <p>Read PDFs inside MindVault too: search them, highlight passages, add comments, and embed a single page in a note.</p>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><ThemeCompare name="pdf-export" alt="MindVault PDF export dialog with style presets" caption="MindVault PDF export dialog with style presets. Drag the divider between light and dark." /></div>
-        <figcaption>The PDF export dialog. What you set is what the file gets.</figcaption>
+        <div class="stock sheet-img"><ThemeCompare name="pdf-export" alt="MindVault PDF export dialog with style presets" caption="MindVault PDF export dialog with style presets." /></div>
+        <figcaption>PDF export, with a live preview.</figcaption>
       </figure>
     </div>
   </section>
@@ -167,14 +135,13 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="history">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2><Icon name="history" size={22} /> Version history and a safety net</h2>
-        <p>Version history reads the vault’s git history: pick a commit, read the split or unified diff, preview that state, blame a line, or restore it. Recovery snapshots guard every note between commits. Saves are atomic, deletes go to the trash, external edits are watched and conflicts surfaced instead of silently overwritten, and frontmatter is preserved byte for byte.</p>
-        <p>The Git panel sits beside it: status, history, commit, without leaving the app. No repository yet? The history view says so and points at the Git panel to start one.</p>
-        <div class="limit"><p>Honest limit: snapshots are local recovery, not a backup service. Keep your own backup of anything that matters.</p></div>
+        <h2><Icon name="history" size={22} /> Every version, recoverable</h2>
+        <p>Browse earlier versions of any note, compare them side by side, and restore with one click. Automatic recovery copies protect work in progress, and deleted notes go to the trash.</p>
+        <p>Recovery copies live on your device — pair them with your usual backup.</p>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><ThemeCompare name="version-history" alt="MindVault version history with a diff of an earlier note state" caption="MindVault version history with a diff of an earlier note state. Drag the divider between light and dark." /></div>
-        <figcaption>Version history. Read the diff first, then decide.</figcaption>
+        <div class="stock sheet-img"><ThemeCompare name="version-history" alt="MindVault version history with a diff of an earlier note state" caption="MindVault version history with a diff of an earlier note state." /></div>
+        <figcaption>Compare versions before you restore.</figcaption>
       </figure>
     </div>
   </section>
@@ -182,47 +149,46 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
   <section id="terminal">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2><Icon name="terminal" size={22} /> A terminal and a CLI, in the vault</h2>
-        <p>A real PTY terminal panel with tabs, opened in the vault folder. The headless <code>mindvault</code> CLI works on the same files for scripts: quick capture into a heading, search, export, stats. Updates arrive as one small pill in the status bar. Available, progress, restart when you say so. Never an auto-restart.</p>
+        <h2><Icon name="terminal" size={22} /> A terminal, right where you work</h2>
+        <p>Run commands without leaving your notes, or automate MindVault from your own scripts. Updates arrive as one small prompt — restart only when you say so.</p>
       </div>
       <figure data-reveal>
-        <div class="stock sheet-img"><ThemeCompare name="terminal" alt="MindVault with the integrated terminal panel open under a note" caption="MindVault with the integrated terminal panel open under a note. Drag the divider between light and dark." /></div>
-        <figcaption>The terminal panel under the note it belongs to.</figcaption>
+        <div class="stock sheet-img"><ThemeCompare name="terminal" alt="MindVault with the integrated terminal panel open under a note" caption="MindVault with the integrated terminal panel open under a note." /></div>
+        <figcaption>The terminal, under your note.</figcaption>
       </figure>
     </div>
   </section>
 
   <section id="sync">
     <h2><Icon name="sync" size={22} /> Sync over your own Wi-Fi</h2>
-    <p class="sub">Pair two devices on the same network with a one-time code and the vault syncs directly between them, encrypted, with no account and no server in the middle. Edits push live while both sides are open. Large files transfer in chunks behind your typing, so a big attachment never blocks a sentence. It is off by default, per vault.</p>
-    <p class="sub">Prefer your own sync? That still works. Git, Syncthing, iCloud, Dropbox, a USB stick. MindVault watches the folder and handles external edits.</p>
-    <div class="limit" data-reveal><p>Honest limit: LAN only. There is no cloud sync, no publish-to-web, and no shipping mobile app to sync to. The mobile port is parked.</p></div>
+    <p class="sub">Pair two computers with a one-time code and your vault stays in step — directly, encrypted, with no account and no server in between. Large attachments sync in the background while you keep writing.</p>
+    <p class="sub">Sync works on your home or office network. There is no cloud service and no mobile app yet — or use Dropbox, iCloud or any folder sync you already trust.</p>
   </section>
 
   <section id="screens">
     <h2>The rest of the app</h2>
-    <p class="sub">Graph, boards, queries, canvas, calendar, search. Captured from the latest release. Drag the divider between light and dark, or enlarge a sheet.</p>
+    <p class="sub">Graph, boards, tables, canvas, calendar and search.</p>
     <div class="groove" role="group" aria-label="Screenshot">
       {views.map(([id, label], i) => <button  data-view={id} aria-pressed={i === 0 ? 'true' : 'false'}>{label}</button>)}
     </div>
     <figure class="screen" data-reveal>
       <div class="stock sheet-img">
-        <ThemeCompare name="editor" alt="MindVault screenshot, live preview editor" caption="Live preview editor. Drag the divider between light and dark." />
+        <ThemeCompare name="editor" alt="MindVault screenshot, live preview editor" caption="Live preview editor." />
       </div>
       <figcaption id="view-cap">{views[0][2]}</figcaption>
     </figure>
   </section>
 
   <section id="more">
-    <h2>And the rest of the ledger</h2>
+    <h2>And much more</h2>
     <div class="ledger">
-      <article data-reveal><h3>Query and plan</h3><p>Dataview DQL, Bases, Kanban, Tasks, Calendar and periodic notes, Canvas, Excalidraw-compatible drawings, and .todo board files. Built in, stored in open formats.</p></article>
-      <article data-reveal><h3>Find</h3><p>Ranked vault search with operators and PDF text, quick switcher over headings and aliases, vault-wide replace with preview, broken-link and orphan reports, vault statistics with charts.</p></article>
+      <article data-reveal><h3>Query and plan</h3><p>Live tables, boards, tasks, calendar, canvas and drawings — built in, in open formats.</p></article>
+      <article data-reveal><h3>Find</h3><p>Search notes and PDFs, jump to any heading, and see your vault at a glance.</p></article>
       <article data-reveal><h3>Organise</h3><p>Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned, stacked and grouped tabs, named workspaces, breadcrumb navigation.</p></article>
-      <article data-reveal><h3>Export and import</h3><p>Vector PDF, HTML, static site, DOCX and ODT via pandoc, print. Imports from Obsidian, Notion, Evernote, Bear, Roam, Keep and Zotero.</p></article>
-      <article data-reveal><h3>Make it yours</h3><p>90 and more themes, dark, light and glass, custom accent, radius and glass opacity, CSS snippets, user themes, Obsidian keybindings, settings search that jumps to the exact row.</p></article>
+      <article data-reveal><h3>Export and import</h3><p>PDF, Word, web pages and a whole website. Imports from Obsidian, Notion, Evernote and more.</p></article>
+      <article data-reveal><h3>Make it yours</h3><p>More than 90 themes, your own colours and fonts, and settings you can search.</p></article>
     </div>
-    <p class="ledger-note">The full list, with what is not done, is the <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>roadmap, 236 of 242</a>. The <a href={`${gh}/tree/main/docs`}>docs</a> describe each system as built.</p>
+    <p class="ledger-note"><a href="https://github.com/JaberChowdhury/MindVault/tree/main/docs">Explore the full feature list in the documentation</a></p>
   </section>
 </main>
 
@@ -248,7 +214,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
         const v = (() => { try { return JSON.parse(localStorage.getItem('mv-img-v') ?? '{}').v ?? ''; } catch { return ''; } })();
         pre.src = `${IMG}/${b.dataset.view}-${side}.webp${v ? `?v=${v}` : ''}`;
       });
-      root.dataset.caption = `${b.textContent.trim()}. Drag the divider between light and dark.`;
+      root.dataset.caption = `${b.textContent.trim()}.`;
       root.querySelector('.expand-btn')?.setAttribute('aria-label', `Enlarge: ${root.dataset.caption}`);
       root.setAttribute('aria-label', `MindVault screenshot, ${b.textContent.trim()}. Light theme left, dark theme right; drag the divider to compare.`);
       cap.textContent = caps[b.dataset.view];

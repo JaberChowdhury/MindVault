@@ -47,7 +47,7 @@ impl NotesApp {
         let (placeholder, token_placeholder) = match kind {
             FeatWebKind::Clip => ("https://example.com/article", ""),
             FeatWebKind::Citation => ("DOI, arXiv id, ISBN or URL — e.g. 10.1038/…", ""),
-            FeatWebKind::Share => ("", "GitHub token (gist scope) — stored in OS keychain"),
+            FeatWebKind::Share => ("", "GitHub access key — stored securely on this device"),
             FeatWebKind::LinkBucket => ("https://…", ""),
         };
         let field = cx.new(|cx| {
@@ -898,12 +898,12 @@ impl NotesApp {
             ),
             FeatWebKind::LinkBucket => (
                 "Save link",
-                "Paste a link and hit Save — it is fetched in the background into links/ with title, description and readable text, ready to read later. Offline? It queues and retries; the link itself is never lost.",
+                "Paste a link and save it to read later, with its title and text ready in your vault.",
                 "Save link",
             ),
             FeatWebKind::Share => (
                 "Share note",
-                "One standalone HTML file, no external resources. Upload as a secret (unlisted) gist with your GitHub token, or just copy the HTML.",
+                "Share this note as a single web page, or copy it as HTML.",
                 "Upload gist",
             ),
         };
@@ -922,9 +922,9 @@ impl NotesApp {
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(if modal.token_saved {
-                        "A token is saved in the OS keychain. Gists do not expire — delete to revoke."
+                        "Your access key is saved securely. Shared links stay live until you delete them."
                     } else {
-                        "No token saved yet. Without one, sharing is copy-the-HTML only."
+                        "No access key saved yet. Without one, you can still copy the page."
                     }),
             );
             if let Some(url) = &modal.gist_url {

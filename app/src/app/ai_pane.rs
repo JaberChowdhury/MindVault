@@ -733,7 +733,7 @@ impl NotesApp {
                                     .id(("tag-accept", row))
                                     .tooltip(|window, cx| {
                                         Tooltip::text(
-                                            "Add this tag to the note's frontmatter",
+                                            "Add this tag to the note",
                                             window,
                                             cx,
                                         )

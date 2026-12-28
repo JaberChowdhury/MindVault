@@ -295,7 +295,7 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
     ));
     lock = lock.child(note(
         theme,
-        "PDF 2.0 revision 6. The password is never saved — it is used for this export only and cleared afterwards.",
+        "The password is never saved — it is used for this export only.",
     ));
     if sec.enabled {
         lock = lock.child(password_row(
@@ -377,14 +377,14 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         ));
         lock = lock.child(note(
             theme,
-            "Owner password lifts the restrictions below. Leave empty to reuse the open password. Leave the open password empty for a permissions-only lock that opens without asking.",
+            "The owner password removes the restrictions below. Leave it empty to reuse the open password.",
         ));
     }
 
     let mut perms = card(theme, "Permissions");
     perms = perms.child(note(
         theme,
-        "What readers may do after opening. Honoured by compliant readers; the open password is the real lock.",
+        "Choose what readers may do after opening the file.",
     ));
     perms = perms.child(toggle(
         theme,

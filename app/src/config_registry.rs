@@ -55,7 +55,7 @@ pub(crate) const NUMERIC_SETTINGS: &[NumericSetting] = &[
     NumericSetting {
         id: "line-height",
         label: "Line height",
-        description: "Space between lines in rendered notes (Reading, Live Preview, Block; Source follows too), as a multiple of the font size. 1.50 is the Obsidian default; raise it for airier reading.",
+        description: "Space between lines. Raise it for airier reading.",
         range: LINE_HEIGHT_RANGE,
         step: LINE_HEIGHT_STEP,
         default: DEFAULT_LINE_HEIGHT,
@@ -66,7 +66,7 @@ pub(crate) const NUMERIC_SETTINGS: &[NumericSetting] = &[
     NumericSetting {
         id: "paragraph-spacing",
         label: "Paragraph spacing",
-        description: "Space between blocks (paragraphs, fences, tables), in em of the body size. 1.00 is the Obsidian default.",
+        description: "Space between paragraphs and other blocks.",
         range: PARAGRAPH_SPACING_RANGE,
         step: SPACING_STEP,
         default: DEFAULT_PARAGRAPH_SPACING,
@@ -77,7 +77,7 @@ pub(crate) const NUMERIC_SETTINGS: &[NumericSetting] = &[
     NumericSetting {
         id: "list-spacing",
         label: "List spacing",
-        description: "Space between items of one list, in em of the body size. 0.35 is the default; 0 makes lists tight.",
+        description: "Space between list items. Lower makes lists tighter.",
         range: LIST_SPACING_RANGE,
         step: SPACING_STEP,
         default: DEFAULT_LIST_SPACING,
@@ -88,7 +88,7 @@ pub(crate) const NUMERIC_SETTINGS: &[NumericSetting] = &[
     NumericSetting {
         id: "heading-spacing",
         label: "Heading spacing",
-        description: "How much air headings get above and below, as a factor of the default rhythm. 1.00 is the default.",
+        description: "Space above and below headings.",
         range: HEADING_SPACING_RANGE,
         step: SPACING_STEP,
         default: DEFAULT_HEADING_SPACING,

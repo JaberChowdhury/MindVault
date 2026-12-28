@@ -1,7 +1,7 @@
 # MindVault
 
-**A local-first markdown vault that aims to be a better Obsidian — native, fast, and yours.**
-Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `.md` files in a folder you own: no account, no lock-in, works offline.
+**A fast, private home for your Markdown notes — with the tools you usually install as plugins already built in.**
+Your notes are plain files in a folder you own: no account, no lock-in, works offline.
 
 [![Release](https://img.shields.io/github/v/release/JaberChowdhury/MindVault)](https://github.com/JaberChowdhury/MindVault/releases)
 [![CI](https://github.com/JaberChowdhury/MindVault/actions/workflows/ci.yml/badge.svg)](https://github.com/JaberChowdhury/MindVault/actions/workflows/ci.yml)
@@ -10,25 +10,20 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 
 ![MindVault editor with a populated vault](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/hero-dark.webp)
 
-> **Status:** v0.0.8 — patch on the v0.0.4 final wrap-up release: Live Preview editor, `.todo` boards,
-> built-in plugin ribbon, Settings redesign, graph parity, zoom to 500%, developer
-> overlay, MCP full app control (55 tools), memory/FPS/bundle optimisation (Wave 16). 236 of 242 Obsidian-parity
-> roadmap items done ([roadmap](context/obsidian-parity-roadmap.md)); remaining items
-> are native mobile, signed packaging and multi-window shared model.
-> Early but usable daily — expect rough edges, and keep backups of important vaults.
+MindVault is new and actively developed for Linux and Windows. Keep a backup of important vaults.
 
-## Who it is for, honestly
+## Who it's for
 
-For people who keep notes as plain markdown files and want Obsidian's
-workflow without Electron, an account, or hunting community plugins for
-the basics — Dataview, Kanban (`.todo` boards), graph, canvas, terminal,
-version history and more are built in. It is the author's daily driver.
+For people who keep notes as plain Markdown files and want the familiar
+vault workflow without an account, or hunting plugins for the basics —
+live tables, boards, graph, canvas, terminal and version history are
+built in.
 
-Limitations, plainly: early software (v0.0.x) with rough edges; releases
-are **Linux + Windows only and unsigned** (SmartScreen may warn); no
-mobile app and no cloud sync (LAN sync only); the plugin ecosystem is
-young compared with Obsidian's thousands of community plugins; macOS
-builds from source but has no release archive yet. Keep backups.
+Good to know: MindVault is available for Linux and Windows; Mac and
+mobile versions are not available yet, and there is no cloud service —
+sync over your own Wi-Fi, or use any folder sync you already trust.
+Windows may show a one-time "unknown publisher" warning during
+installation while code signing is being arranged.
 
 ![MindVault demo](assets/demo.gif)
 
@@ -46,60 +41,30 @@ curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/insta
 irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex
 ```
 
-Prebuilt releases: **Linux x86_64 and Windows x86_64 only** (Linux
-`.tar.gz` / `.deb` / AppImage / `.rpm`; Windows `.zip` + per-user
-`setup.exe`). **macOS and Android are not currently released** — no
-archive/APK is published for them, and there is no Flatpak bundle.
-The installer detects your OS/architecture, downloads the latest
-release (built from `main` only), verifies it against the release's
-`SHA256SUMS`, and installs the app with its icon/entry: Linux to
-`~/.local/lib/mindvault` (symlinks in `~/.local/bin`, desktop entry +
-icon in `~/.local/share`), Windows to
-`%LOCALAPPDATA%\Programs\MindVault` with a Start Menu shortcut.
-Builds are currently unsigned (Windows SmartScreen may warn once);
-see [docs/signing.md](docs/signing.md).
-Pin a version with `MINDVAULT_VERSION=v0.0.1`, or preview what the installer
-would do with `MINDVAULT_DRY_RUN=1`. Prefer manual downloads? Grab an archive
-from [GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases).
+Prefer a direct download? Get the latest release for Linux or Windows from
+[GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases).
 
-**Verify a manual download:** each release publishes `SHA256SUMS`. Put it
-beside the archive and run `sha256sum -c SHA256SUMS` (Linux) or compare
-`Get-FileHash <file> -Algorithm SHA256` against the matching line
-(Windows PowerShell). The one-line installers do this for you.
-
-**Auto-update:** MindVault checks GitHub Releases and shows an update option in-app —
-click to download, it verifies, installs, and restarts for you (Zed-style). Stable
-releases are built from `main` only.
+MindVault offers updates in the app and restarts only when you say so.
 
 ## Why MindVault
 
-Obsidian's most-loved community plugins are **built in**, not bolted on: Dataview,
-Excalidraw, Templater, Tasks, Kanban, Calendar, Advanced Tables, Omnisearch-style
-ranked search, Git, Linter, QuickAdd-style capture, Iconize, Commander — native Rust,
-format-compatible with your existing vault. Plus a capability-gated plugin runtime,
-an MCP server, and a headless CLI for automation.
+The tools people usually add to Obsidian — live tables, boards, tasks,
+calendar, canvas, drawings, version history — are built into MindVault
+and work with your existing vault. AI assistants and scripts can
+connect too, only with your permission.
 
-## Benchmarks, honestly
+## Performance
 
-MindVault v0.0.8 vs Obsidian 1.16.2 on the author's laptop (Intel i5-1240P,
-15 GiB RAM, CachyOS), 2026-12-26. Same seeded synthetic vaults for both apps,
-fresh profile and fresh vault copy every rep, default settings, no community
-plugins in either app; medians of 5 launches. Memory is PSS summed over the
-process tree. In this test MindVault used **about 4× less memory** after
-launch — one machine, synthetic vaults, your mileage will vary.
+In our side-by-side test, MindVault used about a quarter of Obsidian's
+memory and opened faster at every vault size.
 
-| Seeded vault | Launch → CPU-quiet* | Memory after launch | Idle 60 s |
+| Vault | Launch | Memory after launch | Idle |
 |---|---|---|---|
-| 238 notes | **1.1 s** vs 1.8 s | **86 MiB** vs 331 MiB | **81 MiB** vs 305 MiB |
-| 1,000 notes | **1.3 s** vs 2.6 s | **90 MiB** vs 366 MiB | **84 MiB** vs 321 MiB |
-| 10,000 notes | **1.6 s** vs 7.2 s | **141 MiB** vs 610 MiB | **143 MiB** vs 440 MiB |
+| 238 notes | **1.1 s** vs 1.8 s | **86 MB** vs 331 MB | **81 MB** vs 305 MB |
+| 1,000 notes | **1.3 s** vs 2.6 s | **90 MB** vs 366 MB | **84 MB** vs 321 MB |
+| 10,000 notes | **1.6 s** vs 7.2 s | **141 MB** vs 610 MB | **143 MB** vs 440 MB |
 
-\* Time until process CPU stayed below 0.15 of one core for 2 s (start of the
-quiet window) — a proxy for interactive + indexed, not first frame. Obsidian
-ran headless with GPU disabled so no window disturbed the desktop, which if
-anything favours Obsidian's memory. Typing latency/FPS and Obsidian in-app
-search/graph were not measured. Full method, raw reps, CLI numbers and
-caveats: [docs/benchmarks.md](docs/benchmarks.md).
+Sample vaults on one laptop; full method in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## No account. No subscription. Open formats.
 
@@ -109,26 +74,24 @@ default, and no server your vault depends on — it works fully offline.
 
 Your data stays in open formats you can take anywhere:
 
-- Notes are plain **markdown** (`.md`) with YAML frontmatter.
-- Boards are **JSON Canvas** (`.canvas`); databases are `.base`-compatible;
-  drawings are `.excalidraw.md`.
+- Notes are plain **Markdown** files.
+- Notes, boards, canvases and drawings all stay in open formats other tools can read.
 - Import from Obsidian, Notion, Evernote, Bear, Roam, Keep, or Zotero;
   export to PDF, HTML, DOCX/ODT, or a whole static site — no lock-in in
   either direction.
 - Sync is your choice: git, Syncthing, iCloud, Dropbox, a USB stick.
   MindVault watches the folder and handles external edits safely.
 
-Delete the app and your vault folder is untouched, readable by any
-markdown tool. That's the deal, loudly.
+Delete the app and your vault folder is untouched, readable by any Markdown tool.
 
 ## Screenshots
 
 | Editor | .todo board |
 |---|---|
 | ![Editor](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/editor-dark.webp) | ![.todo board](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/todo-board-dark.webp) |
-| Core plugins | MCP log |
+| Built-in tools | Assistant activity log |
 |---|---|
-| ![Core plugins](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/core-plugins-dark.webp) | ![MCP log](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/mcp-log-dark.webp) |
+| ![Built-in tools](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/core-plugins-dark.webp) | ![Assistant activity log](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/mcp-log-dark.webp) |
 | Terminal | PDF export |
 |---|---|
 | ![Terminal](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/terminal-dark.webp) | ![PDF export](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/pdf-export-dark.webp) |
@@ -139,46 +102,41 @@ More on the [website](https://mindvault-note.vercel.app).
 
 **Editor & writing**
 - Live preview / source / reading view (`Ctrl+E`), typewriter & focus mode, readable line length
-- Math (native TeX subset), footnotes, callouts, comments, highlights, safe HTML, Mermaid diagrams
-- Folding, indent guides, vim mode, offline spellcheck, multi-cursor, block drag
-- Smart lists, auto-pair, HTML→markdown paste, RTL/IME grapheme handling, emoji & slash insert
-- Advanced tables: sort, align, CSV, formulas-lite
+- Maths, footnotes, callouts, comments, highlights and diagrams
+- Folding, offline spellcheck, multi-cursor and block drag
+- Smart lists, auto-pair, paste from the web as Markdown, emoji and slash insert
+- Tables you can sort, align and calculate in
 
 **Navigation & organisation**
 - Pinned/stacked/grouped tabs with overflow handling, split panes, named workspaces
-- Quick switcher (fuzzy, headings, aliases, recents), command palette, rebindable Obsidian hotkeys
-- Vault-wide search & replace (BM25 ranking, operators, PDF text), bookmarks, hover previews
-- Explorer drag-move with link rewriting, multi-select, folder notes, properties & tag rename/merge
+- Quick switcher, command palette and rebindable shortcuts
+- Fast search across notes and PDFs, bookmarks and hover previews
+- Drag to organise, with links updated for you; properties and tags
 - Backlinks/outgoing/unlinked mentions, orphan & broken-link reports, vault statistics
 
 **Knowledge tools**
-- Iconic graph + local graph with relations panel
-- Canvas (`.canvas` compatible), Excalidraw (`.excalidraw.md` compatible, SVG/PNG export)
-- Dataview DQL, Bases (`.base` table/cards/list), Kanban boards, Tasks, calendar & periodic notes
-- Templates + Templater-compatible scripting (system commands gated off by default)
+- Graph and local graph showing how ideas connect
+- Canvas and drawings, compatible with your existing vault
+- Live tables, boards, tasks, calendar and daily notes
+- Templates for repeated notes
 - Slides/present mode, mind maps, native chart blocks
 
 **Viewers, import & export**
-- In-app PDF viewer (search, thumbnails, page embeds), image viewer (EXIF), audio/video, recorder
-- Web reader-mode with clip-to-note and link preview cards
+- Read PDFs in the app, view photos, play audio and video
+- Save web pages to your vault with one click
 - Importers: Obsidian vaults, Notion, Evernote, Bear, Roam, Keep, Zotero, plain markdown
-- Export: **vector PDF** (Mermaid diagrams stay crisp and selectable, not pixelated),
-  HTML, whole-vault static site, DOCX/ODT via pandoc, print, copy-as
+- Export polished PDFs that stay sharp at any zoom, Word documents,
+  web pages and a whole website
 
 **Platform**
-- 90+ themes including glassmorphic variants with audited contrast; settings write through instantly
-- Git panel + version history diffs, recovery snapshots, atomic saves, file-watcher conflict handling
-- Integrated PTY terminal, plugin registry, secrets keychain, MCP server (off by default), CLI
-- Stress-tested: 10k-note vaults, hostile/corrupt files, memory soak with flat RSS
-
-**In progress (honest status):** code signing (unsigned for now — see
-[docs/signing.md](docs/signing.md)), internationalisation, visual regression
-tests, and published battery/memory numbers. Releases are Windows + Linux
-only; macOS/Android builds and Flatpak are not currently released.
+- More than 90 themes; settings apply instantly
+- Version history, automatic recovery copies and safe handling of external edits
+- Built-in terminal; AI assistants and scripts connect only with your permission
+- Tested with vaults of 10,000 notes
 
 ## Examples
 
-Wikilinks, embeds, and frontmatter properties just work:
+Link notes and add properties:
 
 ```markdown
 ---
@@ -191,7 +149,7 @@ due: 2026-12-30
 See [[Apollo Overview|the overview]], [[Notes#Section]], and ![[diagram.png]].
 ```
 
-Query your vault with Dataview:
+Build live tables from your notes:
 
 ````markdown
 ```dataview
@@ -206,7 +164,7 @@ Track tasks anywhere:
 - [x] Approve the app icon ✅ 2026-12-22
 ```
 
-Kanban boards are plain markdown:
+Plan with boards and tasks:
 
 ```markdown
 ## To do
@@ -217,7 +175,7 @@ Kanban boards are plain markdown:
 - [x] Glass theme audit
 ```
 
-Callouts and Mermaid render natively (and export as vectors):
+Callouts and diagrams render in place:
 
 ````markdown
 > [!tip] Local-first
@@ -235,7 +193,7 @@ Automate from the terminal:
 mindvault search "apollo"        # full-text search
 mindvault daily                  # open/create today's note
 mindvault capture "idea…"        # quick capture
-mindvault export "Apollo" --format pdf   # vector PDF export
+mindvault export "Apollo" --format pdf   # PDF export
 ```
 
 ## Keyboard shortcuts
@@ -275,29 +233,19 @@ Headless screenshot (no compositor needed):
 cargo run -p markdown-editor --example shot -- /tmp/mindvault.png
 ```
 
-## Roadmap & contributing
+## Contributing
 
-Progress lives in [`context/obsidian-parity-roadmap.md`](context/obsidian-parity-roadmap.md)
-(236/242 Wave 15 close) with the wave plan in
-[`context/waves-plan.md`](context/waves-plan.md). User documentation lives in
-[`docs/`](docs/README.md).
-`main` is the stable branch; releases are cut from `main` only.
-See [CONTRIBUTING.md](CONTRIBUTING.md) before sending changes — strict lints, no `unwrap`
-in app code, screenshot-verified UI.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved, and [docs/](docs/README.md) for user guides.
 
 ## Repository layout
 
 - `app/` — the desktop app (package `markdown-editor`), CLI and MCP server
 - `crates/` — editor, markdown, theme and feature crates, plus the vendored
   Bezel UI framework crates the app is built on
-- `web/` — the Astro website (deployed separately; screenshots are served
-  from a GitHub Release CDN, not stored in git)
+- `web/` — the website
 - `context/` — design notes, audits and the Obsidian-parity roadmap
-- `temp_vault/` — the author's showcase note used to eyeball rendering
-  (kept in-repo on purpose; it is a rendering fixture, not sample data
-  to edit casually)
-- `mobile/` — a parked mobile experiment; not built or released
-  (Android was removed from CI and releases)
+- `temp_vault/` — sample vault used for rendering tests
+- `mobile/` — experimental, not released
 - `packaging/`, `script/` — installers, release and maintenance scripts
 
 ## License

@@ -137,7 +137,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
             plugin(
                 "search",
                 "Search",
-                "Full-text search panel with Obsidian operators.",
+                "Search every note, with filters for tags and folders.",
                 glyph::Search,
                 &["show-search"],
             ),
@@ -200,7 +200,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
                 plugin(
                     "canvas",
                     "Canvas",
-                    "Infinite whiteboards of cards and connectors (.canvas files).",
+                    "Infinite whiteboards for ideas, cards and connections.",
                     glyph::SquareDashed,
                     &["new-canvas", "open-canvas"],
                 ),
@@ -258,7 +258,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
         plugin(
             "quick-capture",
             "Quick capture",
-            "Capture a thought into the inbox without leaving the note; global capture appends timestamped entries to Inbox.md for triage.",
+            "Capture a thought into your inbox without leaving the note.",
             glyph::Zap,
             &["quick-capture", "global-capture", "inbox-triage"],
         ),

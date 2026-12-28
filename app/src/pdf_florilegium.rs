@@ -1161,12 +1161,12 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
                     cx,
                 ))
                 .child(note(
-                    "Procedural Delft-blue plants, visitors, shells and tracery, drawn as vector. The garden strip becomes the left margin, so text shifts right.",
+                    "A decorative garden grows in the left margin of every page.",
                 )),
         )
         .child(
             card("Preset")
-                .child(note("Pick a starting point — it turns florilegium on. Fine-tune below."))
+                .child(note("Pick a style to turn it on, then fine-tune below."))
                 .child(presets),
         );
     if settings.enabled {

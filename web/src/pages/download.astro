@@ -9,18 +9,18 @@ import Icon from '../components/Icon.astro';
 const { releases } = await getReleases();
 const latest = releases[0];
 const faqs = [
-  ['Is my vault locked in?', 'No. A vault is a folder of plain .md files with YAML frontmatter. Delete MindVault and your notes are untouched. They open in Obsidian, VS Code, or any text editor.'],
-  ['Does it phone home?', 'No account, no telemetry by default, and it works fully offline. The only network features are ones you turn on: LAN sync between your paired devices, and update checks against GitHub Releases.'],
-  ['Can I open my Obsidian vault?', 'Yes. Wikilinks, embeds, callouts, .canvas, .base and .excalidraw.md formats are supported, and frontmatter is preserved byte for byte. Keep backups anyway. MindVault is early.'],
-  ['What about mobile?', 'There is no shipping mobile app. A port was tried, it was not good enough, and it is parked. If you need iOS or Android today, use Obsidian.'],
-  ['Which platforms get releases?', 'Linux and Windows are the reliable downloads. macOS archives have lagged in recent releases and there is no Flatpak yet. Builds are unsigned, and every release ships SHA256SUMS.'],
+  ['Is my vault locked in?', 'No. Your vault is a folder of plain Markdown files. Delete MindVault and your notes are untouched — they open in Obsidian, VS Code, or any text editor.'],
+  ['Does MindVault send my notes anywhere?', 'No. Your vault stays on your device and the app works fully offline. The only connections are ones you switch on: sync with your own devices, and checking for updates.'],
+  ['Can I open my Obsidian vault?', 'Yes — links, embeds, callouts, canvases and drawings carry over, and your files are left exactly as they are.'],
+  ['What about mobile?', 'Not yet — MindVault is for Linux and Windows desktops today.'],
+  ['Which platforms get releases?', 'Linux and Windows. Mac and mobile versions are not available yet.'],
 ];
 ---
-<Base title="Download, MindVault" description="Install MindVault on Linux or Windows. One line installers, manual downloads, unsigned builds with SHA256SUMS, status stated plainly." current="download">
+<Base title="Download, MindVault" description="Download MindVault for Linux and Windows. Free, no account, installs in under a minute." current="download">
 <main class="wrap">
   <div class="page-head">
-    <h1>Install it.</h1>
-    <p class="lede">The installer downloads the latest release from GitHub, verifies it against the release SHA256SUMS, and installs the app. After that, MindVault offers updates in the app. It never restarts itself without asking.</p>
+    <h1>Get MindVault</h1>
+    <p class="lede">One command installs MindVault and keeps it up to date. Updates are offered in the app — it never restarts without asking.</p>
   </div>
 
   <section id="install" class="tight">
@@ -34,12 +34,12 @@ const faqs = [
         <div class="line"><code>irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex</code><button class="btn btn--card btn--small" data-copy type="button">Copy</button></div>
       </div>
     </div>
-    <p class="ledger-note">Prefer files? Every file in the latest release is listed below. From source, <code>cargo run --release -p markdown-editor</code> with Rust 1.90 or newer.</p>
+    <p class="ledger-note">Prefer a direct download? Choose your system below.</p>
   </section>
 
   <section id="files">
     <h2 id="files-heading" data-latest-date={latest?.published_at}>Files in {latest?.tag_name}</h2>
-    <p class="sub" id="files-sub">Released {latest ? formatDate(latest.published_at) : ''}. Pick your system; the recommended file for it comes first. Verify against SHA256SUMS after downloading.</p>
+    <p class="sub" id="files-sub">Released {latest ? formatDate(latest.published_at) : ''}. The recommended download for your system is listed first.</p>
     <div class="os-picker" style="margin-top:var(--space-lg)">
       <div class="groove" role="group" aria-label="Operating system" id="os-groove">
         <button type="button" aria-pressed="false" data-os-choice="linux"><Icon name="linux" size={16} /> Linux</button>
@@ -51,17 +51,15 @@ const faqs = [
     <div class="asset-groups" id="asset-groups">
       {latest && <Fragment set:html={assetGroupsHtml(latest)} />}
     </div>
-    <p class="ledger-note">Older versions, changelogs and download counts are on the <a href="/releases/">releases page</a>. The Windows installer is per user, needs no admin, and only takes the .md association if you tick it.</p>
+    <p class="ledger-note">Older versions are on the <a href="/releases/">releases page</a>. On Windows, installation needs no administrator rights, and MindVault only becomes your default Markdown app if you choose.</p>
   </section>
 
   <section id="status">
-    <h2>Status, as it stands</h2>
+    <h2>Good to know</h2>
     <ul class="status">
-      <li><strong>Early.</strong> <span data-latest-tag>{latest?.tag_name}</span> is the current desktop release. The author daily-drives it, but expect rough edges and keep backups of important vaults.</li>
-      <li><strong>Linux and Windows are the reliable downloads.</strong> macOS archives have lagged in recent releases, and there is no Flatpak yet. There is no Android build.</li>
-      <li><strong>Unsigned builds.</strong> Windows is not code-signed and macOS is not notarized, so your OS may warn once. Every release ships SHA256SUMS.</li>
-      <li><strong>No mobile app.</strong> A port was tried, it was not good enough, and it is parked.</li>
-      <li>Progress in the open: <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>the roadmap, 236 of 242</a>, and the <a href="/releases/">release notes</a>.</li>
+      <li>MindVault is new and improving quickly. Keep a backup of important vaults.</li>
+      <li>Available for Linux and Windows. Mac and mobile versions are not available yet.</li>
+      <li>Windows may show a one-time “unknown publisher” warning during installation. This is expected while code signing is being arranged.</li>
     </ul>
   </section>
 
@@ -104,13 +102,13 @@ const faqs = [
     const label = choice === 'linux' ? 'Linux' : choice === 'windows' ? 'Windows' : null;
     if (choice === 'all') {
       note.textContent = detected === 'macos'
-        ? 'You look like macOS. There is no macOS build in the latest release, so every file is shown.'
+        ? 'MindVault isn’t available for macOS yet — here are the Linux and Windows downloads.'
         : detected === 'mobile'
-          ? 'You look like a phone or tablet. There is no mobile app yet, so every desktop file is shown.'
+          ? 'MindVault is a desktop app for Linux and Windows — here are the downloads.'
           : 'Showing every file.';
     } else {
       note.textContent = detected === choice
-        ? `Detected ${label}. Its recommended file is first; pick All files to see the rest.`
+        ? `Showing the recommended ${label} download first.`
         : `Showing ${label} first.`;
     }
   };
@@ -161,7 +159,7 @@ const faqs = [
       const sub = document.getElementById('files-sub');
       const groups = document.getElementById('asset-groups');
       if (heading) heading.textContent = `Files in ${latest.tag_name}`;
-      if (sub) sub.textContent = `Released ${formatDate(latest.published_at)}. Pick your system; the recommended file for it comes first. Verify against SHA256SUMS after downloading.`;
+      if (sub) sub.textContent = `Released ${formatDate(latest.published_at)}. The recommended download for your system is listed first.`;
       if (groups) groups.innerHTML = assetGroupsHtml(latest);
       document.querySelectorAll('[data-latest-tag]').forEach((el) => { el.textContent = latest.tag_name; });
       applyOs(currentChoice, currentDetected);

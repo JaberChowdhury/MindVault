@@ -86,7 +86,7 @@ export function assetOs(name: string): OsKey {
 export function assetKind(name: string): { label: string; note: string; rank: number } {
   const n = name.toLowerCase();
   if (n.endsWith('.appimage')) return { label: 'AppImage', note: 'Runs on most Linux distributions, no install', rank: 0 };
-  if (n.endsWith('-setup.exe')) return { label: 'Setup', note: 'Per-user installer, no admin needed', rank: 0 };
+  if (n.endsWith('-setup.exe')) return { label: 'Setup', note: 'Installer, no administrator rightsistrator rights needed', rank: 0 };
   if (n.endsWith('.deb')) return { label: 'Debian package', note: 'Debian and Ubuntu', rank: 1 };
   if (n.endsWith('.rpm')) return { label: 'RPM package', note: 'Fedora and openSUSE', rank: 2 };
   if (n.endsWith('.zip')) return { label: 'Portable zip', note: 'Unzip and run, nothing installed', rank: 1 };

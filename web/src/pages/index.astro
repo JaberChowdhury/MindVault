@@ -10,12 +10,12 @@ const { releases } = await getReleases();
 const latestTag = releases[0]?.tag_name ?? 'v0.0.8';
 const latestDate = releases[0]?.published_at ?? '';
 const groups = [
-  ['Write', 'pen', 'Block editor, live preview, source and reading view. You pick the default. Wikilinks, embeds, callouts, math, Mermaid and SVG diagrams, footnotes, vim mode, multi-cursor, offline spellcheck, zoom to 500%.'],
+  ['Write', 'pen', 'Write in four views — blocks, live preview, source or reading. Link notes together, embed files, and add callouts, maths, diagrams and footnotes. Spellcheck works offline.'],
   ['Organise', 'layers', 'Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned, stacked and grouped tabs, named workspaces, breadcrumb navigation.'],
-  ['Query and plan', 'board', 'Dataview DQL, Bases, Kanban, Tasks, Calendar and periodic notes, Canvas, Excalidraw-compatible drawings, and .todo board files. Built in, stored in open formats.'],
-  ['Find', 'search', 'Ranked vault search with operators and PDF text, quick switcher over headings and aliases, vault-wide replace with preview, broken-link and orphan reports.'],
-  ['Export', 'file', 'Vector PDF, where text, Mermaid and SVG stay crisp. HTML, static site, DOCX and ODT via pandoc, print. Imports from Obsidian, Notion, Evernote, Bear, Roam, Keep and Zotero.'],
-  ['Automate', 'terminal', 'Headless CLI and an MCP server with 55 tools, off by default with per-vault permissions. Git panel, integrated terminal, capability-gated plugin runtime.'],
+  ['Query and plan', 'board', 'Turn notes into live tables, task lists, boards and calendars — no plugins to install. Everything stays in open formats.'],
+  ['Find', 'search', 'Search every note, and the text inside your PDFs. Jump to any heading, and find broken links or forgotten notes in one click.'],
+  ['Export', 'file', 'Export polished PDFs that stay sharp at any zoom, plus Word documents, web pages and a whole website. Bring notes in from Obsidian, Notion, Evernote and more.'],
+  ['Automate', 'terminal', 'Connect AI assistants and scripts to your vault — only with your permission, with every action logged. Terminal and version history included.'],
 ];
 const themes = [
   ['theme-default-dark', 'MindVault Default Dark'],
@@ -29,21 +29,21 @@ const themes = [
 const compare = [
   ['Your files', 'Plain .md and YAML in a folder you own', 'Plain .md and YAML in a folder you own'],
   ['Account', 'None. There is no account system.', 'Optional. Sync and publish are paid add-ons.'],
-  ['Dataview, Tasks, Kanban and kin', 'Built in, reimplemented in Rust', 'Community plugins you install and maintain'],
+  ['Tables, tasks and boards', 'Built in', 'Community plugins you install and maintain'],
   ['Sync', 'Built-in LAN sync between paired devices, or bring your own', 'Paid Obsidian Sync, or bring your own'],
-  ['Mobile apps', 'None shipping. The port is parked.', 'Mature iOS and Android apps'],
-  ['Plugin ecosystem', 'Small. The built-ins cover the popular ones.', 'A very large community ecosystem'],
-  ['Maturity', 'Early, v0.0.x, rough edges, unsigned builds', 'Mature, with signed installers'],
+  ['Mobile apps', 'Not yet available', 'iOS and Android apps'],
+  ['Plugins', 'Growing — the essentials are built in', 'A very large community ecosystem'],
+  ['Maturity', 'New and actively developed', 'Mature and established'],
   ['Source', 'MIT licensed, fully open', 'Closed source'],
 ];
 ---
-<Base title="MindVault, a local-first markdown vault for desktop" description="MindVault is a native, local-first markdown vault for Linux and Windows. Plain .md files, built-in LAN sync, no account, MIT licensed.">
+<Base title="MindVault, a local-first markdown vault for desktop" description="MindVault is a fast desktop app for Markdown notes on Linux and Windows. Your files stay in a folder you own — no account, works offline.">
 
 <div class="desk">
   <div class="wrap hero">
     <div>
       <h1>Your notes, in a folder you own.</h1>
-      <p class="lede">A native desktop app for plain .md files. No account, works offline.</p>
+      <p class="lede">A fast desktop app for your notes — plain Markdown files in a folder you own. No account. Works offline.</p>
       <p class="cta"><a class="btn btn--ink" href="/download/">Install MindVault</a><a class="btn btn--card" href={gh}>Read the source</a></p>
       <p class="hero-facts"><span data-latest-version data-latest-date={latestDate}>{latestTag}</span> for Linux and Windows. MIT licensed. Deleting the app leaves your notes untouched.</p>
     </div>
@@ -56,7 +56,7 @@ const compare = [
         </div>
         <span class="pressed" aria-hidden="true">Yours</span>
       </div>
-      <figcaption>The real app, latest release, demo vault. Drag the divider between the default light and dark themes. Every screenshot was captured from the app. No mockups.</figcaption>
+      <figcaption>MindVault in its light and dark themes. Drag the divider to compare.</figcaption>
     </figure>
   </div>
 </div>
@@ -64,37 +64,37 @@ const compare = [
 <main class="wrap">
   <section id="demo" class="tight">
     <h2>Type markdown. It renders as you write.</h2>
-    <p class="sub">Headings, wikilinks, callouts and checklists, in live preview. This sheet is a small simulation. The screenshots further down are the real app.</p>
+    <p class="sub">Headings, links, callouts and checklists format as you type.</p>
     <div class="stock demo" id="typing-demo" aria-label="Typing demo, markdown source beside its rendering">
       <div class="src"><span id="demo-src"></span><span class="caret" aria-hidden="true"></span></div>
       <div class="out" id="demo-out"></div>
     </div>
     <div class="demo-bar">
       <button class="btn btn--card btn--small" id="demo-replay" type="button">Play it again</button>
-      <p>It plays once, then sits still.</p>
+      
     </div>
   </section>
 
   <section id="features">
-    <h2>What is in it</h2>
-    <p class="sub">The tools people usually add to Obsidian as community plugins are part of the app here, reimplemented in Rust. Existing vault formats open as they are: <code>.canvas</code>, <code>.base</code> and <code>.excalidraw.md</code> included.</p>
+    <h2>Everything built in</h2>
+    <p class="sub">The tools people usually install as plugins — tables, tasks, boards, calendar, graph — are part of MindVault from the start. Your existing Obsidian vault opens as it is.</p>
     <div class="ledger" data-reveal>
       {groups.map(([t, icon, d]) => <article><h3><Icon name={icon} size={19} /> {t}</h3><p>{d}</p></article>)}
     </div>
-    <p class="ledger-note">The long version, with screenshots and limits, is on the <a href="/features/">features page</a>.</p>
-    <p class="ledger-note">Data safety is not a feature row. Atomic saves, recovery snapshots, delete to trash, file-watcher conflict handling, and frontmatter preserved byte for byte.</p>
+    <p class="ledger-note"><a href="/features/">See everything MindVault can do</a></p>
+    <p class="ledger-note">Your notes are protected: automatic recovery copies, deleted notes go to the trash, and edits made in other apps are never silently overwritten.</p>
   </section>
   <section id="todo">
     <div class="feature-row">
       <div class="copy" data-reveal>
-        <h2>A board that is just a file: <code>Board.todo</code></h2>
-        <p>Make a <code>.todo</code> file and it opens as a full-width kanban board in a tab. Drag cards between columns, set labels, priority and due dates, write the description in markdown. Underneath it is plain pretty-printed JSON in your vault, so it diffs, merges, greps and syncs like a note.</p>
-        <p>An empty <code>.todo</code> file is set up for you on open. No plugin, no database, no account. The board is yours the way the notes are.</p>
+        <h2>Plan on a board. Own the file.</h2>
+        <p>Open a board in its own tab and drag cards between columns, with labels, priorities and due dates. The board is a single file in your vault — it syncs and backs up like any note, and stays readable without MindVault.</p>
+        <p>Start a board in seconds. No plugin, no database, no account.</p>
         <p class="cta"><a class="btn btn--card" href="/features/#todo">See the .todo board</a></p>
       </div>
       <figure data-reveal>
         <div class="stock sheet-img"><ThemeCompare name="todo-board" alt="MindVault .todo board, columns of cards with labels, priorities and due dates" caption="A real Board.todo board. Drag the divider between light and dark." /></div>
-        <figcaption>A real <code>Board.todo</code>. Drag the divider between light and dark, or enlarge it.</figcaption>
+        <figcaption>A MindVault board, in light and dark.</figcaption>
       </figure>
     </div>
   </section>
@@ -102,17 +102,17 @@ const compare = [
 
 <section class="board" id="benchmark">
   <div class="wrap">
-    <h2>86 MiB where Obsidian took 331</h2>
-    <p class="sub">Same seeded 238-note vault, same laptop, MindVault v0.0.8 against Obsidian 1.16.2. At 10,000 notes it was 141 MiB against 610, and launch was 1.1 to 1.6 seconds against 1.8 to 7.2. Medians of five runs.</p>
-    <p class="cta"><a class="btn btn--card" href="/benchmark/">Read the measurement</a></p>
-    <p class="bench-caveat">One laptop, synthetic seeded copies, launch timed to CPU-quiet, typing not measured. The caveats travel with the numbers.</p>
+    <h2>Uses about a quarter of the memory</h2>
+    <p class="sub">In our test with 238 notes, MindVault used 86 MB of memory where Obsidian used 331 MB — and opened faster at every vault size we tried, including 10,000 notes.</p>
+    <p class="cta"><a class="btn btn--card" href="/benchmark/">How we measured</a></p>
+    
   </div>
 </section>
 
 <main class="wrap">
   <section id="themes">
-    <h2>90 and more themes, in the app</h2>
-    <p class="sub">Dark, light and glass, with custom accent, radius and glass opacity. Pick one. The sheet below is the real app wearing it.</p>
+    <h2>More than 90 themes</h2>
+    <p class="sub">Dark, light and glass — then make it yours with your own accent colour.</p>
     <div class="groove" role="group" aria-label="Theme preview">
       {themes.map(([id, label], i) => (
         <button  data-theme={id} aria-pressed={i === 0 ? 'true' : 'false'}>{label}</button>
@@ -122,15 +122,15 @@ const compare = [
       <div class="stock sheet-img">
         <img id="theme-img" src={`${IMG}/theme-default-dark.webp`} alt="MindVault in the MindVault Default Dark theme" width="1600" height="1000" loading="lazy" />
       </div>
-      <figcaption id="theme-cap">MindVault Default Dark, the default. Captured from the latest release.</figcaption>
+      <figcaption id="theme-cap">MindVault Default Dark, the default. </figcaption>
     </figure>
   </section>
 
 
 
   <section id="compare">
-    <h2>Against Obsidian, plainly</h2>
-    <p class="sub">MindVault exists because its author wanted Obsidian’s model with the popular plugins built in and nothing phoning home. Obsidian is still the more mature product. If you need mobile apps or a specific community plugin today, use Obsidian.</p>
+    <h2>How MindVault compares</h2>
+    <p class="sub">The familiar vault model, with the popular tools built in and no account. Here is the trade-off.</p>
     <div class="stock tablewrap"><table class="vs-table">
       <thead><tr><th scope="col"><span class="sr-only">Feature</span></th><th scope="col">MindVault</th><th scope="col">Obsidian</th></tr></thead>
       <tbody>
@@ -155,7 +155,7 @@ const compare = [
       ['# Building in public', '<h4>Building in public</h4>'],
       ['Notes on [[MindVault]] and [[Rust]].', '<p>Notes on <span class="wl">MindVault</span> and <span class="wl">Rust</span>.</p>'],
       ['> [!tip] Plain files. No lock-in.', '<div class="callout"><strong>Tip.</strong> Plain files. No lock-in.</div>'],
-      ['- [x] Ship v0.0.8', '<p>☑ Ship v0.0.8</p>'],
+      ['- [x] Ship the release', '<p>☑ Ship v0.0.8</p>'],
       ['- [ ] Write the launch post', '<p>☐ Write the launch post</p>'],
     ];
     const finish = () => { src.textContent = lines.map((l) => l[0]).join('\n');
@@ -197,7 +197,7 @@ const compare = [
       img.closest('.sheet-img').classList.add('is-loading');
       const v = (() => { try { return JSON.parse(localStorage.getItem('mv-img-v') ?? '{}').v ?? ''; } catch { return ''; } })();
       pre.src = `${IMG}/${b.dataset.theme}.webp${v ? `?v=${v}` : ''}`;
-      cap.textContent = `${b.textContent.trim()}. Captured from the latest release.`;
+      cap.textContent = `${b.textContent.trim()}. `;
     }));
   })();
 

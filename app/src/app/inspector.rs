@@ -1349,7 +1349,7 @@ impl NotesApp {
             .child(shell::text(TextStyle::Caption, theme.text_faint, "THIS NOTE"))
             .child(shell::hint(
                 theme,
-                "Details about this note \u{2014} course, date, tags\u{2026} They are saved at the top of the file (YAML frontmatter), so other apps can read them too.",
+                "Details about this note — course, date, tags. Saved in the file, so other apps can read them too.",
             ));
 
         if props.is_empty() && self.prop_add.as_ref().is_none_or(|add| add.note != note) {

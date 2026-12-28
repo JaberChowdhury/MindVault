@@ -160,18 +160,18 @@ impl SettingsTab {
                 "Import an Obsidian vault's configuration and manage named hotkey profiles."
             }
             Self::CorePlugins => {
-                "Turn built-in feature modules on or off. A disabled module's commands, ribbon buttons and panes go away."
+                "Turn built-in tools on or off. Disabled tools disappear cleanly."
             }
             Self::Templates => "Templates folder and periodic (daily/weekly/…) notes.",
             Self::Canvas => "Canvas behaviour: snapping, card names and where new canvases go.",
             Self::Linter => "Format-on-save and per-rule formatting for this vault.",
             Self::Ai => {
-                "Semantic search is local and offline. AI chat is optional, bring-your-own-key, and off until you enable it."
+                "Search by meaning, entirely on your device. AI chat is optional and off until you enable it."
             }
             Self::Plugins => "Sandboxed JavaScript plugins for this vault, capability-gated.",
             Self::Updates => "Version, update source, automatic checks and release notes.",
             Self::Sync => {
-                "Sync this vault with your phone over your local network. Direct and encrypted, no account."
+                "Sync with your other devices over your own Wi-Fi. Direct, encrypted, no account."
             }
             Self::About => "Version, config locations and app information.",
         }
@@ -1458,7 +1458,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         [setting_row(
             theme,
             "Corner curve",
-            "Roundness of every button, card, menu, modal, input, tab and pill. G0 sharp, G1 circular, G2 curvature-continuous squircle (default), G3 smoothest. Applies live.",
+            "How rounded buttons, cards and menus look. Applies immediately.",
             corner_curve_control(app, theme, cx),
         )],
     ));
@@ -1490,7 +1490,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                     theme,
                     "Custom app icon",
                     &if app.settings().custom_icon.is_empty() {
-                        "Use your own launcher/taskbar icon image. On Linux this writes a user desktop entry; on macOS/Windows the icon comes from the app bundle.".to_string()
+                        "Use your own app icon image.".to_string()
                     } else {
                         format!("Current: {}. Linux desktop-entry override; restart may be needed.", app.settings().custom_icon)
                     },
@@ -1525,7 +1525,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                 setting_row(
                     theme,
                     "Window frame style",
-                    "MindVault paints its own titlebar, or the operating system draws the window frame. Applies to new windows and after a restart.",
+                    "Choose MindVault's own window frame or your system's. Applies to new windows.",
                     choice_control(
                         theme,
                         "window-frame-style",
@@ -1541,7 +1541,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         theme,
         "Themes",
         Some(Scope::Global),
-        Some("Bezel, MindVault Default and Coral themes, each in a normal and a glass variant."),
+        Some("MindVault Default, Coral and more — each in normal and glass variants."),
     ));
 
     // 2-column grid: normal | glass
@@ -1603,7 +1603,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                 setting_row(
                     theme,
                     "Show breadcrumb bar",
-                    "The header row above each pane: back/forward arrows, the folder path to the current note, and view controls (Obsidian's view header).",
+                    "The header above each pane: navigation arrows, location and view controls.",
                     toggle_switch(
                         theme,
                         app.settings().show_tab_title_bar,
@@ -2035,7 +2035,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
             theme,
             "User themes",
             Some(Scope::Vault),
-            Some("Theme files (JSON) from this vault and the global themes folder. Edits reload live."),
+            Some("Your own themes, applied as you edit them."),
         ))
         .child(group_card(theme, [group_actions_row(theme, [
             action_button(
@@ -2059,7 +2059,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
         ])]))
         .child(group_footnote(
             theme,
-            "Vault themes shadow global ones of the same name. Files live in .mindvault/themes and the global themes folder.",
+            "Themes in this vault take priority over shared ones.",
         ));
     if app.active_user_theme().is_some() {
         col = col.child(group_card(
@@ -2079,7 +2079,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
     if catalog.themes.is_empty() {
         col = col.child(group_card(theme, [group_text_row(
             theme,
-            "No user themes yet. Install one from a file, or drop a theme JSON into the themes folder.",
+            "No custom themes yet. Install one from a file.",
         )]));
     }
     for user_theme in &catalog.themes {
@@ -2237,7 +2237,7 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             theme,
             "CSS snippets",
             Some(Scope::Vault),
-            Some("Snippet files (.css) from this vault and the global snippets folder. Edits reload live."),
+            Some("Your own style tweaks, applied as you edit them."),
         ))
         .child(group_card(theme, [group_actions_row(theme, [
             action_button(
@@ -2249,7 +2249,7 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
         ])]))
         .child(group_footnote(
             theme,
-            "A documented subset maps onto theme tokens (variables, semantic selectors, radius/font/line-width); unsupported pieces are listed per snippet. Toggles save immediately.",
+            "Style tweaks apply immediately; anything unsupported is listed.",
         ))
         .child(gpui::div().h(px(8.0)));
     if catalog.snippets.is_empty() {
@@ -3201,7 +3201,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                     theme,
                     "Enable MCP server for this vault",
-                    "Let MCP clients (Claude Desktop, Claude Code, other agents) search and read this vault. Off by default; turning it off revokes access immediately.",
+                    "Let AI assistants search and read this vault. Off by default; turning it off revokes access immediately.",
                     toggle_switch(
                         theme,
                         app.settings().mcp_enabled,
@@ -3212,7 +3212,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                     theme,
                     "Allow MCP clients to write",
-                    "Additionally let MCP clients create and update notes (and create the daily note) in this vault. Only applies while the MCP server is enabled above; leave off for read-only access.",
+                    "Also let assistants create and update notes. Leave off for read-only access.",
                     toggle_switch(
                         theme,
                         app.settings().mcp_allow_write,
@@ -3223,7 +3223,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                 theme,
                 "Allow destructive MCP actions",
-                "Additionally let MCP clients delete notes/files (to the OS trash), rename/move notes with link rewriting, delete todo cards, and git-commit. Leave off unless the agent should be able to remove things.",
+                "Also let assistants delete and rename notes. Leave off unless they should be able to remove things.",
                 toggle_switch(
                     theme,
                     app.settings().mcp_allow_destructive,
@@ -3234,7 +3234,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                 theme,
                 "Allow MCP admin control",
-                "Full app control: write any setting (theme, editor, plugins, zoom\u{2026}), execute any app command in this window, and check for updates. MCP capability toggles themselves can never be changed over MCP.",
+                "Full control: change settings and run app commands. These permissions themselves can never be changed by an assistant.",
                 toggle_switch(
                     theme,
                     app.settings().mcp_allow_admin,
@@ -3245,7 +3245,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                 theme,
                 "MCP activity log",
-                "Live structured log of every MCP tool call for this vault \u{2014} time, tool, client, duration, status, arguments and result.",
+                "A live record of every assistant action in this vault.",
                 action_button(
                     theme,
                     "mcp-view-log",
@@ -3351,7 +3351,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                     theme,
                     "Show search context",
-                    "Show matching lines under each result in the search panel (Ctrl+Shift+F). Operators like path:, tag: and /regex/ work too.",
+                    "Show the matching line under each search result.",
                     toggle_switch(
                         theme,
                         app.settings().search_show_context,
@@ -3381,7 +3381,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                     theme,
                     "Related notes (on-device)",
-                    "Show a Related tab with notes that share vocabulary with the open note. Fully offline \u{2014} nothing leaves this machine.",
+                    "Show notes related to the one you are reading. Works entirely offline.",
                     toggle_switch(
                         theme,
                         app.settings().local_ai_enabled,
@@ -3400,7 +3400,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                     theme,
                     "Explorer mode",
-                    "Tree is the classic nested file tree. Navigator shows the folder tree above the selected folder's notes with previews. Per vault (default Tree); the Toggle navigator explorer command changes the same setting.",
+                    "Choose how your files are listed: a classic tree, or folders with note previews.",
                     explorer_mode_picker(app, theme, cx),
                 ),
                 setting_row(
@@ -3529,7 +3529,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                     theme,
                     "Preview after publish",
-                    "Serve the published folder on 127.0.0.1 and open it in the browser right after publishing.",
+                    "Preview your published site in the browser right away.",
                     toggle_switch(
                         theme,
                         app.settings().publish_open_preview,
@@ -3548,7 +3548,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                     theme,
                     "Notify when startup is slow",
-                    "Report how long startup took when it passes a few seconds, so a slow vault or disk is visible.",
+                    "Let you know if startup is unusually slow.",
                     toggle_switch(
                         theme,
                         app.settings().notify_slow_startup,
@@ -3559,7 +3559,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 setting_row(
                     theme,
                     "Check for updates automatically",
-                    "Check GitHub Releases on startup and every 6 hours. Nothing downloads or installs without your click.",
+                    "Check for updates automatically. Nothing installs without your click.",
                     toggle_switch(
                         theme,
                         app.settings().auto_update_check,
@@ -3618,7 +3618,7 @@ fn git_settings_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 setting_row(
                     theme,
                     "Enable Git integration",
-                    "Show git status colors in the explorer, the Git panel (stage, commit, pull, push, branches) and version history.",
+                    "Show version history and changed files in colour.",
                     toggle_switch(
                         theme,
                         git_enabled,
@@ -3629,7 +3629,7 @@ fn git_settings_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 setting_row(
                     theme,
                     "Git auto-commit (this vault)",
-                    "Commit this vault automatically, on save or on a timer. Never pushes, and pauses during conflicts.",
+                    "Save a version automatically as you work.",
                     auto_commit_mode_control(app, theme, cx),
                 ),
                 setting_row(
@@ -3649,13 +3649,13 @@ fn git_settings_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 setting_row(
                     theme,
                     "Git sync (this vault)",
-                    "On a timer: commit, pull, then push (never forced). Conflicts pause sync and ask you what to keep.",
+                    "Keep this vault in step with its remote copy automatically.",
                     sync_git_control(app, theme, cx),
                 ),
                 setting_row(
                     theme,
                     "Remote sync — WebDAV / S3 (this vault)",
-                    "Sync this vault to a WebDAV server or S3 bucket, with a preview first. Secrets live only in the OS keychain.",
+                    "Back up this vault to your own server or storage, with a preview first.",
                     action_button(
                         theme,
                         "open-sync-dialog",
@@ -4026,7 +4026,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Properties in document",
-                    "Frontmatter at the top of the document: as a property list, as raw YAML source, or hidden. The Properties pane edits them either way.",
+                    "Note details at the top of the document: as a list, as text, or hidden.",
                     choice_control(
                         theme,
                         "properties-in-document",
@@ -4094,7 +4094,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Render math",
-                    "Typeset $inline$ and $$block$$ LaTeX. Off shows the TeX source instead.",
+                    "Render maths beautifully. Off shows the source instead.",
                     toggle_switch(
                         theme,
                         app.render_math(),
