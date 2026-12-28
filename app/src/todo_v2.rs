@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use crate::todo_format::{Priority, SavedView, TodoBoard, TodoCard};
+use crate::todo_format::{CardComment, Priority, SavedView, Subtask, TodoBoard, TodoCard};
 
 /// Combined checklist + subtask progress `(done, total)`.
 pub fn card_progress(card: &TodoCard) -> Option<(usize, usize)> {
@@ -35,8 +35,9 @@ pub fn initials(name: &str) -> String {
     }
 }
 
-/// Filter predicate: free text (title/desc/labels/assignee),
-/// label, due window relative to `today` (YYYY-MM-DD).
+/// Filter predicate: free text (title/desc/labels/assignee/
+/// subtasks/note_link/comments), label, due window relative to
+/// `today` (YYYY-MM-DD).
 pub fn card_matches(
     card: &TodoCard,
     query: &str,
@@ -85,6 +86,21 @@ pub fn card_matches(
             .assignee
             .as_deref()
             .is_some_and(|a| a.to_ascii_lowercase().contains(&q))
+        || card
+            .subtasks
+            .iter()
+            .any(|sub| sub.title.to_ascii_lowercase().contains(&q))
+        || card
+            .note_link
+            .as_deref()
+            .is_some_and(|link| link.to_ascii_lowercase().contains(&q))
+        || card.comments.iter().any(|comment| {
+            comment.text.to_ascii_lowercase().contains(&q)
+                || comment
+                    .author
+                    .as_deref()
+                    .is_some_and(|a| a.to_ascii_lowercase().contains(&q))
+        })
 }
 
 pub fn view_matches(card: &TodoCard, view: &SavedView, today: &str) -> bool {
@@ -421,7 +437,15 @@ pub fn template_board(name: &str, title: &str, now: &str) -> TodoBoard {
 }
 
 /// Import Trello board JSON export (lists + cards + labels +
-/// due + members best-effort).
+/// due + members + checklists + comments, best-effort).
+///
+/// Checklists become structured subtasks (`complete` items are
+/// done; the checklist's name is kept in the subtask's `extra`
+/// map as `checklist`). Comments come from `commentCard` actions
+/// (author from `memberCreator`, stamp from `date`, oldest
+/// first); exports that embed `checklists`/`comments` on the
+/// card itself are honoured too. Checklists/comments belonging
+/// to closed or unknown cards are dropped with their card.
 pub fn import_trello(json: &str, now: &str) -> Result<TodoBoard, String> {
     let value: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("Trello import: invalid JSON: {e}"))?;
@@ -453,6 +477,9 @@ pub fn import_trello(json: &str, now: &str) -> Result<TodoBoard, String> {
             ))
         })
         .collect();
+    // Trello card id -> new card id, for attaching the top-level
+    // `checklists` / `actions` that reference cards by id.
+    let mut card_ids = std::collections::HashMap::new();
     for card in value["cards"].as_array().cloned().unwrap_or_default() {
         if card["closed"].as_bool() == Some(true) {
             continue;
@@ -468,6 +495,33 @@ pub fn import_trello(json: &str, now: &str) -> Result<TodoBoard, String> {
         else {
             continue;
         };
+        if let Some(trello_id) = card["id"].as_str() {
+            card_ids.insert(trello_id.to_string(), id.clone());
+        }
+        // Embedded checklists/comments (non-standard exports).
+        let embedded_subtasks =
+            trello_checklists(card["checklists"].as_array().map_or(&[], Vec::as_slice));
+        let embedded_comments: Vec<CardComment> = card["comments"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|comment| {
+                let text = comment["text"]
+                    .as_str()
+                    .or_else(|| comment["data"]["text"].as_str())?
+                    .trim();
+                (!text.is_empty()).then(|| CardComment {
+                    author: comment["author"]
+                        .as_str()
+                        .or_else(|| comment["memberCreator"]["fullName"].as_str())
+                        .map(str::to_string),
+                    text: text.to_string(),
+                    created: comment["date"].as_str().map(str::to_string),
+                    extra: Default::default(),
+                })
+            })
+            .collect();
         board.update_card(&id, now, |copy| {
             copy.description = card["desc"].as_str().unwrap_or("").to_string();
             copy.due = card["due"].as_str().map(|d| d.chars().take(10).collect());
@@ -489,26 +543,152 @@ pub fn import_trello(json: &str, now: &str) -> Result<TodoBoard, String> {
                 .and_then(|m| m.as_str())
                 .and_then(|id| members.get(id).cloned())
                 .filter(|n| !n.is_empty());
+            copy.subtasks = embedded_subtasks;
+            copy.comments = embedded_comments;
             if card["dueComplete"].as_bool() == Some(true) {
                 copy.completed = Some(now.to_string());
             }
         });
     }
+    // Top-level checklists, grouped by card, in `pos` order.
+    let mut checklists = value["checklists"].as_array().cloned().unwrap_or_default();
+    checklists.sort_by(|a, b| {
+        a["pos"]
+            .as_f64()
+            .unwrap_or(f64::MAX)
+            .partial_cmp(&b["pos"].as_f64().unwrap_or(f64::MAX))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for checklist in &checklists {
+        let Some(card_id) = checklist["idCard"]
+            .as_str()
+            .and_then(|id| card_ids.get(id))
+            .cloned()
+        else {
+            continue;
+        };
+        let subtasks = trello_checklists(std::slice::from_ref(checklist));
+        if let Some(card) = board.card_mut(&card_id) {
+            card.subtasks.extend(subtasks);
+        }
+    }
+    // Comments: `commentCard` actions, oldest first (exports list
+    // actions newest-first, so sort by date; undated keep order).
+    let mut actions: Vec<&serde_json::Value> = value["actions"]
+        .as_array()
+        .map(|actions| {
+            actions
+                .iter()
+                .filter(|a| a["type"].as_str() == Some("commentCard"))
+                .collect()
+        })
+        .unwrap_or_default();
+    actions.sort_by(|a, b| {
+        a["date"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["date"].as_str().unwrap_or(""))
+    });
+    for action in actions {
+        let text = action["data"]["text"].as_str().unwrap_or("").trim();
+        if text.is_empty() {
+            continue;
+        }
+        let Some(card_id) = action["data"]["card"]["id"]
+            .as_str()
+            .and_then(|id| card_ids.get(id))
+            .cloned()
+        else {
+            continue;
+        };
+        let author = action["memberCreator"]["fullName"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .or_else(|| action["memberCreator"]["username"].as_str())
+            .map(str::to_string);
+        if let Some(card) = board.card_mut(&card_id) {
+            card.comments.push(CardComment {
+                author,
+                text: text.to_string(),
+                created: action["date"].as_str().map(str::to_string),
+                extra: Default::default(),
+            });
+        }
+    }
     Ok(board)
+}
+
+/// Trello checklists -> subtasks, checklists and items in `pos`
+/// order; the checklist name rides in each subtask's `extra`.
+fn trello_checklists(checklists: &[serde_json::Value]) -> Vec<Subtask> {
+    let mut lists: Vec<&serde_json::Value> = checklists.iter().collect();
+    lists.sort_by(|a, b| {
+        a["pos"]
+            .as_f64()
+            .unwrap_or(f64::MAX)
+            .partial_cmp(&b["pos"].as_f64().unwrap_or(f64::MAX))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut subtasks = Vec::new();
+    for checklist in lists {
+        let name = checklist["name"].as_str().unwrap_or("").trim();
+        let mut items: Vec<&serde_json::Value> = checklist["checkItems"]
+            .as_array()
+            .map(|items| items.iter().collect())
+            .unwrap_or_default();
+        items.sort_by(|a, b| {
+            a["pos"]
+                .as_f64()
+                .unwrap_or(f64::MAX)
+                .partial_cmp(&b["pos"].as_f64().unwrap_or(f64::MAX))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for item in items {
+            let item_title = item["name"].as_str().unwrap_or("").trim();
+            if item_title.is_empty() {
+                continue;
+            }
+            let mut extra = serde_json::Map::new();
+            if !name.is_empty() {
+                extra.insert(
+                    "checklist".into(),
+                    serde_json::Value::String(name.to_string()),
+                );
+            }
+            subtasks.push(Subtask {
+                title: item_title.to_string(),
+                done: item["state"].as_str() == Some("complete"),
+                extra,
+            });
+        }
+    }
+    subtasks
 }
 
 /// Import Obsidian Kanban plugin markdown: `## Column` headings,
 /// `- [ ] card` / `- [x] done` items, `@{date}` / `#label` tokens.
+/// Items indented under a card (≥2 spaces or a tab) become that
+/// card's subtasks; other indented lines append to its
+/// description. An indented item with no card above it in the
+/// column still becomes a card, so nothing is dropped.
 pub fn import_obsidian_kanban(markdown: &str, title: &str, now: &str) -> Result<TodoBoard, String> {
     let mut board = TodoBoard::new(title);
     board.columns.clear();
     let mut current: Option<String> = None;
+    let mut last_card: Option<String> = None;
     for line in markdown.lines() {
         let line = line.trim_end();
+        if line.trim_start().starts_with("%%") {
+            // Kanban settings block: not board content.
+            current = None;
+            last_card = None;
+            continue;
+        }
         if let Some(heading) = line.strip_prefix("## ") {
             let heading = heading
                 .trim()
                 .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
+            last_card = None;
             if heading.eq_ignore_ascii_case("archive") {
                 current = None;
                 continue;
@@ -520,55 +700,87 @@ pub fn import_obsidian_kanban(markdown: &str, title: &str, now: &str) -> Result<
                 column.done = done;
             }
             current = Some(id);
-        } else if let Some(column_id) = &current {
-            let item = line.trim_start();
-            let (done, rest) = if let Some(rest) = item
-                .strip_prefix("- [x] ")
-                .or_else(|| item.strip_prefix("- [X] "))
-            {
-                (true, rest)
-            } else if let Some(rest) = item.strip_prefix("- [ ] ") {
-                (false, rest)
-            } else if let Some(rest) = item.strip_prefix("- ") {
-                (false, rest)
-            } else {
-                continue;
-            };
-            let mut title = rest.trim().to_string();
-            let mut due = None;
-            if let Some(at) = title.find("@{")
-                && let Some(end) = title[at..].find('}')
-            {
-                due = Some(title[at + 2..at + end].to_string());
-                title.replace_range(at..at + end + 1, "");
-            }
-            let mut labels = Vec::new();
-            title = title
-                .split_whitespace()
-                .filter(|word| {
-                    if let Some(label) = word.strip_prefix('#')
-                        && !label.is_empty()
-                    {
-                        labels.push(label.to_string());
-                        false
-                    } else {
-                        true
+            continue;
+        }
+        let Some(column_id) = current.clone() else {
+            continue;
+        };
+        let indent: usize = line
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .map(|c| if c == '\t' { 4 } else { 1 })
+            .sum();
+        let item = line.trim_start();
+        let parsed = item
+            .strip_prefix("- [x] ")
+            .or_else(|| item.strip_prefix("- [X] "))
+            .map(|rest| (true, rest))
+            .or_else(|| item.strip_prefix("- [ ] ").map(|rest| (false, rest)))
+            .or_else(|| item.strip_prefix("- ").map(|rest| (false, rest)));
+        if indent >= 2
+            && let Some(card_id) = &last_card
+        {
+            match parsed {
+                Some((done, rest)) if !rest.trim().is_empty() => {
+                    if let Some(card) = board.card_mut(card_id) {
+                        card.subtasks.push(Subtask {
+                            title: rest.trim().to_string(),
+                            done,
+                            extra: Default::default(),
+                        });
                     }
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            if title.is_empty() {
-                continue;
-            }
-            if let Some(id) = board.add_card(column_id, title, now) {
-                board.update_card(&id, now, |copy| {
-                    copy.due = due;
-                    copy.labels = labels;
-                    if done {
-                        copy.completed = Some(now.to_string());
+                }
+                Some(_) => {}
+                None if !item.is_empty() => {
+                    if let Some(card) = board.card_mut(card_id) {
+                        if !card.description.is_empty() {
+                            card.description.push('\n');
+                        }
+                        card.description.push_str(item);
                     }
-                });
+                }
+                None => {}
             }
+            continue;
+        }
+        let Some((done, rest)) = parsed else {
+            continue;
+        };
+        let mut title = rest.trim().to_string();
+        let mut due = None;
+        if let Some(at) = title.find("@{")
+            && let Some(end) = title[at..].find('}')
+        {
+            due = Some(title[at + 2..at + end].to_string());
+            title.replace_range(at..at + end + 1, "");
+        }
+        let mut labels = Vec::new();
+        title = title
+            .split_whitespace()
+            .filter(|word| {
+                if let Some(label) = word.strip_prefix('#')
+                    && !label.is_empty()
+                {
+                    labels.push(label.to_string());
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        if title.is_empty() {
+            continue;
+        }
+        if let Some(id) = board.add_card(&column_id, title, now) {
+            board.update_card(&id, now, |copy| {
+                copy.due = due;
+                copy.labels = labels;
+                if done {
+                    copy.completed = Some(now.to_string());
+                }
+            });
+            last_card = Some(id);
         }
     }
     if board.columns.is_empty() {
@@ -592,6 +804,19 @@ pub fn card_to_note(card: &TodoCard, board_title: &str) -> String {
                 if sub.done { "x" } else { " " },
                 sub.title
             ));
+        }
+        out.push('\n');
+    }
+    if !card.comments.is_empty() {
+        out.push_str("## Comments\n\n");
+        for comment in &card.comments {
+            let who = comment.author.as_deref().unwrap_or("unknown");
+            let when = comment
+                .created
+                .as_deref()
+                .map(|date| format!(" ({date})"))
+                .unwrap_or_default();
+            out.push_str(&format!("- **{who}**{when}: {}\n", comment.text));
         }
         out.push('\n');
     }
@@ -750,6 +975,152 @@ mod tests {
         assert_eq!(board.columns.len(), 2);
         assert_eq!(board.cards[0].title, "Write docs");
         assert!(board.columns[1].done);
+    }
+
+    #[test]
+    fn search_matches_assignee_subtasks_note_link_comments() {
+        let (mut board, _, id) = board_with_card();
+        board.update_card(&id, NOW, |c| {
+            c.assignee = Some("Priya Nair".into());
+            c.subtasks = vec![Subtask {
+                title: "Book the venue".into(),
+                done: false,
+                extra: Default::default(),
+            }];
+            c.note_link = Some("Projects/Launch Plan".into());
+            c.comments = vec![CardComment {
+                author: Some("Sam Ortiz".into()),
+                text: "Budget approved".into(),
+                created: None,
+                extra: Default::default(),
+            }];
+        });
+        let card = board.card(&id).unwrap();
+        for query in ["priya", "venue", "launch plan", "budget", "ortiz"] {
+            assert!(
+                card_matches(card, query, None, None, "2026-12-27"),
+                "{query}"
+            );
+        }
+        assert!(!card_matches(card, "nonexistent", None, None, "2026-12-27"));
+        // Vault-index text carries the same fields.
+        let text = board.search_text();
+        for needle in [
+            "Priya Nair",
+            "Book the venue",
+            "Projects/Launch Plan",
+            "Budget approved",
+            "Sam Ortiz",
+        ] {
+            assert!(text.contains(needle), "{text} missing {needle}");
+        }
+    }
+
+    #[test]
+    fn trello_checklists_and_comments_import() {
+        // Shape of a real Trello board export: checklists and
+        // commentCard actions are top-level, actions newest-first.
+        let trello = r#"{
+          "name": "Launch",
+          "lists": [{"id": "l1", "name": "Todo"}, {"id": "l2", "name": "Old", "closed": true}],
+          "members": [{"id": "m1", "fullName": "Priya Nair"}],
+          "cards": [
+            {"id": "c1", "idList": "l1", "name": "Ship", "desc": "d", "idMembers": ["m1"]},
+            {"id": "c2", "idList": "l1", "name": "Gone", "closed": true}
+          ],
+          "checklists": [
+            {"id": "k2", "idCard": "c1", "name": "QA", "pos": 200, "checkItems": [
+              {"name": "Smoke test", "state": "incomplete", "pos": 2},
+              {"name": "Unit tests", "state": "complete", "pos": 1}]},
+            {"id": "k1", "idCard": "c1", "name": "Prep", "pos": 100, "checkItems": [
+              {"name": "Tag release", "state": "complete", "pos": 1},
+              {"name": "", "state": "incomplete", "pos": 2}]},
+            {"id": "k3", "idCard": "c2", "name": "Nope", "pos": 1, "checkItems": [
+              {"name": "Dropped with closed card", "state": "incomplete", "pos": 1}]}
+          ],
+          "actions": [
+            {"type": "commentCard", "date": "2026-12-02T09:00:00.000Z",
+             "memberCreator": {"fullName": "Sam Ortiz", "username": "sam"},
+             "data": {"text": "Second comment", "card": {"id": "c1"}}},
+            {"type": "updateCard", "date": "2026-12-01T10:00:00.000Z",
+             "data": {"card": {"id": "c1"}}},
+            {"type": "commentCard", "date": "2026-12-01T09:00:00.000Z",
+             "memberCreator": {"username": "priya"},
+             "data": {"text": "First comment", "card": {"id": "c1"}}},
+            {"type": "commentCard", "date": "2026-12-03T09:00:00.000Z",
+             "memberCreator": {"fullName": "Sam Ortiz"},
+             "data": {"text": "On closed card", "card": {"id": "c2"}}}
+          ]
+        }"#;
+        let board = import_trello(trello, NOW).unwrap();
+        assert_eq!(board.cards.len(), 1);
+        let card = &board.cards[0];
+        // Checklist pos order, then item pos order; empty dropped.
+        let subtasks: Vec<(&str, bool)> = card
+            .subtasks
+            .iter()
+            .map(|sub| (sub.title.as_str(), sub.done))
+            .collect();
+        assert_eq!(
+            subtasks,
+            [
+                ("Tag release", true),
+                ("Unit tests", true),
+                ("Smoke test", false)
+            ]
+        );
+        assert_eq!(card.subtasks[0].extra["checklist"].as_str(), Some("Prep"));
+        assert_eq!(card_progress(card), Some((2, 3)));
+        // Comments oldest first, author/date preserved, closed-card
+        // and non-comment actions excluded.
+        assert_eq!(card.comments.len(), 2);
+        assert_eq!(card.comments[0].text, "First comment");
+        assert_eq!(card.comments[0].author.as_deref(), Some("priya"));
+        assert_eq!(card.comments[1].author.as_deref(), Some("Sam Ortiz"));
+        assert_eq!(
+            card.comments[1].created.as_deref(),
+            Some("2026-12-02T09:00:00.000Z")
+        );
+        // Preserved through save/load and findable by search.
+        let parsed = crate::todo_format::TodoBoard::parse(&board.to_bytes()).unwrap();
+        assert_eq!(parsed.cards[0].comments, card.comments);
+        assert_eq!(parsed.cards[0].subtasks, card.subtasks);
+        assert!(card_matches(
+            card,
+            "second comment",
+            None,
+            None,
+            "2026-12-27"
+        ));
+        assert!(card_to_note(card, "Launch").contains("## Comments"));
+        assert!(board.to_markdown().contains("Comment by Sam Ortiz"));
+        assert!(board.to_markdown().contains("  - [x] Tag release"));
+    }
+
+    #[test]
+    fn obsidian_indented_items_become_subtasks() {
+        let md = "---\nkanban-plugin: basic\n---\n\n## Todo\n\n- [ ] Write docs @{2026-12-30} #docs\n\t- [x] Outline\n  - [ ] Draft\n    - plain nested\n  A description line\n- [ ] Second\n  - [ ] Sub of second\n\n## Archive\n\n- [x] Old\n  - [ ] Archived sub\n\n%% kanban:settings\n```\n{\"kanban-plugin\":\"basic\"}\n```\n%%\n";
+        let board = import_obsidian_kanban(md, "K", NOW).unwrap();
+        assert_eq!(board.columns.len(), 1);
+        assert_eq!(board.cards.len(), 2);
+        let first = &board.cards[0];
+        assert_eq!(first.title, "Write docs");
+        let subtasks: Vec<(&str, bool)> = first
+            .subtasks
+            .iter()
+            .map(|sub| (sub.title.as_str(), sub.done))
+            .collect();
+        assert_eq!(
+            subtasks,
+            [("Outline", true), ("Draft", false), ("plain nested", false)]
+        );
+        assert_eq!(first.description, "A description line");
+        assert_eq!(board.cards[1].subtasks.len(), 1);
+        assert_eq!(board.cards[1].subtasks[0].title, "Sub of second");
+        // Indented item before any card is kept as a card.
+        let board = import_obsidian_kanban("## Todo\n\n  - [ ] Orphan\n", "K", NOW).unwrap();
+        assert_eq!(board.cards.len(), 1);
+        assert_eq!(board.cards[0].title, "Orphan");
     }
 
     #[test]

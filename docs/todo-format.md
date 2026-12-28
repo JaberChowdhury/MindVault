@@ -154,6 +154,7 @@ and diffs stay minimal.
 | `timer_started` | string? | omitted | RFC 3339 start stamp while a timer is running; absent = timer stopped. |
 | `start_date` | string? | omitted | `YYYY-MM-DD`; timeline start (`due` is the end). |
 | `note_link` | string? | omitted | Linked note: vault-relative path or wikilink target. |
+| `comments` | CardComment[] | `[]` (omitted) | Card comments, oldest first (e.g. from Trello import). |
 
 ### Sub-objects
 
@@ -164,12 +165,16 @@ and diffs stay minimal.
 | `title` | string | `""` | |
 | `done` | bool | `false` (omitted) | |
 
+`CardComment` (inside a card): `author` (string?, omitted),
+`text` (string), `created` (RFC 3339 string?, omitted). Unknown
+keys round-trip.
+
 `SavedView` (inside `saved_views`): a named filter + grouping preset.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `name` | string | `""` | Preset label. |
-| `query` | string | `""` (omitted) | Free text matched against title, description, labels and assignee (case-insensitive substring). |
+| `query` | string | `""` (omitted) | Free text matched against title, description, labels, assignee, subtask titles, `note_link` and comments (author + text), case-insensitive substring. |
 | `label` | string? | omitted | Exact label match, case-insensitive. |
 | `due_filter` | string? | omitted | `overdue` \| `today` \| `week` (today through today+7, inclusive) \| `none` (no due date). `overdue` excludes completed cards. An unknown value applies no due filtering and is preserved verbatim. |
 | `swimlane` | string? | omitted | Grouping: `label` (first label; `#name`, catch-all `No label` last) \| `priority` (Urgent → Low, none last) \| `assignee` (catch-all `Unassigned` last). Unknown values group by label and are preserved verbatim. |
@@ -292,17 +297,26 @@ carried over (no silent partial claims).
   names, and the **first** member as `assignee` (resolved through
   the export's `members` full names). `dueComplete` stamps
   `completed` with the import time — Trello does not export the
-  original completion time, so it is not invented. Attachments,
-  checklists, comments, custom fields and covers are not imported.
+  original completion time, so it is not invented. Checklists
+  become structured subtasks (`complete` items are done, `pos`
+  order kept, the checklist name kept in each subtask's
+  `checklist` extra key); `commentCard` actions become card
+  `comments` (author from `memberCreator`, stamp from `date`,
+  oldest first). Checklists/comments of closed cards are dropped
+  with their card. Attachments, custom fields and covers are not
+  imported.
 - **Obsidian Kanban markdown** (`import_obsidian_kanban`): `## `
   headings become columns (a trailing card-count number is stripped;
   a heading containing "done"/"complete" becomes a `done` column;
   the `Archive` section is skipped). `- [ ]`, `- [x]` and plain
   `- ` items become cards (checked items stamp `completed` with the
   import time); an `@{YYYY-MM-DD}` token becomes `due` and `#label`
-  tokens become labels, both removed from the title. The import is
-  flat: indented items are cards too, not subtasks, and description
-  text under a card is not carried over. No `## ` columns is an
+  tokens become labels, both removed from the title. Items
+  indented under a card (≥2 spaces or a tab) become its subtasks
+  (`- [x]` = done, deeper nesting flattens); other indented lines
+  append to the card's description. An indented item with no card
+  above it in the column still becomes a card. The
+  `%% kanban:settings` block is ignored. No `## ` columns is an
   error. Invalid JSON / column-less input errors name the importer
   (`Trello import: …`, `Obsidian Kanban import: …`) and produce no
   board.
@@ -355,14 +369,14 @@ imports through the same parser, with the same preservation rules.
 ## Search indexing
 
 `TodoBoard::search_text()` returns the board title, column titles, and
-every card's title, description and labels as flat text for the vault
-index, so board contents are findable like note text. (The in-board
-filter additionally matches `assignee`; the vault index does not yet
-include assignee, subtask or `note_link` text — that is a known gap,
-not a format limit.) Markdown export likewise carries title,
-priority, due, labels, description checklist progress and the
-description; v2 fields other than subtasks (which convert-to-note
-includes) are not in the markdown export yet — the JSON export is
+every card's title, description, labels, assignee, subtask titles,
+`note_link` and comments (author + text) as flat text for the vault
+index, so board contents are findable like note text; the in-board
+filter matches the same card fields. Markdown export carries title,
+priority, due, labels, description checklist progress, the
+description, subtasks (indented checklist items, so an Obsidian
+Kanban re-import reads them back as subtasks) and comments; other
+v2 fields are not in the markdown export yet — the JSON export is
 the lossless one.
 
 ## CLI
