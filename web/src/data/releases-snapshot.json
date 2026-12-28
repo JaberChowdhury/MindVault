@@ -1,6 +1,59 @@
 {
-  "fetched_at": "2026-12-27T10:32:29.348Z",
+  "fetched_at": "2026-12-28T17:35:17.807Z",
   "releases": [
+    {
+      "tag_name": "v0.0.12",
+      "name": "v0.0.12",
+      "body": "<!-- mindvault-changelog -->\n## What's new in v0.0.12\n\nAll changes since v0.0.11 (14 commits).\n\n### ✨ Features\n\n- **web:** Coral 404 page (`a0ad940`)\n- **pdf:** AES-256 R6 password lock in export Security tab (`c7735f7`)\n- **pdf:** clear florilegium tab — single toggle, preset cards with previews (`8d9b639`)\n\n### 🐛 Bug fixes\n\n- **florilegium:** fern pinnae and compound leaflets sized like upstream (`0013814`)\n- **pdf:** no grey bars from indented blank lines (`2074863`)\n- **pdf:** diagram labels never vanish, page numbers get a safe band (`a358141`)\n- **web:** hero card below screenshot, smaller divider handle (`d5c2de6`)\n- **web:** cut Vercel usage — main-only deploys, cache headers, no prefetch (`bc2cc66`)\n- **pdf:** release export memory peak back to the OS (`4b401fa`)\n- **web:** ignoredBuildStep is project setting, not vercel.json (`af7d811`)\n\n### ♻️ Refactors\n\n- **theme:** rename default family to MindVault Default (`027dce2`)\n\n### 🧹 Chores\n\n- **release:** update.json for v0.0.11 (`33e032c`)\n- **web:** releases snapshot for v0.0.11 (`9b975ee`)\n- **release:** v0.0.12 (`3cb7773`)\n\n### Contributors\n\ngithub-actions[bot], muse\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.11...v0.0.12\n<!-- /mindvault-changelog -->\n\n",
+      "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.12",
+      "published_at": "2026-12-28T17:34:54Z",
+      "prerelease": false,
+      "draft": false,
+      "assets": [
+        {
+          "name": "mindvault-v0.0.12-linux-x86_64.AppImage",
+          "size": 57281016,
+          "download_count": 0,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.AppImage"
+        },
+        {
+          "name": "mindvault-v0.0.12-linux-x86_64.deb",
+          "size": 47367762,
+          "download_count": 0,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.deb"
+        },
+        {
+          "name": "mindvault-v0.0.12-linux-x86_64.rpm",
+          "size": 47382475,
+          "download_count": 0,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.rpm"
+        },
+        {
+          "name": "mindvault-v0.0.12-linux-x86_64.tar.gz",
+          "size": 61589313,
+          "download_count": 0,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.tar.gz"
+        },
+        {
+          "name": "mindvault-v0.0.12-windows-x86_64-setup.exe",
+          "size": 40313091,
+          "download_count": 0,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-windows-x86_64-setup.exe"
+        },
+        {
+          "name": "mindvault-v0.0.12-windows-x86_64.zip",
+          "size": 56712981,
+          "download_count": 0,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-windows-x86_64.zip"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 624,
+          "download_count": 0,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/SHA256SUMS"
+        }
+      ]
+    },
     {
       "tag_name": "v0.0.11",
       "name": "v0.0.11",
@@ -13,43 +66,43 @@
         {
           "name": "mindvault-v0.0.11-linux-x86_64.AppImage",
           "size": 57211384,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.AppImage"
         },
         {
           "name": "mindvault-v0.0.11-linux-x86_64.deb",
           "size": 47325710,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.deb"
         },
         {
           "name": "mindvault-v0.0.11-linux-x86_64.rpm",
           "size": 47339335,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.rpm"
         },
         {
           "name": "mindvault-v0.0.11-linux-x86_64.tar.gz",
           "size": 61543952,
-          "download_count": 0,
+          "download_count": 2,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.tar.gz"
         },
         {
           "name": "mindvault-v0.0.11-windows-x86_64-setup.exe",
           "size": 40291995,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-windows-x86_64-setup.exe"
         },
         {
           "name": "mindvault-v0.0.11-windows-x86_64.zip",
           "size": 56677417,
-          "download_count": 0,
+          "download_count": 2,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-windows-x86_64.zip"
         },
         {
           "name": "SHA256SUMS",
           "size": 624,
-          "download_count": 0,
+          "download_count": 3,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/SHA256SUMS"
         }
       ]
