@@ -334,6 +334,22 @@ impl Default for PageNumberSettings {
 }
 
 impl PageNumberSettings {
+    /// Reserve a safe band for the number: body margin on its side is at
+    /// least 20mm, so flowing text can never run under it (the number sits
+    /// 28pt from the edge, inside that band).
+    pub fn safe_margins_mm(&self, top_mm: f32, bottom_mm: f32) -> (f32, f32) {
+        if !self.enabled {
+            return (top_mm, bottom_mm);
+        }
+        match self.position {
+            PageNumPosition::BottomLeft
+            | PageNumPosition::BottomCenter
+            | PageNumPosition::BottomRight => (top_mm, bottom_mm.max(20.0)),
+            PageNumPosition::TopLeft | PageNumPosition::TopCenter | PageNumPosition::TopRight => {
+                (top_mm.max(20.0), bottom_mm)
+            }
+        }
+    }
     pub fn encode(&self) -> String {
         format!(
             "{}|{}|{}|{}|{}|{:.1}|{}",
@@ -1038,7 +1054,7 @@ fn page_number_ops(
     let text = pn.format.render(number, last);
     let (r, g, b) = parse_hex(&pn.color_hex);
     let w = MarkFont::Helvetica.text_width(&text, pn.size_pt);
-    let margin = 36.0;
+    let margin = 28.0;
     let x = match pn.position {
         PageNumPosition::BottomLeft | PageNumPosition::TopLeft => margin,
         PageNumPosition::BottomCenter | PageNumPosition::TopCenter => (page_w - w) / 2.0,

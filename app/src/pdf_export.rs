@@ -1082,6 +1082,73 @@ fn copy_pdf_object(
 /// Convert one mermaid SVG to PDF form content + resources transplanted
 /// into `dst`, returning (content, resources, width_pt, height_pt).
 pub(crate) fn convert_svg(svg: &str, font: &str, mono_font: &str) -> Option<(Vec<u8>, f32, f32)> {
+    let first = convert_svg_inner(svg, font, mono_font)?;
+    // A diagram whose labels vanished (a named face the converter cannot
+    // embed — variable/collection system fonts on Windows do this) retries
+    // in the bundled Geist faces, which always embed. Shapes alone are
+    // never shipped when the SVG had text.
+    if svg.contains("<text") && !pdf_has_text(&first.0) {
+        let retry = normalize_svg_fonts(svg);
+        if let Some(converted) = convert_svg_inner(&retry, "Geist", "Geist Mono")
+            && pdf_has_text(&converted.0)
+        {
+            return Some(converted);
+        }
+    }
+    Some(first)
+}
+
+/// Whether a converted diagram PDF actually draws text.
+fn pdf_has_text(pdf: &[u8]) -> bool {
+    let Ok(doc) = lopdf::Document::load_mem(pdf) else {
+        return false;
+    };
+    doc.get_pages().values().any(|page| {
+        let content = doc.get_page_content(*page);
+        content.windows(3).any(|w| w == b" Tj" || w == b" TJ")
+            || content.windows(2).any(|w| w == b" '" || w == b" \"")
+    })
+}
+
+/// Point every font-family in `svg` at the bundled faces (mono where the
+/// declaration says so), for the label-vanishing retry above.
+fn normalize_svg_fonts(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(at) = rest.find("font-family") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        // Declaration `font-family:…;` / `font-family:…"` or attribute
+        // `font-family="…"`.
+        let after = &tail["font-family".len()..];
+        let (sep, value_start) = if let Some(v) = after.strip_prefix(':') {
+            (":", v)
+        } else if let Some(v) = after.strip_prefix("=\"") {
+            ("=\"", v)
+        } else {
+            out.push_str("font-family");
+            rest = after;
+            continue;
+        };
+        let end = value_start
+            .find([';', '"', '}'])
+            .unwrap_or(value_start.len());
+        let value = &value_start[..end];
+        let family = if value.to_ascii_lowercase().contains("mono") {
+            "Geist Mono"
+        } else {
+            "Geist"
+        };
+        out.push_str("font-family");
+        out.push_str(sep);
+        out.push_str(family);
+        rest = &value_start[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn convert_svg_inner(svg: &str, font: &str, mono_font: &str) -> Option<(Vec<u8>, f32, f32)> {
     let mut options = svg2pdf::usvg::Options::default();
     // Loading system fonts per diagram dominated export time; cache once.
     static FONTDB: std::sync::OnceLock<svg2pdf::usvg::fontdb::Database> =
@@ -1093,11 +1160,6 @@ pub(crate) fn convert_svg(svg: &str, font: &str, mono_font: &str) -> Option<(Vec
             db
         })
         .clone();
-    options.fontdb_mut().set_sans_serif_family(font);
-    options.fontdb_mut().set_serif_family("DejaVu Serif");
-    options.fontdb_mut().set_monospace_family(mono_font);
-    options.font_family = font.to_string();
-    options.font_size = 14.0;
     // Bundled faces (OFL) so Geist/Geist Mono labels embed anywhere.
     for bytes in [
         &include_bytes!("../../crates/ui/assets/fonts/Geist.ttf")[..],
@@ -1106,6 +1168,28 @@ pub(crate) fn convert_svg(svg: &str, font: &str, mono_font: &str) -> Option<(Vec
     ] {
         options.fontdb_mut().load_font_data(bytes.to_vec());
     }
+    // Generic families must resolve to a face that exists: naming a missing
+    // one (the default body font on a machine without it) drops every
+    // label that falls back to sans-serif/monospace.
+    let has_family = |db: &svg2pdf::usvg::fontdb::Database, name: &str| {
+        db.faces()
+            .any(|face| face.families.iter().any(|(family, _)| family == name))
+    };
+    let sans = if has_family(&options.fontdb, font) {
+        font
+    } else {
+        "Geist"
+    };
+    let mono = if has_family(&options.fontdb, mono_font) {
+        mono_font
+    } else {
+        "Geist Mono"
+    };
+    options.fontdb_mut().set_sans_serif_family(sans);
+    options.fontdb_mut().set_serif_family("DejaVu Serif");
+    options.fontdb_mut().set_monospace_family(mono);
+    options.font_family = sans.to_string();
+    options.font_size = 14.0;
     let tree = match svg2pdf::usvg::Tree::from_str(svg, &options) {
         Ok(tree) => tree,
         Err(_) => return None,
@@ -2515,6 +2599,10 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
         opts.author.clone()
     };
     let (mt, mr, mb, ml) = opts.margins_mm;
+    let (mt, mb) = opts
+        .page_numbers
+        .as_ref()
+        .map_or((mt, mb), |pn| pn.safe_margins_mm(mt, mb));
     // Florilegium: the garden strip becomes the left margin.
     let ml = match &opts.florilegium {
         Some(fl) if fl.enabled => ml.max(fl.margin_mm),
@@ -2535,6 +2623,7 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
         mr,
         mb,
         ml,
+        !opts.page_numbers.as_ref().is_some_and(|pn| pn.enabled),
     );
     let (max_code_width_pt, max_code_height_pt) =
         page_content_size_pt(opts.page_size, opts.orientation, mt, mb, ml, mr);
@@ -2673,6 +2762,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
     let mt = parse_f32(&field_value(&state.margin_top, cx), 22.6);
     let mr = parse_f32(&field_value(&state.margin_right, cx), 22.6);
     let mb = parse_f32(&field_value(&state.margin_bottom, cx), 22.6);
+    let (mt, mb) = state.page_numbers.safe_margins_mm(mt, mb);
     let ml = parse_f32(&field_value(&state.margin_left, cx), 22.6);
     let florilegium = state.florilegium.clone();
     let marks = MarkOverlays {
@@ -2752,6 +2842,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
             mr,
             mb,
             ml,
+            !marks.page_numbers.as_ref().is_some_and(|pn| pn.enabled),
         );
 
         let blocks = split_blocks(&markdown);
@@ -2999,6 +3090,7 @@ fn build_config_toml(
     mr: f32,
     mb: f32,
     ml: f32,
+    backend_footer: bool,
 ) -> String {
     let mut out = String::new();
     out.push_str("[page]\n");
@@ -3025,9 +3117,14 @@ fn build_config_toml(
     out.push_str("\n[paragraph]\n");
     out.push_str(&format!("text_align = \"{}\"\n", align.config_value()));
 
-    out.push_str("\n[footer]\n");
-    out.push_str("center = \"{page} / {total_pages}\"\n");
-    out.push_str("show_on_first_page = false\n");
+    // The backend footer is the default page number; when the Watermark &
+    // Pages numbers are on, ours replace it (both at bottom-center collided
+    // with each other and with the last body line).
+    if backend_footer {
+        out.push_str("\n[footer]\n");
+        out.push_str("center = \"{page} / {total_pages}\"\n");
+        out.push_str("show_on_first_page = false\n");
+    }
 
     out.push_str("\n[toc]\n");
     out.push_str(&format!(
@@ -4074,6 +4171,30 @@ mod tests {
         };
         let decoded = BackgroundSettings::decode(&bg.encode()).expect("bg");
         assert!(decoded.enabled() && decoded.preset == BackgroundPreset::Grid);
+    }
+
+    #[test]
+    fn diagram_labels_survive_missing_fonts_and_page_number_band_is_safe() {
+        // Named face that does not exist anywhere: labels must still draw
+        // (bundled Geist fallback), never empty boxes.
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"60\">\
+            <rect x=\"1\" y=\"1\" width=\"198\" height=\"58\" fill=\"#eeeeee\"/>\
+            <text x=\"100\" y=\"35\" text-anchor=\"middle\" \
+            style=\"font-family:No Such Face XYZ;font-size:16px\">Alpha</text></svg>";
+        let (pdf, _, _) =
+            convert_svg(svg, "No Such Face XYZ", "No Such Mono XYZ").expect("convert");
+        assert!(pdf_has_text(&pdf), "diagram label text missing");
+        assert_eq!(
+            normalize_svg_fonts("font-family:Segoe UI;font-family=\"Consolas Mono\""),
+            "font-family:Geist;font-family=\"Geist Mono\""
+        );
+        // Page numbers reserve their band against tiny user margins.
+        let pn = crate::pdf_watermark::PageNumberSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(pn.safe_margins_mm(10.0, 8.0), (10.0, 20.0));
+        assert_eq!(pn.safe_margins_mm(22.6, 22.6), (22.6, 22.6));
     }
 
     #[test]
