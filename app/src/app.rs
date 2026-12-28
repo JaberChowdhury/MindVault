@@ -2248,16 +2248,25 @@ impl NotesApp {
             .saturating_sub(startup_fields_ms);
         let global = crate::vault_config::load_global();
         this.recent_vaults = crate::vault_config::recent_vault_paths(&global);
-        // Testing default: the repository's `tenp_vault` when it is checked
-        // out beside this crate, otherwise the vault last opened.
+        // `$MINDVAULT_VAULT` wins (same override the CLI honours; CI
+        // smoke launches seed a vault this way), then the testing
+        // default `tenp_vault` beside this crate, then last opened.
+        let env_vault = std::env::var_os("MINDVAULT_VAULT")
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir());
         let default_vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tenp_vault");
-        let vault_path = default_vault.is_dir().then_some(default_vault).or_else(|| {
-            global
-                .vault_path
-                .as_ref()
-                .map(PathBuf::from)
-                .filter(|p| p.is_dir())
-        });
+        let vault_path = env_vault
+            .or_else(|| default_vault.is_dir().then_some(default_vault))
+            .or_else(|| {
+                global
+                    .vault_path
+                    .as_ref()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_dir())
+            });
+        if let Some(path) = &vault_path {
+            crate::diagnostics::breadcrumb(&format!("vault opened: {}", path.display()));
+        }
         if let Some(path) = vault_path {
             this.load_vault_from_path_with_restore(path, true, cx);
             if !this.persist_ready {

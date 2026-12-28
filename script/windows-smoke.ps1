@@ -70,6 +70,9 @@ if ((Test-Path $crash) -and (Get-Item $crash).Length -gt 0) {
     throw "crash.log is non-empty"
 }
 Write-Host "crash.log absent/empty: OK"
+$log = Get-Content (Join-Path $logs "mindvault.log") -Raw
+if ($log -notmatch "vault opened:") { throw "seed vault was not opened (no 'vault opened:' breadcrumb in mindvault.log)" }
+Write-Host "seed vault opened: OK"
 
 python "$PSScriptRoot\visual-qa.py" (Join-Path $out "screenshot.png")
 if ($LASTEXITCODE -ne 0) { throw "screenshot failed visual QA (blank or too small)" }

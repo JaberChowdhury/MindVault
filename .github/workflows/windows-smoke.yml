@@ -24,7 +24,7 @@ on:
         default: "12"
       pdf_memory_slack_mib:
         description: "Allowed RSS growth over baseline after PDF export release (MiB)"
-        default: "96"
+        default: "24"
   pull_request:
     paths:
       - "app/**"
@@ -66,15 +66,16 @@ jobs:
       - name: Smoke launch (seed vault, wait, screenshot, assert)
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force smoke-out | Out-Null
           ./script/windows-smoke.ps1 -Exe target/release/markdown-editor.exe `
             -OutDir smoke-out -WaitSeconds ${{ inputs.wait_seconds || '12' }} `
-            2>&1 | Tee-Object smoke-out-launch.log
+            2>&1 | Tee-Object smoke-out/launch.log
       - name: PDF export memory (large doc, before/peak/after)
         if: ${{ !cancelled() }}
         shell: pwsh
         env:
           PDF_MEMORY_ASSERT: "1"
-          PDF_MEMORY_SLACK_MIB: ${{ inputs.pdf_memory_slack_mib || '96' }}
+          PDF_MEMORY_SLACK_MIB: ${{ inputs.pdf_memory_slack_mib || '24' }}
         run: |
           New-Item -ItemType Directory -Force smoke-out | Out-Null
           python script/make-large-doc.py smoke-out/large.md
@@ -90,7 +91,7 @@ jobs:
             smoke-out/screenshot*.png
             smoke-out/logs/**
             smoke-out/pdf-memory.log
-            smoke-out-launch.log
+            smoke-out/launch.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -108,5 +109,5 @@ jobs:
           path: smoke-out
       - name: Check screenshots
         run: |
-          ls -la smoke-out
-          python3 script/visual-qa.py smoke-out/screenshot.png
+          find smoke-out -type f
+          python3 script/visual-qa.py "$(find smoke-out -name screenshot.png | head -1)" 
