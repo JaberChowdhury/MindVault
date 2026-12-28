@@ -1,0 +1,112 @@
+name: Windows smoke
+
+# The v0.0.10 Windows crash (2-3s after the vault opened) shipped
+# because CI only compiled on Windows, never launched the app. This
+# workflow builds the release binary, launches it against a seeded
+# vault on windows-latest, waits past the crash window, screenshots
+# the desktop and asserts: process alive with a main window,
+# crash.log absent/empty, screenshot non-blank (visual-qa.py).
+# It also runs the headless PDF-export memory check on Windows
+# (examples/pdf_memory.rs): export a large doc twice, assert RSS
+# (WorkingSetSize) returns near baseline after
+# release_export_memory — Windows has no malloc_trim, so this
+# verifies the HeapCompact + working-set trim path for real.
+# Screenshots + logs upload as artifacts either way; the visual-qa
+# job re-checks the uploaded screenshots on Linux.
+
+on:
+  push:
+    branches: [muse/windows-smoke] # TEMP: prove the workflow before merge; removed after first green run
+  workflow_dispatch:
+    inputs:
+      wait_seconds:
+        description: "Seconds to keep the app alive before asserting (crash window was 2-3s)"
+        default: "12"
+      pdf_memory_slack_mib:
+        description: "Allowed RSS growth over baseline after PDF export release (MiB)"
+        default: "96"
+  pull_request:
+    paths:
+      - "app/**"
+      - "crates/**"
+      - "script/windows-smoke.ps1"
+      - "script/windows-screenshot.ps1"
+      - "script/visual-qa.py"
+      - "script/make-large-doc.py"
+      - ".github/workflows/windows-smoke.yml"
+
+concurrency:
+  group: win-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  smoke:
+    name: launch + screenshot + PDF memory (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-smoke
+      - name: Build release app + pdf_memory example
+        shell: bash
+        run: |
+          cargo --config .cargo/bundle-config.toml build --release --locked \
+            -p markdown-editor --bin markdown-editor --example pdf_memory
+      - name: Smoke launch (seed vault, wait, screenshot, assert)
+        shell: pwsh
+        run: |
+          ./script/windows-smoke.ps1 -Exe target/release/markdown-editor.exe `
+            -OutDir smoke-out -WaitSeconds ${{ inputs.wait_seconds || '12' }} `
+            2>&1 | Tee-Object smoke-out-launch.log
+      - name: PDF export memory (large doc, before/peak/after)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          PDF_MEMORY_ASSERT: "1"
+          PDF_MEMORY_SLACK_MIB: ${{ inputs.pdf_memory_slack_mib || '96' }}
+        run: |
+          New-Item -ItemType Directory -Force smoke-out | Out-Null
+          python script/make-large-doc.py smoke-out/large.md
+          ./target/release/examples/pdf_memory.exe smoke-out/large.md `
+            2>&1 | Tee-Object smoke-out/pdf-memory.log
+          if ($LASTEXITCODE -ne 0) { throw "pdf_memory assertion failed (see smoke-out/pdf-memory.log)" }
+      - name: Upload screenshots + logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: |
+            smoke-out/screenshot*.png
+            smoke-out/logs/**
+            smoke-out/pdf-memory.log
+            smoke-out-launch.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  visual-qa:
+    name: visual QA (screenshot dimensions / non-blank)
+    needs: smoke
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-smoke
+          path: smoke-out
+      - name: Check screenshots
+        run: |
+          ls -la smoke-out
+          python3 script/visual-qa.py smoke-out/screenshot.png

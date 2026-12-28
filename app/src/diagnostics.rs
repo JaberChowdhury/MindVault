@@ -50,8 +50,12 @@ static SAFE_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 /// (PDF export). glibc keeps freed arenas mapped, so RSS stayed at
 /// the export peak (514 MiB observed) long after every allocation
 /// was dropped. `malloc_trim` releases the free top of each arena.
-/// No-op off Linux/glibc. Returns RSS before/after when readable.
-#[allow(unsafe_code)] // malloc_trim FFI, see below
+/// Windows has no `malloc_trim`: `HeapCompact` coalesces free blocks
+/// in the process heap and `SetProcessWorkingSetSize(-1, -1)` trims
+/// the working set (pages move to standby; commit is unchanged —
+/// `perf::commit_bytes` reports that separately). No-op elsewhere.
+/// Logs RSS before/after when readable.
+#[allow(unsafe_code)] // malloc_trim / heap FFI, see below
 pub fn release_allocator_memory(context: &str) {
     let before = crate::perf::rss_bytes();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -62,6 +66,21 @@ pub fn release_allocator_memory(context: &str) {
         // SAFETY: glibc malloc_trim is thread-safe; pad 0 releases
         // as much free heap as possible.
         unsafe { malloc_trim(0) };
+    }
+    #[cfg(target_os = "windows")]
+    {
+        unsafe extern "system" {
+            fn GetProcessHeap() -> isize;
+            fn HeapCompact(heap: isize, flags: u32) -> usize;
+            fn GetCurrentProcess() -> isize;
+            fn SetProcessWorkingSetSize(process: isize, min: isize, max: isize) -> i32;
+        }
+        // SAFETY: process heap / pseudo-handle, no ownership transfer.
+        // -1/-1 is the documented "trim working set to minimum" form.
+        unsafe {
+            HeapCompact(GetProcessHeap(), 0);
+            SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1);
+        }
     }
     let after = crate::perf::rss_bytes();
     if let (Some(b), Some(a)) = (before, after) {
@@ -647,6 +666,26 @@ mod tests {
         assert!(line.contains(env!("CARGO_PKG_VERSION")), "{line}");
         assert!(line.contains(std::env::consts::OS), "{line}");
         assert!(line.contains("safe_mode="), "{line}");
+    }
+
+    #[test]
+    fn release_allocator_memory_is_callable_and_does_not_grow_rss() {
+        // PDF-export regression: after a large allocation is dropped,
+        // releasing must not leave RSS above where it was while the
+        // allocation was held (and must never panic, any platform).
+        let mut held = vec![0u8; 64 * 1024 * 1024];
+        for page in held.iter_mut().step_by(4096) {
+            *page = 1;
+        }
+        let with_alloc = crate::perf::rss_bytes();
+        drop(held);
+        release_allocator_memory("test");
+        if let (Some(held_rss), Some(after)) = (with_alloc, crate::perf::rss_bytes()) {
+            assert!(
+                after <= held_rss + 16 * 1024 * 1024,
+                "RSS grew after release: held={held_rss} after={after}"
+            );
+        }
     }
 
     #[test]
