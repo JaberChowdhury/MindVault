@@ -4404,6 +4404,23 @@ impl NotesApp {
                 this.open_pdf_export(cx);
             }
         }
+        // SHOT_PDF_SECURITY=1 opens Export PDF on the Security tab
+        // with the lock on and a seeded password, for screenshots.
+        if std::env::var_os("SHOT_PDF_SECURITY").is_some() {
+            this.pdf_export.security.enabled = true;
+            this.pdf_export.security.allow_copy = false;
+            this.pdf_export.security_user.clone().update(cx, |f, cx| {
+                f.set_content("correct-horse-42".to_string(), cx)
+            });
+            this.pdf_export
+                .security_confirm
+                .clone()
+                .update(cx, |f, cx| {
+                    f.set_content("correct-horse-42".to_string(), cx)
+                });
+            this.pdf_export.tab = crate::pdf_export::PdfTab::Security;
+            this.open_pdf_export(cx);
+        }
         if std::env::var_os("SHOT_PDF_BATCH").is_some() {
             crate::pdf_batch::apply_preset(
                 &mut this.pdf_export,
