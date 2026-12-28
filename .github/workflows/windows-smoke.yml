@@ -16,7 +16,7 @@ name: Windows smoke
 
 on:
   push:
-    branches: [muse/windows-smoke] # TEMP: prove the workflow before merge; removed after first green run
+    branches: [main]
   workflow_dispatch:
     inputs:
       wait_seconds:
