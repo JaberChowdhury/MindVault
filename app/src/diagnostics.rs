@@ -46,6 +46,33 @@ static SAFE_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 /// optional/background work (sync, plugins, indexing, ...) on it so
 /// a user whose install crashes seconds after launch (v0.0.10 on
 /// Windows) can still get a window up and reach Settings/logs.
+/// Return freed heap pages to the OS after a heavy one-off job
+/// (PDF export). glibc keeps freed arenas mapped, so RSS stayed at
+/// the export peak (514 MiB observed) long after every allocation
+/// was dropped. `malloc_trim` releases the free top of each arena.
+/// No-op off Linux/glibc. Returns RSS before/after when readable.
+#[allow(unsafe_code)] // malloc_trim FFI, see below
+pub fn release_allocator_memory(context: &str) {
+    let before = crate::perf::rss_bytes();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: glibc malloc_trim is thread-safe; pad 0 releases
+        // as much free heap as possible.
+        unsafe { malloc_trim(0) };
+    }
+    let after = crate::perf::rss_bytes();
+    if let (Some(b), Some(a)) = (before, after) {
+        info(&format!(
+            "memory trim after {context}: RSS {} -> {} MiB",
+            b / 1_048_576,
+            a / 1_048_576
+        ));
+    }
+}
+
 pub fn safe_mode() -> bool {
     *SAFE_MODE.get_or_init(|| {
         let env = std::env::var("MINDVAULT_SAFE_MODE").ok();

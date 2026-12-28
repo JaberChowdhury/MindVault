@@ -706,6 +706,7 @@ fn finish(
         }
     }
     cx.notify();
+    crate::pdf_export::release_export_memory("PDF batch export");
 }
 
 fn sanitize_book_name(name: &str) -> String {
