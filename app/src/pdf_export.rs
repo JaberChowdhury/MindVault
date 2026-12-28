@@ -1205,6 +1205,85 @@ pub struct MarkOverlays {
     pub body_font: String,
 }
 
+/// True when a fenced block holds anything but blank lines. An
+/// empty fence otherwise reaches the backend, which paints its
+/// code-block background as a bare grey bar.
+fn fence_has_content(raw: &str) -> bool {
+    raw.lines().skip(1).any(|line| {
+        let t = line.trim();
+        !t.is_empty() && !t.starts_with("```") && !t.starts_with("~~~")
+    })
+}
+
+/// Remove large filled rectangles (code-block / blockquote /
+/// admonition backgrounds) from the backend's page content, so a
+/// page background or watermark shows through them instead of
+/// being covered by opaque theme-coloured bars. Thin rules,
+/// highlights and glyphs are far narrower/shorter and stay.
+fn strip_block_backgrounds(doc: &mut lopdf::Document) {
+    let num = |o: &lopdf::Object| -> f32 {
+        match o {
+            lopdf::Object::Integer(v) => *v as f32,
+            lopdf::Object::Real(v) => *v as f32,
+            lopdf::Object::Null
+            | lopdf::Object::Boolean(_)
+            | lopdf::Object::Name(_)
+            | lopdf::Object::String(..)
+            | lopdf::Object::Array(_)
+            | lopdf::Object::Dictionary(_)
+            | lopdf::Object::Stream(_)
+            | lopdf::Object::Reference(_) => 0.0,
+        }
+    };
+    let pages: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
+    for page_id in pages {
+        let content = doc.get_page_content(page_id);
+        let Ok(parsed) = lopdf::content::Content::decode(&content) else {
+            continue;
+        };
+        let ops = &parsed.operations;
+        let mut keep = vec![true; ops.len()];
+        let mut i = 0;
+        while i < ops.len() {
+            // q <r g b rg> x y m x y l x y l x y l h f Q
+            let seq = ["q", "rg", "m", "l", "l", "l", "h", "f", "Q"];
+            if i + seq.len() <= ops.len()
+                && seq
+                    .iter()
+                    .enumerate()
+                    .all(|(j, op)| ops[i + j].operator == *op)
+            {
+                let xs: Vec<f32> = (2..6).map(|j| num(&ops[i + j].operands[0])).collect();
+                let ys: Vec<f32> = (2..6).map(|j| num(&ops[i + j].operands[1])).collect();
+                let w = xs.iter().cloned().fold(f32::MIN, f32::max)
+                    - xs.iter().cloned().fold(f32::MAX, f32::min);
+                let h = ys.iter().cloned().fold(f32::MIN, f32::max)
+                    - ys.iter().cloned().fold(f32::MAX, f32::min);
+                if w >= 120.0 && h >= 4.0 {
+                    keep[i..i + seq.len()].fill(false);
+                    i += seq.len();
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        if keep.iter().all(|k| *k) {
+            continue;
+        }
+        let filtered: lopdf::content::Content = lopdf::content::Content {
+            operations: ops
+                .iter()
+                .zip(&keep)
+                .filter(|(_, k)| **k)
+                .map(|(op, _)| op.clone())
+                .collect::<Vec<_>>(),
+        };
+        if let Ok(bytes) = filtered.encode() {
+            let _ = doc.change_page_content(page_id, bytes);
+        }
+    }
+}
+
 fn post_process_pdf(
     bytes: Vec<u8>,
     replacements: &[Replacement],
@@ -1215,6 +1294,13 @@ fn post_process_pdf(
         return bytes;
     };
     fix_metadata(&mut doc);
+    // Opaque block backgrounds would cover the page background /
+    // watermark; make them transparent when either is on.
+    let decorated = marks.background.as_ref().is_some_and(|bg| bg.enabled())
+        || marks.watermark.as_ref().is_some_and(|wm| wm.enabled);
+    if decorated {
+        strip_block_backgrounds(&mut doc);
+    }
     // Layering: background + watermark under the content first,
     // florilegium garden over it, page numbers last (in
     // pdf_watermark::overlay_pdf, split so the garden lands
@@ -2184,6 +2270,15 @@ fn preprocess_text(text: &str, base_dir: Option<&std::path::Path>) -> String {
         let line = raw_line.trim_end_matches('\r');
         let trimmed = line.trim();
 
+        // Whitespace-only lines must be truly empty: an indented
+        // blank line (4+ spaces / a tab, common in copied notes)
+        // parses as an empty indented code block, which the backend
+        // paints as a grey bar between list items / paragraphs.
+        if trimmed.is_empty() {
+            out_lines.push(String::new());
+            continue;
+        }
+
         // Abbreviation definitions *[HTML]: ... are metadata.
         if trimmed.starts_with("*[") && trimmed.contains("]:") {
             continue;
@@ -2496,7 +2591,8 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
                         replacements.append(&mut reps);
                         emit_images(&mut out, &mut temps, &mut idx, paths, indent, alt)
                     }
-                    None => out.push_str(&raw),
+                    None if fence_has_content(&raw) => out.push_str(&raw),
+                    None => {}
                 }
             }
         }
@@ -2760,7 +2856,8 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                             replacements.append(&mut reps);
                             emit_images(&mut out, &mut temps, &mut idx, paths, indent, alt)
                         }
-                        None => out.push_str(&raw),
+                        None if fence_has_content(&raw) => out.push_str(&raw),
+                        None => {}
                     }
                     if !rasterizable {
                         continue;
@@ -4027,6 +4124,40 @@ mod tests {
         // ExtGState alpha resources present (watercolor washes).
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("FlGS"), "alpha states missing");
+    }
+
+    #[test]
+    fn indented_blank_lines_make_no_grey_bars() {
+        // Copied notes often carry spaces/tabs on blank lines; an
+        // indented blank parses as an empty code block and painted
+        // a #E6E6E6 bar between every list item.
+        assert_eq!(
+            preprocess_text("- a\n\n    \n\n- b\n\n\t\n\n- c\n", None),
+            "- a\n\n\n\n- b\n\n\n\n- c\n"
+        );
+        assert!(!fence_has_content("```\n\n```\n"));
+        assert!(fence_has_content("```rust\nfn main() {}\n```\n"));
+
+        use crate::pdf_watermark::*;
+        let md =
+            "# Notes\n\n- Alpha item.\n\n    \n\n- Beta item.\n\n\t\n\n> quoted\n\n```\n\n```\n";
+        let mut opts = PdfExportOptions::default();
+        opts.background = Some(BackgroundSettings {
+            preset: BackgroundPreset::AgedParchment,
+            ..Default::default()
+        });
+        opts.watermark = Some(WatermarkSettings {
+            enabled: true,
+            ..Default::default()
+        });
+        let bytes = export_markdown_to_pdf(md, &opts).expect("export");
+        let doc = lopdf::Document::load_mem(&bytes).expect("parse pdf");
+        let page = *doc.get_pages().values().next().expect("page");
+        let content = String::from_utf8_lossy(&doc.get_page_content(page)).into_owned();
+        // Code-block (#E6E6E6) and blockquote (#F5F5F5) fills gone.
+        assert!(!content.contains("0.9019608"), "code bar remains");
+        assert!(!content.contains("0.9607843"), "quote bar remains");
+        assert!(content.contains("DRAFT"), "watermark missing");
     }
 
     #[test]
