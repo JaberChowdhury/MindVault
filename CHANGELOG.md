@@ -12,6 +12,27 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.13] - 2026-12-28
+
+### Features
+
+- **todo:** search assignee/subtasks/note_link, import Trello checklists+comments and Obsidian subtasks (`db5b7d8`)
+
+### CI
+
+- **windows:** smoke launch + screenshot + visual QA, PDF-export memory gate (`1b15649`)
+- **windows:** temp push trigger to prove smoke workflow pre-merge (`48c7e76`)
+- **windows:** smoke on main pushes (`1f0dd3c`)
+
+### Chores
+
+- **release:** update.json for v0.0.12 (`550e61d`)
+- **web:** releases snapshot for v0.0.12 (`7011693`)
+
+### Other changes
+
+- copy: professional plain-language pass across app, website and README (`2edba54`)
+
 ## [0.0.12] - 2026-12-28
 
 ### Features
