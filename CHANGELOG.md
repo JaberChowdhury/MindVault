@@ -12,6 +12,33 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-28
+
+### Features
+
+- **web:** Coral 404 page (`a0ad940`)
+- **pdf:** AES-256 R6 password lock in export Security tab (`c7735f7`)
+- **pdf:** clear florilegium tab — single toggle, preset cards with previews (`8d9b639`)
+
+### Bug fixes
+
+- **florilegium:** fern pinnae and compound leaflets sized like upstream (`0013814`)
+- **pdf:** no grey bars from indented blank lines (`2074863`)
+- **pdf:** diagram labels never vanish, page numbers get a safe band (`a358141`)
+- **web:** hero card below screenshot, smaller divider handle (`d5c2de6`)
+- **web:** cut Vercel usage — main-only deploys, cache headers, no prefetch (`bc2cc66`)
+- **pdf:** release export memory peak back to the OS (`4b401fa`)
+- **web:** ignoredBuildStep is project setting, not vercel.json (`af7d811`)
+
+### Refactors
+
+- **theme:** rename default family to MindVault Default (`027dce2`)
+
+### Chores
+
+- **release:** update.json for v0.0.11 (`33e032c`)
+- **web:** releases snapshot for v0.0.11 (`9b975ee`)
+
 ## [0.0.11] - 2026-12-27
 
 ### Bug fixes
