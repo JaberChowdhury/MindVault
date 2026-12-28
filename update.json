@@ -1,47 +1,47 @@
 {
   "schema": 1,
-  "version": "0.0.11",
-  "tag": "v0.0.11",
-  "name": "MindVault v0.0.11",
-  "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.11",
+  "version": "0.0.12",
+  "tag": "v0.0.12",
+  "name": "MindVault v0.0.12",
+  "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.12",
   "draft": false,
   "prerelease": false,
-  "notes": "## What's new in v0.0.11\n\nAll changes since v0.0.10 (7 commits).\n\n### 🐛 Bug fixes\n\n- **hotfix:** gate OCR auto-scan + reminders on Windows/safe mode (`cf2e52a`)\n- **hotfix:** run GUI on 32MiB-stack thread, safe mode, startup breadcrumbs (`e139a30`)\n- **hotfix:** cap ghost-suggest index, catch provider panics, safe-mode gate (`67c0207`)\n\n### 📚 Documentation\n\n- stable latest screenshot URLs for README and website (`209b2dc`)\n\n### 🧹 Chores\n\n- **release:** update.json for v0.0.10 (`1e40c4f`)\n- **web:** releases snapshot for v0.0.10 (`2f68734`)\n- **release:** v0.0.11 Windows crash hotfix (`6530090`)\n\n### Contributors\n\ngithub-actions[bot], MD, Muse\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.10...v0.0.11",
+  "notes": "## What's new in v0.0.12\n\nAll changes since v0.0.11 (14 commits).\n\n### ✨ Features\n\n- **web:** Coral 404 page (`a0ad940`)\n- **pdf:** AES-256 R6 password lock in export Security tab (`c7735f7`)\n- **pdf:** clear florilegium tab — single toggle, preset cards with previews (`8d9b639`)\n\n### 🐛 Bug fixes\n\n- **florilegium:** fern pinnae and compound leaflets sized like upstream (`0013814`)\n- **pdf:** no grey bars from indented blank lines (`2074863`)\n- **pdf:** diagram labels never vanish, page numbers get a safe band (`a358141`)\n- **web:** hero card below screenshot, smaller divider handle (`d5c2de6`)\n- **web:** cut Vercel usage — main-only deploys, cache headers, no prefetch (`bc2cc66`)\n- **pdf:** release export memory peak back to the OS (`4b401fa`)\n- **web:** ignoredBuildStep is project setting, not vercel.json (`af7d811`)\n\n### ♻️ Refactors\n\n- **theme:** rename default family to MindVault Default (`027dce2`)\n\n### 🧹 Chores\n\n- **release:** update.json for v0.0.11 (`33e032c`)\n- **web:** releases snapshot for v0.0.11 (`9b975ee`)\n- **release:** v0.0.12 (`3cb7773`)\n\n### Contributors\n\ngithub-actions[bot], Muse, muse\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.11...v0.0.12",
   "assets": [
     {
       "name": "SHA256SUMS",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/SHA256SUMS",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/SHA256SUMS",
       "size": 624
     },
     {
-      "name": "mindvault-v0.0.11-linux-x86_64.AppImage",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.AppImage",
-      "size": 57211384
+      "name": "mindvault-v0.0.12-linux-x86_64.AppImage",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.AppImage",
+      "size": 57281016
     },
     {
-      "name": "mindvault-v0.0.11-linux-x86_64.deb",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.deb",
-      "size": 47325710
+      "name": "mindvault-v0.0.12-linux-x86_64.deb",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.deb",
+      "size": 47367762
     },
     {
-      "name": "mindvault-v0.0.11-linux-x86_64.rpm",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.rpm",
-      "size": 47339335
+      "name": "mindvault-v0.0.12-linux-x86_64.rpm",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.rpm",
+      "size": 47382475
     },
     {
-      "name": "mindvault-v0.0.11-linux-x86_64.tar.gz",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-linux-x86_64.tar.gz",
-      "size": 61543952
+      "name": "mindvault-v0.0.12-linux-x86_64.tar.gz",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.tar.gz",
+      "size": 61589313
     },
     {
-      "name": "mindvault-v0.0.11-windows-x86_64-setup.exe",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-windows-x86_64-setup.exe",
-      "size": 40291995
+      "name": "mindvault-v0.0.12-windows-x86_64-setup.exe",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-windows-x86_64-setup.exe",
+      "size": 40313091
     },
     {
-      "name": "mindvault-v0.0.11-windows-x86_64.zip",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.11/mindvault-v0.0.11-windows-x86_64.zip",
-      "size": 56677417
+      "name": "mindvault-v0.0.12-windows-x86_64.zip",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-windows-x86_64.zip",
+      "size": 56712981
     }
   ]
 }
