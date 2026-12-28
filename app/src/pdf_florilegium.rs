@@ -131,6 +131,29 @@ impl FlorilegiumSettings {
         }
         s
     }
+
+    /// Preset catalogue for the tab UI: name + one-line description.
+    pub const PRESETS: [(&str, &str); 4] = [
+        ("Delft", "Classic cobalt blue, balanced density"),
+        ("Sepia", "Warm brown ink, a little softer"),
+        ("Minimal", "Narrow and sparse, no visitors or shells"),
+        ("Full garden", "Wide and dense, tracery, aging, initial"),
+    ];
+
+    /// True when current settings match a preset (seed/theme aside,
+    /// those stay the user's own choice).
+    fn matches_preset(&self, name: &str) -> bool {
+        let p = Self::preset(name);
+        self.enabled
+            && self.ink_hex.eq_ignore_ascii_case(&p.ink_hex)
+            && (self.density - p.density).abs() < 0.01
+            && (self.margin_mm - p.margin_mm).abs() < 0.5
+            && self.visitors == p.visitors
+            && self.shells == p.shells
+            && self.tracery == p.tracery
+            && self.aging == p.aging
+            && self.decorated_initial == p.decorated_initial
+    }
 }
 
 const INKS: &[(&str, &str)] = &[
@@ -789,15 +812,20 @@ fn slider_row(
 /// Live first-page preview: the actual garden shapes, scaled into a
 /// paper thumbnail with ruled text lines. Cached by settings.
 fn preview(settings: &FlorilegiumSettings, theme: &Theme) -> AnyElement {
+    preview_sized(settings, theme, 196.0, 278.0)
+}
+
+fn preview_sized(settings: &FlorilegiumSettings, theme: &Theme, w: f32, h: f32) -> AnyElement {
     use std::sync::Mutex;
-    static CACHE: Mutex<Option<(String, Vec<Shape>)>> = Mutex::new(None);
+    static CACHE: Mutex<Option<std::collections::HashMap<String, Vec<Shape>>>> = Mutex::new(None);
     let key = settings.encode();
     let shapes: Vec<Shape> = {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        match &*cache {
-            Some((k, shapes)) if *k == key => shapes.clone(),
+        let map = cache.get_or_insert_with(Default::default);
+        match map.get(&key) {
+            Some(shapes) => shapes.clone(),
             _ if !settings.enabled => {
-                *cache = Some((key, Vec::new()));
+                map.insert(key, Vec::new());
                 Vec::new()
             }
             _ => {
@@ -815,15 +843,15 @@ fn preview(settings: &FlorilegiumSettings, theme: &Theme) -> AnyElement {
                     Rect::new(margin.right() + 10.0, 40.0, 300.0, 760.0)
                 };
                 let shapes = florilegium::grow_page(&opts, &ctx, margin, text);
-                *cache = Some((key, shapes.clone()));
+                map.insert(key, shapes.clone());
                 shapes
             }
         }
     };
     let border = theme.border;
     gpui::div()
-        .w(px(196.0))
-        .h(px(278.0))
+        .w(px(w))
+        .h(px(h))
         .flex_none()
         .rounded(px(theme::corner::radius(6.0)))
         .border_1()
@@ -910,36 +938,6 @@ thread_local! {
     static PREVIEW_MARGIN_PT: std::cell::Cell<f32> = const { std::cell::Cell::new(136.0) };
 }
 
-fn master_off_button(theme: &Theme, any_on: bool, cx: &mut Context<NotesApp>) -> AnyElement {
-    let (bg, border, text) = if any_on {
-        (gpui::transparent_black(), theme.border, theme.text)
-    } else {
-        (theme.accent, theme.accent, gpui::white())
-    };
-    gpui::div()
-        .id(SharedString::from("pdf-decorations-turn-all-off"))
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(theme::corner::radius(7.0)))
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .text_size(crate::ui_tokens::TEXT_LABEL)
-        .text_color(text)
-        .cursor_pointer()
-        .child(if any_on {
-            "Turn all decorations off"
-        } else {
-            "All decorations off"
-        })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().turn_off_decorations();
-            this.persist_settings(cx);
-            cx.notify();
-        }))
-        .into_any_element()
-}
-
 pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let settings = &st.florilegium;
     PREVIEW_MARGIN_PT.with(|m| {
@@ -974,16 +972,60 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             .child(text.to_string())
     };
 
-    let mut presets = gpui::div().flex().flex_wrap().gap(px(6.0));
-    for name in ["Delft", "Sepia", "Minimal", "Full garden"] {
-        presets = presets.child(chip_row(
-            theme,
-            name,
-            false,
-            format!("fl-preset-{name}"),
-            move |s| *s = FlorilegiumSettings::preset(name),
-            cx,
-        ));
+    // Preset cards: real mini preview + what it changes. Clicking
+    // one also turns florilegium on.
+    let mut presets = gpui::div().flex().flex_wrap().gap(px(8.0));
+    for (name, desc) in FlorilegiumSettings::PRESETS {
+        let active = settings.matches_preset(name);
+        let mut preset_settings = FlorilegiumSettings::preset(name);
+        preset_settings.seed = settings.seed;
+        preset_settings.theme = settings.theme;
+        presets = presets.child(
+            stack::row()
+                .id(SharedString::from(format!("fl-preset-{name}")))
+                .flex_1()
+                .min_w(px(200.0))
+                .items_center()
+                .gap(px(10.0))
+                .p(px(8.0))
+                .rounded(px(theme::corner::radius(9.0)))
+                .bg(if active {
+                    theme.card_selected_bg()
+                } else {
+                    gpui::transparent_black()
+                })
+                .border_1()
+                .border_color(if active { theme.accent } else { theme.border })
+                .cursor_pointer()
+                .child(preview_sized(&preset_settings, theme, 44.0, 62.0))
+                .child(
+                    stack::column()
+                        .gap(px(2.0))
+                        .min_w(px(0.0))
+                        .child(
+                            gpui::div()
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child(if active {
+                                    format!("{name}  ✓")
+                                } else {
+                                    name.to_string()
+                                }),
+                        )
+                        .child(note(desc)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let seed = this.pdf_export_state_mut().florilegium.seed;
+                    let fl_theme = this.pdf_export_state_mut().florilegium.theme;
+                    let mut next = FlorilegiumSettings::preset(name);
+                    next.seed = seed;
+                    next.theme = fl_theme;
+                    this.pdf_export_state_mut().florilegium = next;
+                    this.persist_settings(cx);
+                    cx.notify();
+                })),
+        );
     }
 
     let mut themes = gpui::div().flex().flex_wrap().gap(px(6.0));
@@ -1078,85 +1120,127 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             cx,
         ));
 
-    let controls = stack::column()
+    let mut controls = stack::column()
         .gap(px(12.0))
         .flex_1()
         .min_w(px(0.0))
         .child(
-            card("Florilegium margins")
+            card("Florilegium margin")
                 .child(toggle_row(
                     theme,
-                    "Grow a garden in the margin",
+                    if settings.enabled {
+                        "On — a garden grows in the left margin of every page"
+                    } else {
+                        "Off — plain margins (default)"
+                    },
                     settings.enabled,
                     "enabled",
                     |s| s.enabled = !s.enabled,
                     cx,
                 ))
-                .child(
-                    stack::row()
-                        .gap(px(6.0))
-                        .child(chip_row(
-                            theme,
-                            if settings.enabled {
-                                "Turn off florilegium"
-                            } else {
-                                "Florilegium off"
-                            },
-                            !settings.enabled,
-                            "fl-turn-off".to_string(),
-                            |s| s.enabled = false,
-                            cx,
-                        ))
-                        .child(master_off_button(theme, st.decorations_on(), cx)),
-                )
                 .child(note(
-                    "Off by default. Procedural Delft-blue margins — genome-sampled plants, visitors, shells and tracery, drawn as vector into every page. The garden strip becomes the left margin.",
-                ))
+                    "Procedural Delft-blue plants, visitors, shells and tracery, drawn as vector. The garden strip becomes the left margin, so text shifts right.",
+                )),
+        )
+        .child(
+            card("Preset")
+                .child(note("Pick a starting point — it turns florilegium on. Fine-tune below."))
                 .child(presets),
-        )
-        .child(
-            card("Garden")
-                .child(themes)
-                .child(seed_row)
-                .child(slider_row(
-                    theme,
-                    "Density",
-                    settings.density,
-                    0.2,
-                    1.6,
-                    |v| format!("{v:.2}×"),
-                    "density",
-                    |s, v| s.density = v,
-                    cx,
-                ))
-                .child(slider_row(
-                    theme,
-                    "Margin width",
-                    settings.margin_mm,
-                    28.0,
-                    72.0,
-                    |v| format!("{v:.0} mm"),
-                    "margin",
-                    |s, v| s.margin_mm = v,
-                    cx,
-                ))
-                .child(
-                    gpui::div()
-                        .text_size(crate::ui_tokens::TEXT_LABEL)
-                        .text_color(theme.text_muted)
-                        .child("Ink"),
-                )
-                .child(inks),
-        )
-        .child(
-            card("Visitors & ornaments")
-                .child(toggle_row(theme, "Visitors (butterflies, bees, birds…)", settings.visitors, "visitors", |s| s.visitors = !s.visitors, cx))
-                .child(toggle_row(theme, "Shells on the ground", settings.shells, "shells", |s| s.shells = !s.shells, cx))
-                .child(toggle_row(theme, "Gothic tracery headpiece", settings.tracery, "tracery", |s| s.tracery = !s.tracery, cx))
-                .child(toggle_row(theme, "Aging: buds → fruit across pages", settings.aging, "aging", |s| s.aging = !s.aging, cx))
-                .child(toggle_row(theme, "Copper flower beside headings", settings.section_flowers, "sections", |s| s.section_flowers = !s.section_flowers, cx))
-                .child(toggle_row(theme, "Decorated initial", settings.decorated_initial, "initial", |s| s.decorated_initial = !s.decorated_initial, cx)),
         );
+    if settings.enabled {
+        controls = controls
+            .child(
+                card("Garden")
+                    .child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
+                            .text_color(theme.text_muted)
+                            .child("Style"),
+                    )
+                    .child(themes)
+                    .child(seed_row)
+                    .child(slider_row(
+                        theme,
+                        "Density",
+                        settings.density,
+                        0.2,
+                        1.6,
+                        |v| format!("{v:.2}×"),
+                        "density",
+                        |s, v| s.density = v,
+                        cx,
+                    ))
+                    .child(slider_row(
+                        theme,
+                        "Margin width",
+                        settings.margin_mm,
+                        28.0,
+                        72.0,
+                        |v| format!("{v:.0} mm"),
+                        "margin",
+                        |s, v| s.margin_mm = v,
+                        cx,
+                    ))
+                    .child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
+                            .text_color(theme.text_muted)
+                            .child("Ink"),
+                    )
+                    .child(inks),
+            )
+            .child(
+                card("Visitors & ornaments")
+                    .child(toggle_row(
+                        theme,
+                        "Visitors — butterflies, bees, birds",
+                        settings.visitors,
+                        "visitors",
+                        |s| s.visitors = !s.visitors,
+                        cx,
+                    ))
+                    .child(toggle_row(
+                        theme,
+                        "Shells on the ground",
+                        settings.shells,
+                        "shells",
+                        |s| s.shells = !s.shells,
+                        cx,
+                    ))
+                    .child(toggle_row(
+                        theme,
+                        "Gothic tracery headpiece",
+                        settings.tracery,
+                        "tracery",
+                        |s| s.tracery = !s.tracery,
+                        cx,
+                    ))
+                    .child(toggle_row(
+                        theme,
+                        "Aging — buds become fruit across pages",
+                        settings.aging,
+                        "aging",
+                        |s| s.aging = !s.aging,
+                        cx,
+                    ))
+                    .child(toggle_row(
+                        theme,
+                        "Copper flower beside headings",
+                        settings.section_flowers,
+                        "sections",
+                        |s| s.section_flowers = !s.section_flowers,
+                        cx,
+                    ))
+                    .child(toggle_row(
+                        theme,
+                        "Decorated initial letter",
+                        settings.decorated_initial,
+                        "initial",
+                        |s| s.decorated_initial = !s.decorated_initial,
+                        cx,
+                    )),
+            );
+    }
 
     stack::row()
         .gap(px(16.0))
