@@ -219,6 +219,11 @@ pub struct TodoCard {
     /// Linked note: vault-relative path or wikilink target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_link: Option<String>,
+    /// Card comments (e.g. carried over by the Trello importer),
+    /// oldest first. Additive: omitted when empty, unknown keys
+    /// inside a comment round-trip via its `extra` map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<CardComment>,
     /// Unknown card fields, preserved verbatim (flattened).
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -253,6 +258,20 @@ pub struct Subtask {
     pub title: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub done: bool,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// One comment on a card.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CardComment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub text: String,
+    /// RFC 3339 creation stamp when the source knew it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -571,7 +590,8 @@ impl TodoBoard {
     }
 
     /// Flat text for the search index: board title, column titles,
-    /// and every card's title, description and labels.
+    /// and every card's title, description, labels, assignee,
+    /// subtask titles, linked note and comments (author + text).
     pub fn search_text(&self) -> String {
         let mut parts: Vec<&str> = vec![self.title.as_str()];
         for column in &self.columns {
@@ -584,6 +604,21 @@ impl TodoBoard {
             }
             for label in &card.labels {
                 parts.push(label.as_str());
+            }
+            if let Some(assignee) = &card.assignee {
+                parts.push(assignee.as_str());
+            }
+            for subtask in &card.subtasks {
+                parts.push(subtask.title.as_str());
+            }
+            if let Some(note_link) = &card.note_link {
+                parts.push(note_link.as_str());
+            }
+            for comment in &card.comments {
+                if let Some(author) = &comment.author {
+                    parts.push(author.as_str());
+                }
+                parts.push(comment.text.as_str());
             }
         }
         parts
@@ -710,6 +745,30 @@ fn push_card_markdown(out: &mut String, card: &TodoCard, done: bool) {
         for line in card.description.trim_end().lines() {
             if line.is_empty() {
                 out.push('\n');
+            } else {
+                out.push_str(&format!("  {line}\n"));
+            }
+        }
+    }
+    // Indented so an Obsidian-Kanban re-import reads them back as
+    // subtasks of this card.
+    for subtask in &card.subtasks {
+        out.push_str(&format!(
+            "  - [{}] {}\n",
+            if subtask.done { "x" } else { " " },
+            subtask.title
+        ));
+    }
+    for comment in &card.comments {
+        let who = comment.author.as_deref().unwrap_or("unknown");
+        let when = comment
+            .created
+            .as_deref()
+            .map(|date| format!(" ({date})"))
+            .unwrap_or_default();
+        for (index, line) in comment.text.lines().enumerate() {
+            if index == 0 {
+                out.push_str(&format!("  Comment by {who}{when}: {line}\n"));
             } else {
                 out.push_str(&format!("  {line}\n"));
             }
@@ -890,6 +949,7 @@ impl TodoBoard {
             timer_started: None,
             start_date: None,
             note_link: None,
+            comments: Vec::new(),
             extra: Map::new(),
         });
         Some(id)
