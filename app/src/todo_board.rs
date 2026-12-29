@@ -253,7 +253,7 @@ fn ghost_card(theme: &Theme, snap: &GhostCard) -> gpui::Div {
         .bg(card_bg(theme))
         .px(px(12.0))
         .py(px(10.0))
-        .shadow_lg()
+        .shadow(theme::hig::Elevation::Dialog.shadows())
         .opacity(0.92)
         .when_some(accent, |el, color| {
             el.child(
@@ -4425,7 +4425,12 @@ fn render_card(
         .px(px(if compact { 8.0 } else { 12.0 }))
         .py(px(if compact { 6.0 } else { 10.0 }))
         .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg).border_color(theme.border).shadow_md())
+        .hover(move |style| {
+            style
+                .bg(hover_bg)
+                .border_color(theme.border)
+                .shadow(theme::hig::Elevation::Card.shadows())
+        })
         .child(body)
         .child(actions)
         .on_mouse_down(

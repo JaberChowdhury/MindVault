@@ -849,3 +849,10 @@ pub fn lock_speed() -> std::sync::MutexGuard<'static, ()> {
     static SPEED_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     SPEED_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+/// HIG motion presets: hover/press are near-instant, sheets spring.
+pub const HOVER: MotionSpec = MotionSpec::new(100, EASE_OUT);
+pub const PRESS: MotionSpec = MotionSpec::new(80, EASE_OUT);
+pub const SHEET_IN: MotionSpec = MotionSpec::new(300, EASE_OUT_EXPO);
+pub const SHEET_OUT: MotionSpec = MotionSpec::new(220, EASE_IN_OUT);
+pub const FOCUS_RING: MotionSpec = MotionSpec::new(120, EASE_OUT);

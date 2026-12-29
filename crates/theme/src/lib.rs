@@ -42,6 +42,7 @@ pub mod icon_scale;
 
 mod brand;
 pub mod corner;
+pub mod hig;
 pub use corner::CornerCurve;
 mod color;
 mod paint;

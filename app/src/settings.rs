@@ -159,9 +159,7 @@ impl SettingsTab {
             Self::Migration => {
                 "Import an Obsidian vault's configuration and manage named hotkey profiles."
             }
-            Self::CorePlugins => {
-                "Turn built-in tools on or off. Disabled tools disappear cleanly."
-            }
+            Self::CorePlugins => "Turn built-in tools on or off. Disabled tools disappear cleanly.",
             Self::Templates => "Templates folder and periodic (daily/weekly/…) notes.",
             Self::Canvas => "Canvas behaviour: snapping, card names and where new canvases go.",
             Self::Linter => "Format-on-save and per-rule formatting for this vault.",
@@ -2037,26 +2035,32 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
             Some(Scope::Vault),
             Some("Your own themes, applied as you edit them."),
         ))
-        .child(group_card(theme, [group_actions_row(theme, [
-            action_button(
-                    theme,
-                    "user-theme-install",
-                    "Install from file\u{2026}",
-                    cx.listener(|this, _, _, cx| this.install_user_theme_from_file(cx)),
-                ),
-            action_button(
-                    theme,
-                    "user-theme-folder",
-                    "Themes folder",
-                    cx.listener(|this, _, _, cx| this.open_style_folder("themes", cx)),
-                ),
-            action_button(
-                    theme,
-                    "style-reload",
-                    "Reload",
-                    cx.listener(|this, _, _, cx| this.reload_styles_now(cx)),
-                ),
-        ])]))
+        .child(group_card(
+            theme,
+            [group_actions_row(
+                theme,
+                [
+                    action_button(
+                        theme,
+                        "user-theme-install",
+                        "Install from file\u{2026}",
+                        cx.listener(|this, _, _, cx| this.install_user_theme_from_file(cx)),
+                    ),
+                    action_button(
+                        theme,
+                        "user-theme-folder",
+                        "Themes folder",
+                        cx.listener(|this, _, _, cx| this.open_style_folder("themes", cx)),
+                    ),
+                    action_button(
+                        theme,
+                        "style-reload",
+                        "Reload",
+                        cx.listener(|this, _, _, cx| this.reload_styles_now(cx)),
+                    ),
+                ],
+            )],
+        ))
         .child(group_footnote(
             theme,
             "Themes in this vault take priority over shared ones.",
@@ -2077,10 +2081,13 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
     }
     col = col.child(gpui::div().h(px(8.0)));
     if catalog.themes.is_empty() {
-        col = col.child(group_card(theme, [group_text_row(
+        col = col.child(group_card(
             theme,
-            "No custom themes yet. Install one from a file.",
-        )]));
+            [group_text_row(
+                theme,
+                "No custom themes yet. Install one from a file.",
+            )],
+        ));
     }
     for user_theme in &catalog.themes {
         let active = app.active_user_theme() == Some(user_theme.id.as_str());
@@ -2239,14 +2246,18 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             Some(Scope::Vault),
             Some("Your own style tweaks, applied as you edit them."),
         ))
-        .child(group_card(theme, [group_actions_row(theme, [
-            action_button(
+        .child(group_card(
+            theme,
+            [group_actions_row(
                 theme,
-                "snippet-folder",
-                "Snippets folder",
-                cx.listener(|this, _, _, cx| this.open_style_folder("snippets", cx)),
-            ),
-        ])]))
+                [action_button(
+                    theme,
+                    "snippet-folder",
+                    "Snippets folder",
+                    cx.listener(|this, _, _, cx| this.open_style_folder("snippets", cx)),
+                )],
+            )],
+        ))
         .child(group_footnote(
             theme,
             "Style tweaks apply immediately; anything unsupported is listed.",

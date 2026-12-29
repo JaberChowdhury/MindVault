@@ -1150,7 +1150,7 @@ impl NotesApp {
             .border_color(theme.border)
             .overflow_hidden()
             .bg(theme.modal_bg())
-            .shadow_lg()
+            .shadow(theme::hig::Elevation::Dialog.shadows())
             .child(
                 scroll::pane("sync-dialog-content", Axes::Vertical)
                     .flex_1()

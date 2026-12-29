@@ -2273,7 +2273,7 @@ fn dialog_overlay(
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())
-        .shadow_lg()
+        .shadow(theme::hig::Elevation::Dialog.shadows())
         .p(px(20.0))
         .flex()
         .flex_col()

@@ -139,7 +139,7 @@ impl NotesApp {
                 .bg(theme.modal_bg())
                 .border_1()
                 .border_color(theme.border)
-                .shadow_lg()
+                .shadow(theme::hig::Elevation::Dialog.shadows())
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     this.toast_hovered = if *hovered { Some(id) } else { None };
                     if !*hovered {

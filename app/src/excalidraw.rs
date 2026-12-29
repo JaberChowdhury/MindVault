@@ -943,7 +943,7 @@ pub(crate) fn render(
         .border_1()
         .border_color(border)
         .bg(plate)
-        .shadow_md()
+        .shadow(theme::hig::Elevation::Card.shadows())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             tool_button(
@@ -1019,7 +1019,7 @@ pub(crate) fn render(
         .border_1()
         .border_color(border)
         .bg(plate)
-        .shadow_md()
+        .shadow(theme::hig::Elevation::Card.shadows())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             tool_button(
@@ -1084,7 +1084,7 @@ pub(crate) fn render(
                 .border_1()
                 .border_color(border)
                 .bg(plate)
-                .shadow_md()
+                .shadow(theme::hig::Elevation::Card.shadows())
                 .child(
                     tool_button(
                         "drawing-hamburger",
@@ -1127,7 +1127,7 @@ pub(crate) fn render(
                 .border_1()
                 .border_color(border)
                 .bg(plate)
-                .shadow_md()
+                .shadow(theme::hig::Elevation::Card.shadows())
                 .child(
                     div()
                         .id("drawing-zoom")
@@ -1184,7 +1184,7 @@ pub(crate) fn render(
                     .border_1()
                     .border_color(border)
                     .bg(plate)
-                    .shadow_md()
+                    .shadow(theme::hig::Elevation::Card.shadows())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
@@ -1367,7 +1367,7 @@ pub(crate) fn render(
                 .border_1()
                 .border_color(border)
                 .bg(plate)
-                .shadow_md()
+                .shadow(theme::hig::Elevation::Card.shadows())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(div().flex_1().child(text_field))
                 .child(

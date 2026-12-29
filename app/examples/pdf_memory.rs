@@ -74,7 +74,9 @@ fn main() {
             .unwrap_or(96);
         match (baseline, after_release) {
             (Some(base), Some(after)) if after <= base + slack => {
-                println!("pdf_memory assert: PASS (after {after} <= baseline {base} + {slack} MiB)");
+                println!(
+                    "pdf_memory assert: PASS (after {after} <= baseline {base} + {slack} MiB)"
+                );
             }
             (Some(base), Some(after)) => {
                 eprintln!(

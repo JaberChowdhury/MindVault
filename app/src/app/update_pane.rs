@@ -982,7 +982,7 @@ impl NotesApp {
             .bg(theme.modal_bg())
             .border_1()
             .border_color(theme.border_faint)
-            .shadow_lg()
+            .shadow(theme::hig::Elevation::Dialog.shadows())
             .child(
                 stack::row()
                     .items_center()

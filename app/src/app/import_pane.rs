@@ -465,7 +465,7 @@ fn overlay_card(
         .border_1()
         .border_color(theme.border_strong)
         .bg(theme.modal_bg())
-        .shadow_lg()
+        .shadow(theme::hig::Elevation::Dialog.shadows())
         .overflow_hidden()
         .flex()
         .flex_col()

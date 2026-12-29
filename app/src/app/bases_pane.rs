@@ -1853,7 +1853,7 @@ impl NotesApp {
             .border_1()
             .border_color(theme.border)
             .bg(theme.modal_bg())
-            .shadow_lg()
+            .shadow(theme::hig::Elevation::Dialog.shadows())
             .overflow_hidden()
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

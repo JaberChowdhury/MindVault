@@ -732,11 +732,7 @@ impl NotesApp {
                                     .button("Accept", ButtonStyle::Secondary, None)
                                     .id(("tag-accept", row))
                                     .tooltip(|window, cx| {
-                                        Tooltip::text(
-                                            "Add this tag to the note",
-                                            window,
-                                            cx,
-                                        )
+                                        Tooltip::text("Add this tag to the note", window, cx)
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.accept_tag_suggestion(note, &accept_tag, cx)

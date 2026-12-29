@@ -120,7 +120,7 @@ pub fn card(theme: &Theme) -> Div {
         .border_color(theme.border_strong)
         .overflow_hidden()
         .bg(theme.modal_bg())
-        .shadow_lg()
+        .shadow(theme::hig::Elevation::Dialog.shadows())
 }
 
 /// Full-window scrim backdrop centering the card. Caller attaches

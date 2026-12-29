@@ -80,7 +80,10 @@ pub fn commit_bytes() -> Option<u64> {
 /// `K32GetProcessMemoryInfo` (no extra dependency; psapi counters
 /// re-exported from kernel32 since Windows 7).
 #[cfg(target_os = "windows")]
-#[allow(unsafe_code, reason = "GetProcessMemoryInfo FFI, no safe wrapper in std")]
+#[allow(
+    unsafe_code,
+    reason = "GetProcessMemoryInfo FFI, no safe wrapper in std"
+)]
 fn windows_memory() -> Option<(u64, u64)> {
     #[repr(C)]
     struct ProcessMemoryCounters {

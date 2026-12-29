@@ -156,7 +156,11 @@ pub fn focusable<E: InteractiveElement>(theme: &Theme, handle: &FocusHandle, el:
     let handle = handle.clone().tab_stop(true);
     el.key_context(CONTROL_KEY_CONTEXT)
         .track_focus(&handle)
-        .focus_visible(|style| style.border_color(theme.ring))
+        .focus_visible(|style| {
+            style
+                .border_color(theme.ring)
+                .shadow(theme::hig::FocusRing::shadows(theme))
+        })
 }
 
 /// One activation path for pointer and keyboard, with a shared enabled gate.
@@ -172,7 +176,11 @@ pub fn pressable(
     let click = activate.clone();
     el.key_context(CONTROL_KEY_CONTEXT)
         .track_focus(&handle.clone().tab_stop(enabled))
-        .focus_visible(|style| style.border_color(theme.ring))
+        .focus_visible(|style| {
+            style
+                .border_color(theme.ring)
+                .shadow(theme::hig::FocusRing::shadows(theme))
+        })
         .on_click(move |_, window, cx| {
             if enabled {
                 click(&(), window, cx);
