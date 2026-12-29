@@ -10,9 +10,11 @@ name: Release screenshots
 # change, so no manifest commit is needed per release. manifest.json
 # in that release records app version/commit/sha256 per file.
 #
-# A published app release triggers it automatically so screenshots
-# track the shipped build with zero manual steps; manual dispatch
-# re-captures on demand. Never runs on push/PR.
+# Tag releases dispatch this from release.yml's publish job (the
+# release there is created with GITHUB_TOKEN, which never fires
+# `release: published` in other workflows -- that trigger below only
+# covers releases published by hand). Manual dispatch re-captures on
+# demand. Never runs on push/PR.
 
 on:
   workflow_dispatch:

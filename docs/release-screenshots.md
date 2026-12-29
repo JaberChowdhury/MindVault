@@ -94,9 +94,13 @@ matches manifest.json.
 
 ## CI
 
-`release-screenshots.yml` runs automatically when an app release is
-published (the `website-assets` prerelease does not retrigger
-itself) and on manual dispatch. It installs the lavapipe deps,
+`release-screenshots.yml` is dispatched automatically by
+`release.yml`'s publish job after a tag release (a release created
+with `GITHUB_TOKEN` never fires `release: published` in other
+workflows, so that trigger alone left v0.0.12/v0.0.13 images stale;
+it still covers hand-published releases, and the `website-assets`
+prerelease does not retrigger itself). Manual dispatch re-captures
+on demand. It installs the lavapipe deps,
 runs the unit tests, builds the shot example, captures and
 overwrites the stable assets, keeping captures as a build artifact
 for eyeballing. It commits nothing and never runs on push/PR.

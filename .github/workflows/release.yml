@@ -66,6 +66,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write # dispatch release-screenshots after publish (see last step)
 
 env:
   CARGO_TERM_COLOR: always
@@ -890,3 +891,17 @@ jobs:
         if: ${{ env.VERCEL_DEPLOY_HOOK != '' }}
         shell: bash
         run: curl -fsS -X POST "$VERCEL_DEPLOY_HOOK" >/dev/null && echo "Vercel redeploy triggered"
+
+      # Fresh website/README screenshots for this release. This MUST be
+      # an explicit dispatch: the release above was created with
+      # GITHUB_TOKEN, and GitHub does not fire `release: published`
+      # (or any other event) for GITHUB_TOKEN-created releases, so
+      # release-screenshots.yml's release trigger never runs for
+      # tag releases (v0.0.12/v0.0.13 both stayed on old images until
+      # dispatched by hand). workflow_dispatch is the documented
+      # exception -- GITHUB_TOKEN may dispatch workflows.
+      - name: Dispatch release screenshots
+        shell: bash
+        run: |
+          gh workflow run release-screenshots.yml --ref main
+          echo "release-screenshots dispatched for $TAG"
