@@ -3817,8 +3817,10 @@ fn vault_row(
         .py(px(12.0))
         .px(px(16.0))
         .child(
-            ui::icons::icon(glyph::Vault)
-                .size(crate::ui_tokens::icon_16())
+            // Folder, not the Lucide vault glyph: at 16px its
+            // corner bolts read as a missing-image X box on Linux.
+            ui::icons::icon(glyph::FolderOpen)
+                .size(crate::ui_tokens::icon_19())
                 .text_color(theme.text_muted),
         )
         .child(
@@ -5431,7 +5433,11 @@ pub(crate) fn help_icon(theme: &Theme, id: String, description: &str) -> AnyElem
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tip.clone(), window, cx))
-        .child("?")
+        .child(
+            ui::icons::icon(glyph::CircleQuestionMark)
+                .size(crate::ui_tokens::icon_14())
+                .text_color(theme.text_faint),
+        )
         .into_any_element()
 }
 
@@ -5484,7 +5490,7 @@ pub(crate) fn setting_row(
                 )
                 .child(help_icon(theme, help_id(title), description)),
         )
-        .child(control)
+        .child(gpui::div().flex_none().ml_auto().child(control))
         .into_any_element()
 }
 
