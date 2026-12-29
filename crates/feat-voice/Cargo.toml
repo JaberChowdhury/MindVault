@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "MindVault voice-to-text: system whisper detection, model manifest, transcript format"
+description = "MindVault voice to text: on-device tinyasr speech recognition, one-time model download"
 rust-version = "1.85"
 
 [lib]
@@ -14,6 +14,9 @@ path = "src/lib.rs"
 [dependencies]
 # sha2 0.10 is already in the workspace lockfile (app update checks).
 sha2 = "0.10"
+flate2 = "1"
+# Apache-2.0, zero dependencies, vendored (upstream repo is ~2 GB with models).
+tinyasr = { path = "../tinyasr" }
 
 [lints.rust]
 unsafe_code = "deny"

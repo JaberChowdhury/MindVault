@@ -628,7 +628,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
     plugin(
         "voice-to-text",
         "Voice to text",
-        "Transcribe recordings with a system whisper engine; model downloads on demand, never bundled.",
+        "Speak in English or বাংলা and your words land in the note. Downloads once on first use, then works offline.",
         glyph::AudioLines,
         &["voice-to-text"],
     ),

@@ -1734,8 +1734,8 @@ pub(crate) const COMMANDS: &[Command] = &[
         "voice-to-text",
         "Voice to text",
         "Capture",
-        "Transcribe audio with a system whisper engine into the active note",
-        "whisper speech transcribe dictation",
+        "Speak in English or বাংলা; your words land in the active note",
+        "speech transcribe dictation microphone bangla bengali",
         None,
         glyph::AudioLines,
         CmdVoiceToText

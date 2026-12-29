@@ -3031,7 +3031,9 @@ dependencies = [
 name = "feat-voice"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "sha2 0.10.9",
+ "tinyasr",
 ]
 
 [[package]]
@@ -4751,7 +4753,7 @@ dependencies = [
 
 [[package]]
 name = "markdown-editor"
-version = "0.0.13"
+version = "0.0.14"
 dependencies = [
  "bezel-canvas",
  "bezel-editor",
@@ -7910,6 +7912,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"
