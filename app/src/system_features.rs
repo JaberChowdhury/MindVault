@@ -70,6 +70,7 @@ pub(crate) struct SystemFeatures {
     /// Two-step model download: first click arms, showing exact
     /// size/URL/SHA-256; second click downloads.
     pub(crate) confirm_download: bool,
+    pub(crate) voice_language: feat_voice::Language,
     config_for: Option<PathBuf>,
 }
 
@@ -90,6 +91,7 @@ impl SystemFeatures {
             busy: false,
             message: None,
             confirm_download: false,
+            voice_language: feat_voice::Language::English,
             config_for: None,
         }
     }
@@ -282,17 +284,33 @@ impl NotesApp {
         cx.notify();
     }
 
-    // ---- voice-to-text ----------------------------------------------------
+    // ---- voice to text ----------------------------------------------------
+    // On-device recognition (tinyasr). A language model downloads
+    // once, on first use, into the per-user cache; after that it
+    // works offline in every vault. Delete it any time below.
+
+    pub(crate) fn set_voice_language(
+        &mut self,
+        language: feat_voice::Language,
+        cx: &mut Context<Self>,
+    ) {
+        self.system.voice_language = language;
+        self.system.confirm_download = false;
+        cx.notify();
+    }
 
     pub(crate) fn download_voice_model(&mut self, cx: &mut Context<Self>) {
         if !self.core_plugin_enabled("voice-to-text") {
             self.show_notice("Voice to text is off in Settings → Core plugins", cx);
             return;
         }
-        let Some(vault) = self.vault_path.clone() else {
-            self.show_notice("Open a vault first", cx);
+        let language = self.system.voice_language;
+        let dir = feat_voice::cache_dir();
+        if feat_voice::is_installed(&dir, language) {
+            self.system.message = Some(format!("{} is ready.", language.label()));
+            cx.notify();
             return;
-        };
+        }
         if !self.system.confirm_download {
             self.system.confirm_download = true;
             cx.notify();
@@ -301,58 +319,50 @@ impl NotesApp {
         self.system.confirm_download = false;
         self.system.busy = true;
         self.system.message = Some(format!(
-            "Downloading {} ({})…",
-            feat_voice::TINY_EN.file_name,
-            feat_voice::human_size(feat_voice::TINY_EN.size_bytes)
+            "Downloading {} ({}) — one time only…",
+            language.label(),
+            feat_voice::human_size(feat_voice::download_size(&dir, language))
         ));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let manifest = feat_voice::TINY_EN;
-                    let dir = feat_voice::model_dirs(&vault)[0].clone();
                     std::fs::create_dir_all(&dir)
                         .map_err(|error| format!("create {}: {error}", dir.display()))?;
-                    let dest = dir.join(manifest.file_name);
-                    let tmp = dir.join(format!("{}.part", manifest.file_name));
-                    let status = Command::new("curl")
-                        .args(["-fL", "--output"])
-                        .arg(&tmp)
-                        .arg(manifest.url)
-                        .status()
-                        .map_err(|error| {
-                            format!("could not run curl (needed for the download): {error}")
-                        })?;
-                    if !status.success() {
-                        let _ = std::fs::remove_file(&tmp);
-                        return Err(format!("download failed (curl {status})"));
+                    for manifest in [language.manifest(), &feat_voice::VAD] {
+                        if feat_voice::installed_path(&dir, manifest).is_file() {
+                            continue;
+                        }
+                        let gz = dir.join(format!("{}.part", manifest.download_name));
+                        let status = Command::new("curl")
+                            .args(["-fL", "--output"])
+                            .arg(&gz)
+                            .arg(manifest.url)
+                            .status()
+                            .map_err(|error| format!("could not run curl: {error}"))?;
+                        if !status.success() {
+                            let _ = std::fs::remove_file(&gz);
+                            return Err(format!("download failed (curl {status})"));
+                        }
+                        feat_voice::install_download(&dir, manifest, &gz)?;
                     }
-                    if let Err(error) = feat_voice::verify_manifest_file(&manifest, &tmp) {
-                        let _ = std::fs::remove_file(&tmp);
-                        return Err(format!("downloaded model failed verification: {error}"));
-                    }
-                    std::fs::rename(&tmp, &dest)
-                        .map_err(|error| format!("install model: {error}"))?;
-                    Ok::<PathBuf, String>(dest)
+                    Ok::<(), String>(())
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.system.busy = false;
                 match result {
-                    Ok(path) => {
-                        this.system.message = Some(format!("Model ready: {}", path.display()));
-                        this.show_toast(
-                            ToastKind::Success,
-                            "Whisper model downloaded and verified",
-                            None,
-                            Some(path),
-                            cx,
-                        );
+                    Ok(()) => {
+                        this.system.message = Some(format!(
+                            "{} is ready — works offline now.",
+                            language.label()
+                        ));
+                        this.show_notice("Voice model downloaded", cx);
                     }
                     Err(error) => {
                         this.system.message = Some(error.clone());
-                        this.show_error("Model download failed", &error, cx);
+                        this.show_error("Download failed", &error, cx);
                     }
                 }
                 cx.notify();
@@ -362,9 +372,76 @@ impl NotesApp {
         .detach();
     }
 
-    pub(crate) fn transcribe_imported_audio(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn delete_voice_model(&mut self, cx: &mut Context<Self>) {
+        let language = self.system.voice_language;
+        match feat_voice::delete_language(&feat_voice::cache_dir(), language) {
+            Ok(()) => {
+                self.system.message = Some(format!("{} model deleted.", language.label()));
+                self.show_notice("Voice model deleted", cx);
+            }
+            Err(error) => self.show_error("Could not delete the model", &error.to_string(), cx),
+        }
+        cx.notify();
+    }
+
+    /// Record from the microphone, or stop and transcribe into the
+    /// note at the caret.
+    pub(crate) fn voice_record_toggle(&mut self, cx: &mut Context<Self>) {
+        if let Some(recorder) = self.recorder.take() {
+            match recorder.stop() {
+                Ok(path) => self.transcribe_audio_file(path, true, cx),
+                Err(error) => self.show_notice(error, cx),
+            }
+            cx.notify();
+            return;
+        }
+        if !self.voice_ready_or_prompt(cx) {
+            return;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        let dir = vault.join(crate::attachments::effective_folder(
+            &self.settings().attachments_folder,
+        ));
+        match crate::media::Recorder::start(&dir) {
+            Ok(recorder) => {
+                self.recorder = Some(recorder);
+                self.system.message =
+                    Some("Recording… press Stop when you finish speaking.".to_string());
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+        cx.notify();
+    }
+
+    /// True when the selected language is downloaded; otherwise
+    /// arms the one-time download confirm and says so.
+    fn voice_ready_or_prompt(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.core_plugin_enabled("voice-to-text") {
             self.show_notice("Voice to text is off in Settings → Core plugins", cx);
+            return false;
+        }
+        let language = self.system.voice_language;
+        if feat_voice::is_installed(&feat_voice::cache_dir(), language) {
+            return true;
+        }
+        self.system.confirm_download = true;
+        self.system.message = Some(format!(
+            "First use downloads {} once ({}). Press Download to continue.",
+            language.label(),
+            feat_voice::human_size(feat_voice::download_size(
+                &feat_voice::cache_dir(),
+                language
+            ))
+        ));
+        cx.notify();
+        false
+    }
+
+    pub(crate) fn transcribe_imported_audio(&mut self, cx: &mut Context<Self>) {
+        if !self.voice_ready_or_prompt(cx) {
             return;
         }
         let Some(vault) = self.vault_path.clone() else {
@@ -373,74 +450,106 @@ impl NotesApp {
         };
         let raw = self.system.audio_path.read(cx).content().trim().to_string();
         if raw.is_empty() {
-            self.system.message =
-                Some("Enter an audio file path (or record with Start/stop audio recording, then paste its path).".to_string());
+            self.system.message = Some("Enter an audio file path first.".to_string());
             cx.notify();
             return;
         }
+        let audio = if Path::new(&raw).is_absolute() {
+            PathBuf::from(&raw)
+        } else {
+            vault.join(&raw)
+        };
+        self.transcribe_audio_file(audio, false, cx);
+    }
+
+    /// Transcribe `audio` in the background and insert the text at
+    /// the caret. `already_in_vault` for fresh recordings.
+    fn transcribe_audio_file(
+        &mut self,
+        audio: PathBuf,
+        already_in_vault: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.voice_ready_or_prompt(cx) {
+            return;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        let language = self.system.voice_language;
         self.system.busy = true;
-        self.system.message = Some("Transcribing…".to_string());
+        self.system.message = Some(format!("Listening in {}…", language.label()));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let audio = if Path::new(&raw).is_absolute() {
-                        PathBuf::from(&raw)
-                    } else {
-                        vault.join(&raw)
-                    };
                     if !audio.is_file() {
                         return Err(format!("audio file not found: {}", audio.display()));
                     }
-                    let engine = feat_voice::detect_engine().ok_or(
-                        "no whisper engine found — install whisper.cpp (whisper-cli) or OpenAI whisper",
-                    )?;
-                    let models = feat_voice::find_models_in(&feat_voice::model_dirs(&vault));
-                    let model = models.first().cloned();
-                    if engine.kind == feat_voice::EngineKind::WhisperCpp && model.is_none() {
-                        return Err(
-                            "whisper.cpp found but no ggml model — download tiny.en above or place ggml-*.bin in .mindvault/models"
-                                .to_string(),
-                        );
-                    }
-                    // Copy the audio into the vault so the embed resolves.
-                    let attachments = vault.join("attachments");
-                    std::fs::create_dir_all(&attachments)
-                        .map_err(|error| format!("create attachments: {error}"))?;
-                    let file_name = audio
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "recording.wav".to_string());
-                    let mut dest = attachments.join(&file_name);
-                    if dest != audio {
-                        let mut n = 2;
-                        while dest.exists() {
-                            dest = attachments.join(format!("{n}-{file_name}"));
-                            n += 1;
+                    // Keep the audio in the vault so the embed resolves.
+                    let dest = if already_in_vault {
+                        audio.clone()
+                    } else {
+                        let attachments = vault.join(crate::attachments::effective_folder(""));
+                        std::fs::create_dir_all(&attachments)
+                            .map_err(|error| format!("create attachments: {error}"))?;
+                        let file_name = audio
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "recording.wav".to_string());
+                        let mut dest = attachments.join(&file_name);
+                        if dest != audio {
+                            let mut n = 2;
+                            while dest.exists() {
+                                dest = attachments.join(format!("{n}-{file_name}"));
+                                n += 1;
+                            }
+                            std::fs::copy(&audio, &dest)
+                                .map_err(|error| format!("copy audio into vault: {error}"))?;
                         }
-                        std::fs::copy(&audio, &dest)
-                            .map_err(|error| format!("copy audio into vault: {error}"))?;
+                        dest
+                    };
+                    // WAV goes straight in; anything else converts
+                    // through ffmpeg when present.
+                    let wav = if dest
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+                    {
+                        dest.clone()
+                    } else {
+                        let converted = dest.with_extension("voice.wav");
+                        let status = Command::new("ffmpeg")
+                            .args(["-v", "error", "-y", "-i"])
+                            .arg(&dest)
+                            .args(["-ar", "16000", "-ac", "1"])
+                            .arg(&converted)
+                            .status()
+                            .map_err(|_| {
+                                "this audio format needs ffmpeg to convert — use a .wav file or install ffmpeg"
+                                    .to_string()
+                            })?;
+                        if !status.success() {
+                            return Err("could not read that audio file".to_string());
+                        }
+                        converted
+                    };
+                    let transcript = feat_voice::transcribe_wav_file(
+                        &feat_voice::cache_dir(),
+                        language,
+                        &wav,
+                    )?;
+                    if wav != dest {
+                        let _ = std::fs::remove_file(&wav);
                     }
-                    let out_prefix = dest.with_extension("");
-                    let args = engine.transcribe_args(model.as_deref(), &dest, &out_prefix);
-                    let output = Command::new(&engine.path)
-                        .args(&args)
-                        .output()
-                        .map_err(|error| format!("run {}: {error}", engine.label()))?;
-                    if !output.status.success() {
-                        let stderr = String::from_utf8_lossy(&output.stderr);
-                        let tail = stderr.lines().last().unwrap_or("").trim().to_string();
-                        return Err(format!("{} failed: {tail}", engine.label()));
+                    if transcript.is_empty() {
+                        return Err("no speech heard in that recording".to_string());
                     }
-                    let txt = out_prefix.with_extension("txt");
-                    let transcript = std::fs::read_to_string(&txt)
-                        .map_err(|error| format!("read transcript {}: {error}", txt.display()))?;
-                    let _ = std::fs::remove_file(&txt);
                     let audio_rel = dest
                         .strip_prefix(&vault)
                         .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-                        .unwrap_or(file_name);
+                        .unwrap_or_else(|_| dest.display().to_string());
                     let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
                     Ok::<String, String>(feat_voice::format_transcript(
                         &timestamp,
@@ -453,14 +562,13 @@ impl NotesApp {
                 this.system.busy = false;
                 match result {
                     Ok(markdown) => {
-                        this.system.message =
-                            Some("Transcript inserted at the caret.".to_string());
+                        this.system.message = Some("Added to your note.".to_string());
                         this.insert_text_at_caret(&markdown, 0..0, cx);
-                        this.show_notice("Voice transcript inserted", cx);
+                        this.show_notice("Voice note added", cx);
                     }
                     Err(error) => {
                         this.system.message = Some(error.clone());
-                        this.show_error("Transcription failed", &error, cx);
+                        this.show_error("Could not transcribe", &error, cx);
                     }
                 }
                 cx.notify();
@@ -740,90 +848,106 @@ fn capture_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
 }
 
 fn voice_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
-    let engine = feat_voice::detect_engine();
-    let recorder = feat_voice::detect_recorder();
-    let models = app
-        .vault_path
-        .as_ref()
-        .map(|vault| feat_voice::find_models_in(&feat_voice::model_dirs(vault)))
-        .unwrap_or_default();
-    let engine_line = match &engine {
-        Some(engine) => format!("Engine: {} ({})", engine.label(), engine.path.display()),
-        None => {
-            "Engine: none found — install whisper.cpp (whisper-cli) or OpenAI whisper.".to_string()
-        }
-    };
-    let model_line = if models.is_empty() {
-        "Model: none found in .mindvault/models or ~/.cache/whisper.cpp.".to_string()
-    } else {
+    let language = app.system.voice_language;
+    let dir = feat_voice::cache_dir();
+    let ready = feat_voice::is_installed(&dir, language);
+    let recording = app.recorder.is_some();
+    let status = if recording {
+        "Recording… press Stop when you finish speaking.".to_string()
+    } else if ready {
         format!(
-            "Model: {}",
-            models
-                .iter()
-                .map(|model| model.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let recorder_line = match &recorder {
-        Some(path) => format!(
-            "Recorder: {} (or Start/stop audio recording in the palette). No bundled recorder/model — system tools only.",
-            path.display()
-        ),
-        None => "Recorder: none found (arecord/parecord/ffmpeg) — import an audio file instead."
-            .to_string(),
-    };
-    let manifest = feat_voice::TINY_EN;
-    let download_label = if app.system.confirm_download {
-        format!(
-            "Confirm download — {} ({})",
-            manifest.file_name,
-            feat_voice::human_size(manifest.size_bytes)
+            "{} is ready. Speak or import audio — it is transcribed on this device, offline.",
+            language.label()
         )
     } else {
         format!(
-            "Download {} ({})…",
-            manifest.name,
-            feat_voice::human_size(manifest.size_bytes)
+            "First use downloads {} once ({}), then it works offline forever. Nothing is uploaded.",
+            language.label(),
+            feat_voice::human_size(feat_voice::download_size(&dir, language))
         )
     };
     let mut col = stack::column()
         .gap(px(12.0))
-        .child(text(theme, engine_line, true))
-        .child(text(theme, model_line, true))
-        .child(text(theme, recorder_line, true));
-    if app.system.confirm_download {
-        col = col.child(text(
+        .child(text(
             theme,
+            "Speak, and your words land in the note.",
+            false,
+        ))
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .child(button(
+                    theme,
+                    "sys-voice-lang-en",
+                    "English",
+                    language == feat_voice::Language::English,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_voice_language(feat_voice::Language::English, cx)
+                    }),
+                ))
+                .child(button(
+                    theme,
+                    "sys-voice-lang-bn",
+                    "বাংলা",
+                    language == feat_voice::Language::Bengali,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_voice_language(feat_voice::Language::Bengali, cx)
+                    }),
+                )),
+        )
+        .child(text(theme, status, true));
+    if !ready {
+        let label = if app.system.confirm_download {
             format!(
-                "Downloads {} bytes from {} and verifies SHA-256 {} before installing. Nothing is bundled with MindVault.",
-                manifest.size_bytes, manifest.url, manifest.sha256
-            ),
+                "Download {} ({})",
+                language.label(),
+                feat_voice::human_size(feat_voice::download_size(&dir, language))
+            )
+        } else {
+            format!("Download {}…", language.label())
+        };
+        col = col.child(button(
+            theme,
+            "sys-voice-download",
+            &label,
             true,
+            cx.listener(|this, _, _, cx| this.download_voice_model(cx)),
         ));
-    }
-    col = col.child(app.system.audio_path.clone()).child(
-        stack::row()
-            .gap(px(8.0))
+    } else {
+        col = col
             .child(button(
                 theme,
-                "sys-voice-transcribe",
-                if app.system.busy {
-                    "Working…"
+                "sys-voice-record",
+                if recording {
+                    "Stop and add to note"
+                } else if app.system.busy {
+                    "Listening…"
                 } else {
-                    "Transcribe into note"
+                    "Record from microphone"
                 },
                 true,
-                cx.listener(|this, _, _, cx| this.transcribe_imported_audio(cx)),
+                cx.listener(|this, _, _, cx| this.voice_record_toggle(cx)),
             ))
-            .child(button(
-                theme,
-                "sys-voice-download",
-                &download_label,
-                false,
-                cx.listener(|this, _, _, cx| this.download_voice_model(cx)),
-            )),
-    );
+            .child(app.system.audio_path.clone())
+            .child(
+                stack::row()
+                    .gap(px(8.0))
+                    .child(button(
+                        theme,
+                        "sys-voice-transcribe",
+                        "Transcribe file into note",
+                        false,
+                        cx.listener(|this, _, _, cx| this.transcribe_imported_audio(cx)),
+                    ))
+                    .child(button(
+                        theme,
+                        "sys-voice-delete",
+                        &format!("Delete {} model", language.label()),
+                        false,
+                        cx.listener(|this, _, _, cx| this.delete_voice_model(cx)),
+                    )),
+            );
+    }
     if let Some(message) = message_line(app, theme) {
         col = col.child(message);
     }
@@ -980,7 +1104,7 @@ pub(crate) fn settings_section(
             theme,
             match plugin_id {
                 "quick-capture" => "Global capture & inbox",
-                "voice-to-text" => "Engine & model",
+                "voice-to-text" => "Language & model",
                 _ => "Backup",
             },
             None,
@@ -1004,7 +1128,7 @@ pub(crate) fn settings_section(
         theme,
         match plugin_id {
             "quick-capture" => "Global capture & inbox",
-            "voice-to-text" => "Engine & model",
+            "voice-to-text" => "Language & model",
             _ => "Backup",
         },
         None,

@@ -1,0 +1,28 @@
+# Vendored from https://github.com/dkaraush/tinyasr
+# rev ded454fb883c967cbb970a866170ada4b7f85fc9 (Apache-2.0, see LICENSE).
+# Vendored because the upstream repo carries ~2 GB of model files;
+# a git dependency would clone all of it in CI. Source is unmodified.
+# To update: sparse-clone upstream src/ over this directory, bump rev here.
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "On-device speech recognition (vendored tinyasr)"
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = ["std"]
+std = []
+c-api = []
+
+[dependencies]
+
+[lints.rust]
+dead_code = "allow"
+
+[lints.clippy]
+all = "allow"

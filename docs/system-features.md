@@ -30,23 +30,21 @@ no new external dependencies were added.
 
 ## Voice to text
 
-- Detects a system engine: `whisper-cli`/`whisper.cpp`
-  (whisper.cpp) or `whisper` (OpenAI), plus `ggml-*.bin` models
-  in `<vault>/.mindvault/models` or `~/.cache/whisper.cpp`.
-- No model is bundled. The modal offers whisper tiny.en
-  (77,704,715 bytes) from the official whisper.cpp Hugging Face
-  repo at a pinned revision; the exact size, URL and SHA-256 are
-  shown and a second confirming click is required before
-  downloading (via system `curl`), and the file is verified
-  against the pinned SHA-256 before installing. You can also
-  drop your own `ggml-*.bin` into the models folder.
-- Recording uses system tools (`arecord`/`parecord`/`ffmpeg`,
-  the existing audio recorder) or an imported audio file.
-  `cpal` was evaluated and rejected: native ALSA/CoreAudio/WASAPI
-  dependency tree for what the system tools already do.
-- Transcripts insert at the caret as a `## Voice note …` heading
-  with the audio embedded (`![[attachments/…]]`; imported audio
-  is copied into the vault).
+Speak in English or বাংলা and your words land in the note.
+
+- Optional: nothing is bundled. The first time you use a
+  language, its model downloads once (English ~31 MiB,
+  বাংলা ~34 MiB, plus a shared ~2 MiB voice-detection model),
+  is verified against a pinned SHA-256, and is kept in the
+  per-user cache for every vault. Delete it any time from the
+  same screen.
+- Recognition runs on your device (tinyasr, Apache-2.0,
+  vendored in `crates/tinyasr`); audio never leaves the
+  computer and it works offline after the one download.
+- Record from the microphone or import an audio file
+  (`.wav` directly; other formats convert through `ffmpeg`
+  when present). The transcript inserts at the caret as a
+  `## Voice note …` heading with the audio embedded.
 
 ## Backup health
 

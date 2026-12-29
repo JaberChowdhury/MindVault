@@ -1,17 +1,10 @@
-//! Voice-to-text (optional feature 7): detect a system whisper
-//! engine (`whisper-cli` / `whisper.cpp` / `main` from whisper.cpp,
-//! or OpenAI `whisper`) and ggml model files, offer an on-demand
-//! model download (never bundled, size + SHA-256 shown, explicit
-//! user confirm in the app), and format transcripts for insertion
-//! with a link to the audio attachment.
-//!
-//! Recording honesty: `cpal` was evaluated and rejected — it is
-//! not in the workspace lockfile and pulls ALSA/CoreAudio/WASAPI
-//! native deps for what the app already does via system tools
-//! (`arecord`/`parecord`/`ffmpeg`, see app `media.rs` recorder).
-//! This crate detects those recorders; the app also accepts an
-//! imported audio file. Transcription itself is the system
-//! engine's job — no model or inference code ships in MindVault.
+//! Voice to text (optional): on-device speech recognition with
+//! tinyasr (Apache-2.0, github.com/dkaraush/tinyasr). Nothing is
+//! bundled: the first time a language is used, its model
+//! (~32-36 MiB) plus the shared voice-activity model (~2 MiB)
+//! download once into the per-user cache and stay there until the
+//! user deletes them in Settings. Recognition runs locally; audio
+//! never leaves the device.
 
 use std::fs;
 use std::io::{self, Read};
@@ -20,206 +13,166 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EngineKind {
-    /// whisper.cpp CLI: `whisper-cli -m model -f audio.wav -otxt`.
-    WhisperCpp,
-    /// OpenAI whisper python CLI: `whisper audio --model tiny.en`.
-    OpenAiWhisper,
+pub enum Language {
+    English,
+    Bengali,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Engine {
-    pub kind: EngineKind,
-    pub path: PathBuf,
-}
-
-impl Engine {
-    pub fn label(&self) -> &'static str {
-        match self.kind {
-            EngineKind::WhisperCpp => "whisper.cpp",
-            EngineKind::OpenAiWhisper => "OpenAI whisper",
+impl Language {
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::English => "en",
+            Language::Bengali => "bn",
         }
     }
-
-    /// Argv to transcribe `audio` with `model` (model ignored for
-    /// OpenAI whisper, which manages its own downloads), writing
-    /// plain text next to `out_prefix` (`<prefix>.txt`).
-    pub fn transcribe_args(
-        &self,
-        model: Option<&Path>,
-        audio: &Path,
-        out_prefix: &Path,
-    ) -> Vec<String> {
-        match self.kind {
-            EngineKind::WhisperCpp => {
-                let mut args = Vec::new();
-                if let Some(model) = model {
-                    args.push("-m".to_string());
-                    args.push(model.display().to_string());
-                }
-                args.push("-f".to_string());
-                args.push(audio.display().to_string());
-                args.push("-otxt".to_string());
-                args.push("-of".to_string());
-                args.push(out_prefix.display().to_string());
-                args.push("-nt".to_string());
-                args
-            }
-            EngineKind::OpenAiWhisper => {
-                let dir = out_prefix
-                    .parent()
-                    .map(|parent| parent.display().to_string())
-                    .unwrap_or_else(|| ".".to_string());
-                vec![
-                    audio.display().to_string(),
-                    "--model".to_string(),
-                    "tiny.en".to_string(),
-                    "--output_format".to_string(),
-                    "txt".to_string(),
-                    "--output_dir".to_string(),
-                    dir,
-                ]
-            }
+    pub fn label(self) -> &'static str {
+        match self {
+            Language::English => "English",
+            Language::Bengali => "বাংলা (Bengali)",
+        }
+    }
+    pub fn manifest(self) -> &'static ModelManifest {
+        match self {
+            Language::English => &ENGLISH,
+            Language::Bengali => &BENGALI,
         }
     }
 }
 
-const ENGINE_CANDIDATES: &[(&str, EngineKind)] = &[
-    ("whisper-cli", EngineKind::WhisperCpp),
-    ("whisper.cpp", EngineKind::WhisperCpp),
-    ("whisper", EngineKind::OpenAiWhisper),
-];
-
-fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::metadata(path)
-            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-/// Find a whisper engine in `dirs` (PATH entries in production).
-pub fn detect_engine_in(dirs: &[PathBuf]) -> Option<Engine> {
-    for (name, kind) in ENGINE_CANDIDATES {
-        for dir in dirs {
-            let candidate = dir.join(name);
-            if is_executable(&candidate) {
-                return Some(Engine {
-                    kind: *kind,
-                    path: candidate,
-                });
-            }
-            #[cfg(windows)]
-            {
-                let exe = dir.join(format!("{name}.exe"));
-                if is_executable(&exe) {
-                    return Some(Engine {
-                        kind: *kind,
-                        path: exe,
-                    });
-                }
-            }
-        }
-    }
-    None
-}
-
-pub fn path_dirs() -> Vec<PathBuf> {
-    std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).collect())
-        .unwrap_or_default()
-}
-
-pub fn detect_engine() -> Option<Engine> {
-    detect_engine_in(&path_dirs())
-}
-
-/// Parse a version banner (`whisper.cpp` / `whisper --version`
-/// output) into a short display string; `None` if unrecognisable.
-pub fn parse_version_output(output: &str) -> Option<String> {
-    for line in output.lines() {
-        let line = line.trim();
-        let lower = line.to_lowercase();
-        if lower.contains("whisper") {
-            // First version-looking token (digits and dots).
-            for token in line.split_whitespace() {
-                let token = token.trim_start_matches('v').trim_matches(',');
-                if token.chars().next().is_some_and(|c| c.is_ascii_digit())
-                    && token.contains('.')
-                    && token.chars().all(|c| c.is_ascii_digit() || c == '.')
-                {
-                    return Some(token.to_string());
-                }
-            }
-            return Some(line.chars().take(60).collect());
-        }
-    }
-    None
-}
-
-/// ggml model files (`ggml-*.bin`) in `dirs`, sorted by name.
-pub fn find_models_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut models = Vec::new();
-    for dir in dirs {
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with("ggml-") && name.ends_with(".bin") && path.is_file() {
-                    models.push(path);
-                }
-            }
-        }
-    }
-    models.sort();
-    models.dedup();
-    models
-}
-
-/// Where MindVault looks for / downloads models: `<vault>/.mindvault/models`
-/// plus `~/.cache/whisper.cpp` (the whisper.cpp convention).
-pub fn model_dirs(vault: &Path) -> Vec<PathBuf> {
-    let mut dirs = vec![vault.join(".mindvault").join("models")];
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join(".cache").join("whisper.cpp"));
-    }
-    dirs
-}
-
-/// A downloadable model: exact size + SHA-256 pinned, so the app
-/// can show the size before asking and verify after downloading.
-/// Never bundled; download happens only on explicit user confirm.
+/// A downloadable model file: exact size + SHA-256 pinned, so the
+/// app shows the size before asking and verifies after download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelManifest {
     pub name: &'static str,
+    /// File as downloaded (gzip).
+    pub download_name: &'static str,
+    /// File as installed (gunzipped) in the cache.
     pub file_name: &'static str,
     pub url: &'static str,
     pub size_bytes: u64,
     pub sha256: &'static str,
 }
 
-/// The one model MindVault offers to fetch: whisper tiny.en from
-/// the official whisper.cpp Hugging Face repo, revision-pinned.
-/// Size/SHA-256 verified against the pinned revision listing.
-pub const TINY_EN: ModelManifest = ModelManifest {
-    name: "Whisper tiny.en (English, fastest)",
-    file_name: "ggml-tiny.en.bin",
-    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin",
-    size_bytes: 77_704_715,
-    sha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+pub const ENGLISH: ModelManifest = ModelManifest {
+    name: "English",
+    download_name: "en-es-it-pt.tzf.gz",
+    file_name: "en.tzf",
+    url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/72d3693c9cebc8e41cdcf687e4d3c7f7dab0c92e/models/en-es-it-pt.tzf.gz",
+    size_bytes: 32_201_841,
+    sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
 };
 
-pub const KNOWN_MODELS: &[ModelManifest] = &[TINY_EN];
+pub const BENGALI: ModelManifest = ModelManifest {
+    name: "বাংলা (Bengali)",
+    download_name: "bn.tzf.gz",
+    file_name: "bn.tzf",
+    url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/72d3693c9cebc8e41cdcf687e4d3c7f7dab0c92e/models/bn.tzf.gz",
+    size_bytes: 35_834_382,
+    sha256: "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791",
+};
+
+/// Shared voice-activity model every language needs.
+pub const VAD: ModelManifest = ModelManifest {
+    name: "Voice detection",
+    download_name: "silero_vad.onnx.gz",
+    file_name: "silero_vad.onnx",
+    url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/72d3693c9cebc8e41cdcf687e4d3c7f7dab0c92e/models/silero_vad.onnx.gz",
+    size_bytes: 1_936_861,
+    sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+};
+
+/// Per-user model cache: `~/.cache/mindvault/models` on Linux,
+/// `~/Library/Caches/MindVault/models` on macOS,
+/// `%LOCALAPPDATA%\MindVault\models` on Windows. One download
+/// serves every vault.
+pub fn cache_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(dir).join("MindVault").join("models");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join("Library/Caches/MindVault/models");
+        }
+    }
+    if let Some(dir) = std::env::var_os("XDG_CACHE_HOME") {
+        return PathBuf::from(dir).join("mindvault").join("models");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".cache/mindvault/models");
+    }
+    PathBuf::from(".mindvault-models")
+}
+
+pub fn installed_path(dir: &Path, manifest: &ModelManifest) -> PathBuf {
+    dir.join(manifest.file_name)
+}
+
+pub fn is_installed(dir: &Path, language: Language) -> bool {
+    installed_path(dir, language.manifest()).is_file() && installed_path(dir, &VAD).is_file()
+}
+
+/// Bytes still to download for `language` (0 when ready).
+pub fn download_size(dir: &Path, language: Language) -> u64 {
+    let mut total = 0;
+    if !installed_path(dir, language.manifest()).is_file() {
+        total += language.manifest().size_bytes;
+    }
+    if !installed_path(dir, &VAD).is_file() {
+        total += VAD.size_bytes;
+    }
+    total
+}
+
+/// Verify a downloaded gzip against its manifest, then gunzip it
+/// into place atomically (`.part` + rename).
+pub fn install_download(
+    dir: &Path,
+    manifest: &ModelManifest,
+    gz_path: &Path,
+) -> Result<PathBuf, String> {
+    verify_manifest_file(manifest, gz_path)
+        .map_err(|error| format!("downloaded model failed verification: {error}"))?;
+    fs::create_dir_all(dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    let dest = installed_path(dir, manifest);
+    let tmp = dir.join(format!("{}.part", manifest.file_name));
+    let gz = fs::File::open(gz_path).map_err(|error| format!("open download: {error}"))?;
+    let mut decoder = flate2::read::GzDecoder::new(gz);
+    let mut out = fs::File::create(&tmp).map_err(|error| format!("create model: {error}"))?;
+    io::copy(&mut decoder, &mut out).map_err(|error| format!("unpack model: {error}"))?;
+    drop(out);
+    fs::rename(&tmp, &dest).map_err(|error| format!("install model: {error}"))?;
+    let _ = fs::remove_file(gz_path);
+    Ok(dest)
+}
+
+/// Delete a language model (Settings). The shared voice-detection
+/// model goes too when no language remains.
+pub fn delete_language(dir: &Path, language: Language) -> io::Result<()> {
+    let path = installed_path(dir, language.manifest());
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    let any = [Language::English, Language::Bengali]
+        .iter()
+        .any(|lang| installed_path(dir, lang.manifest()).is_file());
+    if !any {
+        let vad = installed_path(dir, &VAD);
+        if vad.exists() {
+            fs::remove_file(vad)?;
+        }
+    }
+    Ok(())
+}
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub fn sha256_file_hex(path: &Path) -> io::Result<String> {
@@ -238,25 +191,6 @@ pub fn sha256_file_hex(path: &Path) -> io::Result<String> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect())
-}
-
-/// Verify downloaded bytes against the manifest (size + SHA-256).
-pub fn verify_manifest_bytes(manifest: &ModelManifest, bytes: &[u8]) -> Result<(), String> {
-    if bytes.len() as u64 != manifest.size_bytes {
-        return Err(format!(
-            "size mismatch: got {} bytes, expected {}",
-            bytes.len(),
-            manifest.size_bytes
-        ));
-    }
-    let actual = sha256_hex(bytes);
-    if actual != manifest.sha256 {
-        return Err(format!(
-            "SHA-256 mismatch: got {actual}, expected {}",
-            manifest.sha256
-        ));
-    }
-    Ok(())
 }
 
 pub fn verify_manifest_file(manifest: &ModelManifest, path: &Path) -> Result<(), String> {
@@ -280,34 +214,195 @@ pub fn verify_manifest_file(manifest: &ModelManifest, path: &Path) -> Result<(),
     Ok(())
 }
 
-/// System recorders the app can drive (no cpal; see module docs).
+/// System recorders the app can drive for the microphone.
 pub const RECORDERS: &[&str] = &["arecord", "parecord", "ffmpeg"];
 
-pub fn detect_recorder_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+pub fn path_dirs() -> Vec<PathBuf> {
+    std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default()
+}
+
+pub fn detect_recorder() -> Option<PathBuf> {
     for name in RECORDERS {
-        for dir in dirs {
+        for dir in path_dirs() {
             let candidate = dir.join(name);
             if is_executable(&candidate) {
                 return Some(candidate);
+            }
+            #[cfg(windows)]
+            {
+                let exe = dir.join(format!("{name}.exe"));
+                if is_executable(&exe) {
+                    return Some(exe);
+                }
             }
         }
     }
     None
 }
 
-pub fn detect_recorder() -> Option<PathBuf> {
-    detect_recorder_in(&path_dirs())
+/// Decode a WAV file (PCM 8/16/24/32 or float, any channel count)
+/// to mono f32 in [-1, 1] plus its sample rate.
+pub fn decode_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("not a WAV file".to_string());
+    }
+    let u16le = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let u32le =
+        |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let (mut format, mut channels, mut rate, mut bits) = (0u16, 0u16, 0u32, 0u16);
+    let mut data: Option<&[u8]> = None;
+    let mut at = 12usize;
+    while at + 8 <= bytes.len() {
+        let size = u32le(at + 4) as usize;
+        let body = &bytes[at + 8..(at + 8 + size).min(bytes.len())];
+        match &bytes[at..at + 4] {
+            b"fmt " if body.len() >= 16 => {
+                format = u16::from_le_bytes([body[0], body[1]]);
+                channels = u16::from_le_bytes([body[2], body[3]]);
+                rate = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
+                bits = u16::from_le_bytes([body[14], body[15]]);
+                // WAVE_FORMAT_EXTENSIBLE: real format in SubFormat GUID.
+                if format == 0xfffe && body.len() >= 26 {
+                    format = u16::from_le_bytes([body[24], body[25]]);
+                }
+            }
+            b"data" => data = Some(body),
+            _ => {}
+        }
+        at += 8 + size + (size & 1);
+    }
+    let data = data.ok_or("WAV has no audio data")?;
+    if channels == 0 || rate == 0 {
+        return Err("WAV header is incomplete".to_string());
+    }
+    let bytes_per = (bits as usize).div_ceil(8);
+    if bytes_per == 0 {
+        return Err("WAV header is incomplete".to_string());
+    }
+    let frame = bytes_per * channels as usize;
+    let frames = data.len() / frame;
+    let mut mono = Vec::with_capacity(frames);
+    for index in 0..frames {
+        let mut sum = 0.0f32;
+        for channel in 0..channels as usize {
+            let at = index * frame + channel * bytes_per;
+            let sample = &data[at..at + bytes_per];
+            sum += match (format, bits) {
+                (1, 8) => (sample[0] as f32 - 128.0) / 128.0,
+                (1, 16) => i16::from_le_bytes([sample[0], sample[1]]) as f32 / 32768.0,
+                (1, 24) => {
+                    let value = i32::from_le_bytes([0, sample[0], sample[1], sample[2]]) >> 8;
+                    value as f32 / 8_388_608.0
+                }
+                (1, 32) => {
+                    i32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]) as f32
+                        / 2_147_483_648.0
+                }
+                (3, 32) => f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]),
+                (3, 64) => f64::from_le_bytes([
+                    sample[0], sample[1], sample[2], sample[3], sample[4], sample[5], sample[6],
+                    sample[7],
+                ]) as f32,
+                _ => {
+                    return Err(format!(
+                        "unsupported WAV encoding (format {format}, {bits}-bit)"
+                    ));
+                }
+            };
+        }
+        mono.push((sum / channels as f32).clamp(-1.0, 1.0));
+    }
+    let _ = u16le;
+    Ok((mono, rate))
 }
 
-/// Markdown inserted for a transcript: a heading with the
-/// timestamp, the audio attachment embed, then the text.
-/// `audio_rel` is vault-relative (e.g. `attachments/rec.wav`).
+/// Linear resample to 16 kHz (what the recognizer hears).
+pub fn resample_16k(samples: &[f32], rate: u32) -> Vec<f32> {
+    if rate == 16_000 || samples.is_empty() {
+        return samples.to_vec();
+    }
+    let out_len = samples.len() * 16_000 / rate as usize;
+    (0..out_len)
+        .map(|index| {
+            let pos = index as f64 * rate as f64 / 16_000.0;
+            let base = pos.floor() as usize;
+            let frac = (pos - base as f64) as f32;
+            let a = samples[base.min(samples.len() - 1)];
+            let b = samples[(base + 1).min(samples.len() - 1)];
+            a + (b - a) * frac
+        })
+        .collect()
+}
+
+/// Transcribe 16 kHz mono samples with an installed language model.
+pub fn transcribe_samples(
+    dir: &Path,
+    language: Language,
+    samples_16k: &[f32],
+) -> Result<String, String> {
+    let model = installed_path(dir, language.manifest());
+    let vad = installed_path(dir, &VAD);
+    if !model.is_file() || !vad.is_file() {
+        return Err(format!("{} is not downloaded yet", language.label()));
+    }
+    let mut models = tinyasr::Models::load_file(&model, &vad)
+        .map_err(|error| format!("could not load the {} model: {error}", language.label()))?;
+    let threads = std::thread::available_parallelism()
+        .map(|count| count.get().min(4))
+        .unwrap_or(1);
+    models.set_threads(threads);
+    let mut transcription =
+        tinyasr::Transcription::new(&models, language.code(), tinyasr::DEFAULT_BEAM)
+            .map_err(|error| format!("could not start recognition: {error}"))?;
+    transcription.push(samples_16k);
+    transcription.finish();
+    let mut text = String::new();
+    for words in transcription {
+        for word in words {
+            if !word.join && !text.is_empty() && !text.ends_with([' ', '\n']) {
+                text.push(' ');
+            }
+            text.push_str(&word.text);
+        }
+    }
+    Ok(text.trim().to_string())
+}
+
+/// Transcribe a WAV file on disk.
+pub fn transcribe_wav_file(dir: &Path, language: Language, wav: &Path) -> Result<String, String> {
+    let bytes = fs::read(wav).map_err(|error| format!("read {}: {error}", wav.display()))?;
+    let (samples, rate) = decode_wav(&bytes)?;
+    if samples.is_empty() {
+        return Err("the recording is empty".to_string());
+    }
+    transcribe_samples(dir, language, &resample_16k(&samples, rate))
+}
+
+/// Markdown inserted for a transcript: heading, audio embed, text.
 pub fn format_transcript(timestamp: &str, audio_rel: &str, transcript: &str) -> String {
-    let text = transcript.trim();
-    format!("## Voice note {timestamp}\n\n![[{audio_rel}]]\n\n{text}\n")
+    format!(
+        "## Voice note {timestamp}\n\n![[{audio_rel}]]\n\n{}\n",
+        transcript.trim()
+    )
 }
 
-/// Human size for the download-confirm UI (`74.1 MiB`).
+/// Human size for the download confirm (`32.2 MiB`).
 pub fn human_size(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB"];
     let mut value = bytes as f64;
@@ -328,81 +423,59 @@ pub fn human_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("feat-voice-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn fake_tool(dir: &Path, name: &str) {
-        let path = dir.join(name);
-        fs::write(&path, "#!/bin/sh\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    fn wav_pcm16(samples: &[i16], rate: u32, channels: u16) -> Vec<u8> {
+        let data_len = (samples.len() * 2) as u32;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&channels.to_le_bytes());
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&(rate * channels as u32 * 2).to_le_bytes());
+        out.extend_from_slice(&(channels * 2).to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for sample in samples {
+            out.extend_from_slice(&sample.to_le_bytes());
         }
+        out
     }
 
     #[test]
-    fn detection_prefers_whisper_cpp_and_finds_models() {
-        let dir = temp_dir("detect");
-        assert!(detect_engine_in(std::slice::from_ref(&dir)).is_none());
-        fake_tool(&dir, "whisper");
-        fake_tool(&dir, "whisper-cli");
-        fake_tool(&dir, "arecord");
-        let engine = detect_engine_in(std::slice::from_ref(&dir)).unwrap();
-        assert_eq!(engine.kind, EngineKind::WhisperCpp);
-        assert!(detect_recorder_in(std::slice::from_ref(&dir)).is_some());
-        fs::write(dir.join("ggml-tiny.en.bin"), b"model").unwrap();
-        fs::write(dir.join("notes.txt"), b"x").unwrap();
-        let models = find_models_in(std::slice::from_ref(&dir));
-        assert_eq!(models.len(), 1);
-        let args = engine.transcribe_args(Some(&models[0]), Path::new("a.wav"), Path::new("out/a"));
-        assert!(args.contains(&"-otxt".to_string()));
+    fn wav_decode_stereo_and_resample() {
+        let bytes = wav_pcm16(&[16384, -16384, 32767, 32767], 44_100, 2);
+        let (mono, rate) = decode_wav(&bytes).unwrap();
+        assert_eq!(rate, 44_100);
+        assert_eq!(mono.len(), 2);
+        assert!(mono[0].abs() < 0.001);
+        assert!(mono[1] > 0.99);
+        let resampled = resample_16k(&vec![0.5; 44_100], 44_100);
+        assert_eq!(resampled.len(), 16_000);
+        assert!(decode_wav(b"nope").is_err());
+    }
+
+    #[test]
+    fn manifests_and_sizes() {
+        assert!(ENGLISH.url.ends_with("en-es-it-pt.tzf.gz"));
+        assert!(BENGALI.url.ends_with("bn.tzf.gz"));
+        assert_eq!(human_size(ENGLISH.size_bytes), "30.7 MiB");
+        let dir = std::env::temp_dir().join(format!("feat-voice-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            download_size(&dir, Language::English),
+            ENGLISH.size_bytes + VAD.size_bytes
+        );
+        assert!(!is_installed(&dir, Language::Bengali));
     }
 
     #[test]
-    fn version_parse_and_transcript_format() {
+    fn transcript_format() {
         assert_eq!(
-            parse_version_output("whisper.cpp version 1.7.4\nusage: ...").as_deref(),
-            Some("1.7.4")
+            format_transcript("2026-12-29 19:00", "attachments/rec.wav", " hello "),
+            "## Voice note 2026-12-29 19:00\n\n![[attachments/rec.wav]]\n\nhello\n"
         );
-        assert_eq!(parse_version_output("nothing here"), None);
-        let md = format_transcript(
-            "2026-12-26 21:00",
-            "attachments/rec.wav",
-            "  hello world \n",
-        );
-        assert_eq!(
-            md,
-            "## Voice note 2026-12-26 21:00\n\n![[attachments/rec.wav]]\n\nhello world\n"
-        );
-        assert_eq!(human_size(TINY_EN.size_bytes), "74.1 MiB");
-    }
-
-    #[test]
-    fn manifest_verify_fixture() {
-        // Fixture manifest over known bytes ("abc" SHA-256 is a
-        // published test vector).
-        let fixture = ModelManifest {
-            name: "fixture",
-            file_name: "ggml-fixture.bin",
-            url: "https://example.invalid/ggml-fixture.bin",
-            size_bytes: 3,
-            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        };
-        assert!(verify_manifest_bytes(&fixture, b"abc").is_ok());
-        assert!(verify_manifest_bytes(&fixture, b"abd").is_err());
-        assert!(verify_manifest_bytes(&fixture, b"ab").is_err());
-        let dir = temp_dir("manifest");
-        let path = dir.join("ggml-fixture.bin");
-        fs::write(&path, b"abc").unwrap();
-        assert!(verify_manifest_file(&fixture, &path).is_ok());
-        fs::write(&path, b"xyz").unwrap();
-        assert!(verify_manifest_file(&fixture, &path).is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

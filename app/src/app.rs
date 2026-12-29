@@ -533,7 +533,7 @@ pub struct NotesApp {
     /// ffplay-backed playback (Wave 10).
     player: crate::media::Player,
     /// Live audio recording, when the recorder is running (Wave 10).
-    recorder: Option<crate::media::Recorder>,
+    pub(crate) recorder: Option<crate::media::Recorder>,
     /// Generation guard for the playback/recording repaint tick.
     media_tick_gen: u64,
     /// Settings text field for the attachments folder.

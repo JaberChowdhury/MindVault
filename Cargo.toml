@@ -21,6 +21,7 @@ members = [
     "crates/florilegium",
     "crates/feat-capture",
     "crates/feat-voice",
+    "crates/tinyasr",
     "crates/feat-backup",
     "crates/feat-flashcards",
     "crates/feat-study",
