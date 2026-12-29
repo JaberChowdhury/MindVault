@@ -9,9 +9,21 @@ import { dirname, join } from 'node:path';
 const API = 'https://api.github.com/repos/JaberChowdhury/MindVault/releases?per_page=100';
 const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'releases-snapshot.json');
 
-const res = await fetch(API, {
-  headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'mindvault-website' },
-});
+// Authenticate when a token exists (CI sets GH_TOKEN): unauthenticated
+// calls share the runner IP's 60/hr limit and 403'd, leaving the site
+// a release behind. Retry 403/429/5xx with backoff, honour Retry-After.
+const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+let res;
+for (let attempt = 0; ; attempt++) {
+  res = await fetch(API, { headers: {
+    Accept: 'application/vnd.github+json', 'User-Agent': 'mindvault-website',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  }});
+  if (res.ok || attempt >= 3 || ![403, 429, 500, 502, 503].includes(res.status)) break;
+  const wait = Math.min(60, Number(res.headers.get('retry-after')) || 2 ** attempt * 5);
+  console.warn(`GitHub API ${res.status}, retrying in ${wait}s`);
+  await new Promise((r) => setTimeout(r, wait * 1000));
+}
 if (!res.ok) throw new Error(`GitHub API ${res.status}`);
 const raw = await res.json();
 

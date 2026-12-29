@@ -1,6 +1,59 @@
 {
-  "fetched_at": "2026-12-28T17:35:17.807Z",
+  "fetched_at": "2026-12-29T03:18:47.020Z",
   "releases": [
+    {
+      "tag_name": "v0.0.13",
+      "name": "v0.0.13",
+      "body": "<!-- mindvault-changelog -->\n## What's new in v0.0.13\n\nAll changes since v0.0.12 (8 commits).\n\n### ✨ Features\n\n- **todo:** search assignee/subtasks/note_link, import Trello checklists+comments and Obsidian subtasks (`db5b7d8`)\n\n### 🤖 CI\n\n- **windows:** smoke launch + screenshot + visual QA, PDF-export memory gate (`1b15649`)\n- **windows:** temp push trigger to prove smoke workflow pre-merge (`48c7e76`)\n- **windows:** smoke on main pushes (`1f0dd3c`)\n\n### 🧹 Chores\n\n- **release:** update.json for v0.0.12 (`550e61d`)\n- **web:** releases snapshot for v0.0.12 (`7011693`)\n- **release:** v0.0.13 (`f9cea92`)\n\n### 🔧 Other changes\n\n- copy: professional plain-language pass across app, website and README (`2edba54`)\n\n### Contributors\n\ngithub-actions[bot]\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.12...v0.0.13\n<!-- /mindvault-changelog -->\n\n",
+      "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.13",
+      "published_at": "2026-12-28T19:33:49Z",
+      "prerelease": false,
+      "draft": false,
+      "assets": [
+        {
+          "name": "mindvault-v0.0.13-linux-x86_64.AppImage",
+          "size": 57264632,
+          "download_count": 1,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.13/mindvault-v0.0.13-linux-x86_64.AppImage"
+        },
+        {
+          "name": "mindvault-v0.0.13-linux-x86_64.deb",
+          "size": 47372964,
+          "download_count": 1,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.13/mindvault-v0.0.13-linux-x86_64.deb"
+        },
+        {
+          "name": "mindvault-v0.0.13-linux-x86_64.rpm",
+          "size": 47398834,
+          "download_count": 1,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.13/mindvault-v0.0.13-linux-x86_64.rpm"
+        },
+        {
+          "name": "mindvault-v0.0.13-linux-x86_64.tar.gz",
+          "size": 61615440,
+          "download_count": 1,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.13/mindvault-v0.0.13-linux-x86_64.tar.gz"
+        },
+        {
+          "name": "mindvault-v0.0.13-windows-x86_64-setup.exe",
+          "size": 40221928,
+          "download_count": 1,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.13/mindvault-v0.0.13-windows-x86_64-setup.exe"
+        },
+        {
+          "name": "mindvault-v0.0.13-windows-x86_64.zip",
+          "size": 56725210,
+          "download_count": 1,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.13/mindvault-v0.0.13-windows-x86_64.zip"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 624,
+          "download_count": 1,
+          "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.13/SHA256SUMS"
+        }
+      ]
+    },
     {
       "tag_name": "v0.0.12",
       "name": "v0.0.12",
@@ -13,43 +66,43 @@
         {
           "name": "mindvault-v0.0.12-linux-x86_64.AppImage",
           "size": 57281016,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.AppImage"
         },
         {
           "name": "mindvault-v0.0.12-linux-x86_64.deb",
           "size": 47367762,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.deb"
         },
         {
           "name": "mindvault-v0.0.12-linux-x86_64.rpm",
           "size": 47382475,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.rpm"
         },
         {
           "name": "mindvault-v0.0.12-linux-x86_64.tar.gz",
           "size": 61589313,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-linux-x86_64.tar.gz"
         },
         {
           "name": "mindvault-v0.0.12-windows-x86_64-setup.exe",
           "size": 40313091,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-windows-x86_64-setup.exe"
         },
         {
           "name": "mindvault-v0.0.12-windows-x86_64.zip",
           "size": 56712981,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/mindvault-v0.0.12-windows-x86_64.zip"
         },
         {
           "name": "SHA256SUMS",
           "size": 624,
-          "download_count": 0,
+          "download_count": 1,
           "browser_download_url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.12/SHA256SUMS"
         }
       ]

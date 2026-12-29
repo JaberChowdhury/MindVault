@@ -874,7 +874,7 @@ jobs:
         run: |
           git fetch origin main
           git checkout -B main origin/main
-          node web/scripts/update-releases-snapshot.mjs || { echo "snapshot refresh failed; client-side refresh still covers the site"; exit 0; }
+          node web/scripts/update-releases-snapshot.mjs || { echo "::warning::releases snapshot refresh failed; static HTML will lag a release"; exit 0; }
           if git diff --quiet -- web/src/data/releases-snapshot.json; then
             echo "snapshot already current"; exit 0
           fi

@@ -173,6 +173,10 @@ const links = [
           const m = (rel.assets ?? []).find((a) => a.name === 'manifest.json');
           v = (m?.updated_at ?? rel.published_at ?? '').replace(/[^0-9]/g, '');
           localStorage.setItem(KEY, JSON.stringify({ v, at: Date.now() }));
+        } else {
+          // Negative-cache failures 1h: a rate-limited visitor must not
+          // re-hit the API on every page view.
+          localStorage.setItem(KEY, JSON.stringify({ v, at: Date.now() - 5 * 60 * 60 * 1000 }));
         }
       }
     } catch { /* offline: stable URLs stand */ }
