@@ -5539,7 +5539,6 @@ fn row_icon(title: &str) -> &'static [u8] {
         ("in exports", glyph::FileText),
         ("properties", glyph::ClipboardList),
         ("backlinks", glyph::Link2),
-        ("fold", glyph::ChevronsDownUp),
         ("brackets", glyph::Brackets),
         ("emphasis", glyph::Italic),
         ("capitalization", glyph::CaseSensitive),
@@ -5561,6 +5560,7 @@ fn row_icon(title: &str) -> &'static [u8] {
         ("new notes folder", glyph::FolderPlus),
         ("location", glyph::FolderPlus),
         ("folder", glyph::Folder),
+        ("fold", glyph::ChevronsDownUp),
         ("excluded", glyph::FileX),
         ("file types", glyph::Files),
         ("file name", glyph::FileText),
@@ -8552,6 +8552,9 @@ mod tests {
         assert_eq!(row_icon("Vault path"), glyph::FolderOpen);
         assert_eq!(row_icon("Enable MCP server for this vault"), glyph::Server);
         assert_eq!(row_icon("Editor font"), glyph::Type);
+        assert_eq!(row_icon("Templates folder"), glyph::LayoutTemplate);
+        assert_eq!(row_icon("Attachments folder"), glyph::Paperclip);
+        assert_ne!(row_icon("Folder"), glyph::ChevronsDownUp);
         // Unknown/dynamic titles fall back to the sliders.
         assert_eq!(row_icon("Something entirely new"), glyph::SlidersHorizontal);
         // Every searchable row title has a specific icon, not the
