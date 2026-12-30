@@ -1,6 +1,6 @@
 # MindVault website
 
-Astro static site. Not deployed yet — MD will deploy on Vercel.
+Astro static site, live at https://jaberchowdhury.github.io/MindVault/ (GitHub Pages).
 
 ```sh
 cd web
@@ -9,12 +9,13 @@ npm run dev     # local preview
 npm run build   # dist/
 ```
 
-## Deploy on Vercel (when ready)
+## Deploy
 
-1. Import `JaberChowdhury/MindVault` in Vercel.
-2. **Root Directory: `web`** — this is the one setting that matters;
-   framework (Astro), build command and output (`dist`) are in `vercel.json`.
-3. Deploy. Then set `site` in `astro.config.mjs` to the production domain.
+GitHub Pages, free. `.github/workflows/pages.yml` builds `web/` and
+deploys on every push to `main` that touches `web/`. The site lives
+under the `/MindVault` base path (`astro.config.mjs`); internal links
+use `import.meta.env.BASE_URL`. Moved off Vercel 2026-12-30 after the
+free tier hit its limit and returned 402.
 
 ## Content rules
 
