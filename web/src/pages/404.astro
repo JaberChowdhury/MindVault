@@ -10,11 +10,11 @@ import Icon from '../components/Icon.astro';
       <h1 id="not-found-title">This note does not exist.</h1>
       <p class="lede">The link points at <code>[[this-page]]</code>, and the vault has no such note. It may have moved, or the address has a typo.</p>
       <div class="actions">
-        <a class="btn btn--ink" href="/">Back to the vault</a>
-        <a class="btn btn--card" href="/features/">Features</a>
-        <a class="btn btn--card" href="/download/"><Icon name="download" size={16} /> Download</a>
+        <a class="btn btn--ink" href={`${import.meta.env.BASE_URL}}`>Back to the vault</a>
+        <a class="btn btn--card" href={`${import.meta.env.BASE_URL}features/}`>Features</a>
+        <a class="btn btn--card" href={`${import.meta.env.BASE_URL}download/}`><Icon name="download" size={16} /> Download</a>
       </div>
-      <p class="also">Or read the <a href="/releases/">releases</a> and the <a href="/benchmark/">benchmark</a>.</p>
+      <p class="also">Or read the <a href={`${import.meta.env.BASE_URL}releases/}`>releases</a> and the <a href={`${import.meta.env.BASE_URL}benchmark/}`>benchmark</a>.</p>
     </div>
   </section>
 </main>

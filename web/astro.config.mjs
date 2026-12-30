@@ -1,8 +1,10 @@
 import { defineConfig } from 'astro/config';
 
-// Static site, deployed on Vercel with root directory `web`.
-// Set `site` once the production domain is known.
+// Static site on GitHub Pages (free, no bandwidth cap at this size).
+// Project site, so everything lives under the /MindVault base path;
+// internal links use import.meta.env.BASE_URL.
 export default defineConfig({
-  // No link prefetching: every prefetched page is a CDN request.
+  site: 'https://jaberchowdhury.github.io',
+  base: '/MindVault',
   prefetch: false,
 });

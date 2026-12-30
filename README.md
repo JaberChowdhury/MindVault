@@ -96,7 +96,7 @@ Delete the app and your vault folder is untouched, readable by any Markdown tool
 |---|---|
 | ![Terminal](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/terminal-dark.webp) | ![PDF export](https://github.com/JaberChowdhury/MindVault/releases/download/website-assets/pdf-export-dark.webp) |
 
-More on the [website](https://mindvault-note.vercel.app).
+More on the [website](https://jaberchowdhury.github.io/MindVault/).
 
 ## Features
 
