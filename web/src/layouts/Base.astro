@@ -4,11 +4,12 @@ import { ClientRouter } from 'astro:transitions';
 import { gh, IMG } from '../data';
 import Icon from '../components/Icon.astro';
 const { title, description, current } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const links = [
-  ['features', 'Features', '/features/'],
-  ['benchmark', 'Benchmark', '/benchmark/'],
-  ['releases', 'Releases', '/releases/'],
-  ['download', 'Download', '/download/'],
+  ['features', 'Features', `${base}/features/`],
+  ['benchmark', 'Benchmark', `${base}/benchmark/`],
+  ['releases', 'Releases', `${base}/releases/`],
+  ['download', 'Download', `${base}/download/`],
 ];
 ---
 <!doctype html>
