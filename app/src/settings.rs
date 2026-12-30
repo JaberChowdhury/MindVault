@@ -1793,7 +1793,8 @@ fn font_slot_row(
                         .flex_1()
                         .min_w_0()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
+                        .child(row_icon_tile(theme, slot.label()))
                         .child(
                             gpui::div()
                                 .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -5209,7 +5210,8 @@ pub(crate) fn disclosure_row(
                 .flex_1()
                 .min_w_0()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(10.0))
+                .child(row_icon_tile(theme, title))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -5454,9 +5456,235 @@ fn help_id(title: &str) -> String {
         .collect()
 }
 
-/// One settings row inside a group card: clean label + ? help
-/// icon on the left, control on the right (MD 2026-12-26 —
-/// descriptions moved into the ? tooltip).
+/// Leading icon for a settings row, picked from its title so all
+/// ~150 rows get one from this single helper instead of 150 call
+/// sites. Keyword rules, specific before generic ("vault path"
+/// before "vault", "tab size" before "tab"); anything unmatched
+/// (plugin/feature rows with dynamic titles) gets the sliders.
+fn row_icon(title: &str) -> &'static [u8] {
+    const RULES: &[(&str, &[u8])] = &[
+        ("language", glyph::Languages),
+        ("locale", glyph::Languages),
+        ("vault path", glyph::FolderOpen),
+        ("vault name", glyph::Archive),
+        ("mcp activity", glyph::ClipboardList),
+        ("destructive", glyph::ShieldAlert),
+        ("mcp", glyph::Server),
+        ("api key", glyph::KeyRound),
+        ("token", glyph::KeyRound),
+        ("permission", glyph::ShieldCheck),
+        ("safe mode", glyph::ShieldCheck),
+        ("recovery", glyph::RotateCcw),
+        ("crash", glyph::TriangleAlert),
+        ("diagnostics", glyph::ClipboardCheck),
+        ("developer", glyph::SquareTerminal),
+        ("system commands", glyph::SquareTerminal),
+        ("click", glyph::MousePointer2),
+        ("hotkey", glyph::Keyboard),
+        ("shortcut", glyph::Keyboard),
+        ("vim", glyph::Keyboard),
+        ("ctrl", glyph::Keyboard),
+        ("emoji", glyph::Sticker),
+        ("what's new", glyph::Sparkles),
+        ("changelog", glyph::Newspaper),
+        ("current version", glyph::Info),
+        ("version", glyph::Info),
+        ("platform", glyph::Cpu),
+        ("last checked", glyph::Clock),
+        ("pending update", glyph::Download),
+        ("channel", glyph::Rss),
+        ("feed", glyph::Rss),
+        ("interval", glyph::Timer),
+        ("frequency", glyph::Timer),
+        ("delay", glyph::Timer),
+        ("auto-commit", glyph::GitCommitHorizontal),
+        ("git", glyph::GitBranch),
+        ("local network", glyph::Network),
+        ("remote", glyph::Cloud),
+        ("webdav", glyph::Cloud),
+        ("pair", glyph::Smartphone),
+        ("device", glyph::Monitor),
+        ("sync", glyph::ArrowRightLeft),
+        ("registry", glyph::Database),
+        ("endpoint", glyph::Globe),
+        ("ai chat", glyph::Bot),
+        ("model", glyph::Bot),
+        ("tesseract", glyph::ScanText),
+        ("ocr", glyph::ScanText),
+        ("voice", glyph::Mic),
+        ("mic", glyph::Mic),
+        ("reminder", glyph::Bell),
+        ("notify", glyph::Bell),
+        ("notification", glyph::Bell),
+        ("startup", glyph::Gauge),
+        ("motion", glyph::Wind),
+        ("base color", glyph::SwatchBook),
+        ("app icon", glyph::Image),
+        ("glass", glyph::Layers),
+        ("corner", glyph::Shapes),
+        ("window", glyph::AppWindow),
+        ("theme", glyph::Palette),
+        ("colour", glyph::Palette),
+        ("color", glyph::Palette),
+        ("accent", glyph::Palette),
+        ("alignment", glyph::TextAlignStart),
+        ("line length", glyph::Ruler),
+        ("line numbers", glyph::ListOrdered),
+        ("indent", glyph::ListIndentIncrease),
+        ("tab size", glyph::MoveHorizontal),
+        ("wrap", glyph::TextWrap),
+        ("line breaks", glyph::Pilcrow),
+        ("blank lines", glyph::Rows3),
+        ("inline title", glyph::Heading1),
+        ("in exports", glyph::FileText),
+        ("properties", glyph::ClipboardList),
+        ("backlinks", glyph::Link2),
+        ("fold", glyph::ChevronsDownUp),
+        ("brackets", glyph::Brackets),
+        ("emphasis", glyph::Italic),
+        ("capitalization", glyph::CaseSensitive),
+        ("dictionary", glyph::BookA),
+        ("spellcheck", glyph::SpellCheck),
+        ("ghost", glyph::Ghost),
+        ("learned", glyph::Ban),
+        ("related", glyph::Network),
+        ("math", glyph::Sigma),
+        ("font", glyph::Type),
+        ("minimum characters", glyph::Type),
+        ("word count", glyph::Hash),
+        ("goal", glyph::Target),
+        ("confirm before deleting", glyph::TriangleAlert),
+        ("delete", glyph::Trash),
+        ("attachments", glyph::Paperclip),
+        ("drawings", glyph::PenLine),
+        ("template", glyph::LayoutTemplate),
+        ("new notes folder", glyph::FolderPlus),
+        ("location", glyph::FolderPlus),
+        ("folder", glyph::Folder),
+        ("excluded", glyph::FileX),
+        ("file types", glyph::Files),
+        ("file name", glyph::FileText),
+        ("filename", glyph::FileText),
+        ("default file", glyph::FileText),
+        ("explorer", glyph::PanelLeft),
+        ("reveal", glyph::Focus),
+        ("sort", glyph::ArrowUpDown),
+        ("search", glyph::Search),
+        ("link", glyph::Link2),
+        ("url", glyph::Link2),
+        ("update", glyph::RefreshCw),
+        ("autosave", glyph::Save),
+        ("save", glyph::Save),
+        ("zoom", glyph::ZoomIn),
+        ("snap", glyph::Magnet),
+        ("card", glyph::SquareKanban),
+        ("canvas", glyph::Frame),
+        ("ribbon", glyph::Ribbon),
+        ("breadcrumb", glyph::ListTree),
+        ("status bar", glyph::PanelBottom),
+        ("publish", glyph::Globe),
+        ("site", glyph::Globe),
+        ("web", glyph::Globe),
+        ("image", glyph::Image),
+        ("export", glyph::FileDown),
+        ("preview", glyph::Eye),
+        ("date and time", glyph::CalendarClock),
+        ("date", glyph::CalendarDays),
+        ("time", glyph::Clock),
+        ("calendar", glyph::CalendarDays),
+        ("typewriter", glyph::Focus),
+        ("focus", glyph::Focus),
+        ("toolbar", glyph::Wrench),
+        ("actions", glyph::Zap),
+        ("source", glyph::Blocks),
+        ("plugin", glyph::Blocks),
+        ("editing mode", glyph::SquarePen),
+        ("new tabs", glyph::LayoutGrid),
+        ("tab", glyph::LayoutGrid),
+        ("per-vault", glyph::Settings2),
+        ("vault", glyph::Archive),
+        ("snapshot", glyph::Archive),
+        ("backup", glyph::Archive),
+        ("copy", glyph::Copy),
+        ("share", glyph::Share2),
+        ("duplicate", glyph::Copy),
+        ("clipper", glyph::Scissors),
+        ("citation", glyph::Quote),
+        ("study", glyph::BookOpen),
+        ("flashcard", glyph::Layers),
+        ("task", glyph::ListChecks),
+        ("todo", glyph::ListChecks),
+        ("graph", glyph::Network),
+        ("table", glyph::Table),
+        ("tag", glyph::Tag),
+        ("bookmark", glyph::Bookmark),
+        ("outline", glyph::ListTree),
+        ("heading", glyph::Heading1),
+        ("title", glyph::Heading1),
+        ("css", glyph::Code),
+        ("snippet", glyph::Code),
+        ("line height", glyph::MoveVertical),
+        ("spacing", glyph::Rows3),
+        ("icon size", glyph::Shapes),
+        ("import", glyph::Import),
+        ("weekly", glyph::CalendarRange),
+        ("monthly", glyph::CalendarRange),
+        ("quarterly", glyph::CalendarRange),
+        ("yearly", glyph::CalendarRange),
+        ("daily", glyph::CalendarRange),
+        ("periodic", glyph::CalendarRange),
+        ("spaces", glyph::Pilcrow),
+        ("ordered list", glyph::ListOrdered),
+        ("secret", glyph::KeyRound),
+        ("keychain", glyph::KeyRound),
+        ("safety", glyph::ShieldCheck),
+        ("connection", glyph::Plug),
+        ("pinned", glyph::Pin),
+        ("macro", glyph::Zap),
+        ("rebind", glyph::Keyboard),
+        ("command", glyph::Command),
+        ("list", glyph::List),
+        ("enabled", glyph::Power),
+        ("enable", glyph::Power),
+        ("status", glyph::Info),
+        ("format", glyph::Type),
+        ("view", glyph::Eye),
+        ("show", glyph::Eye),
+        ("open", glyph::FolderOpen),
+        ("file", glyph::FileText),
+        ("text", glyph::Type),
+    ];
+    let title = title.to_lowercase();
+    RULES
+        .iter()
+        .find(|(keyword, _)| title.contains(keyword))
+        .map_or(glyph::SlidersHorizontal, |(_, icon)| *icon)
+}
+
+/// The 30px rounded tile a row's leading icon sits in.
+fn row_icon_tile(theme: &Theme, title: &str) -> AnyElement {
+    gpui::div()
+        .flex_none()
+        .w(px(30.0))
+        .h(px(30.0))
+        .rounded(px(theme::corner::radius(9.0)))
+        .bg(theme.surface_raised)
+        .border_1()
+        .border_color(theme.border_faint)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            ui::icons::icon(row_icon(title))
+                .size(crate::ui_tokens::icon_16())
+                .text_color(theme.text_muted),
+        )
+        .into_any_element()
+}
+
+/// One settings row inside a group card: leading icon tile +
+/// clean label + ? help icon on the left, control on the right
+/// (MD 2026-12-26 — descriptions moved into the ? tooltip).
 pub(crate) fn setting_row(
     theme: &Theme,
     title: &str,
@@ -5480,7 +5708,8 @@ pub(crate) fn setting_row(
                 .flex_1()
                 .min_w(px(220.0))
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(10.0))
+                .child(row_icon_tile(theme, title))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -8312,6 +8541,28 @@ mod tests {
                     || tab == SettingsTab::CorePlugins,
                 "{} has no search entries",
                 tab.name()
+            );
+        }
+    }
+
+    #[test]
+    fn row_icons_map_titles_and_cover_every_searchable_row() {
+        assert_eq!(row_icon("Language"), glyph::Languages);
+        assert_eq!(row_icon("Vault name"), glyph::Archive);
+        assert_eq!(row_icon("Vault path"), glyph::FolderOpen);
+        assert_eq!(row_icon("Enable MCP server for this vault"), glyph::Server);
+        assert_eq!(row_icon("Editor font"), glyph::Type);
+        // Unknown/dynamic titles fall back to the sliders.
+        assert_eq!(row_icon("Something entirely new"), glyph::SlidersHorizontal);
+        // Every searchable row title has a specific icon, not the
+        // fallback — a new row added to SEARCH_ENTRIES without a
+        // keyword rule fails here instead of shipping bare.
+        for entry in SEARCH_ENTRIES {
+            assert_ne!(
+                row_icon(entry.title),
+                glyph::SlidersHorizontal,
+                "{} falls back to the default row icon",
+                entry.title
             );
         }
     }
