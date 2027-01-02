@@ -30,96 +30,35 @@ SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024]
 SS = 4  # supersample factor over the 512-unit design space
 
 
-def lerp(a, b, t):
-    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def diagonal_gradient(size, stops):
-    """RGB image with a top-left -> bottom-right gradient.
-
-    stops: list of (offset 0..1, (r, g, b)).
-    """
-    small = 256
-    img = Image.new("RGB", (small, small))
-    px = img.load()
-    for y in range(small):
-        for x in range(small):
-            t = (x + y) / (2 * (small - 1))
-            for (o0, c0), (o1, c1) in zip(stops, stops[1:]):
-                if o0 <= t <= o1:
-                    px[x, y] = lerp(c0, c1, (t - o0) / max(o1 - o0, 1e-9))
-                    break
-            else:
-                px[x, y] = stops[-1][1]
-    return img.resize((size, size), Image.BICUBIC)
-
-
 def render(size):
-    """Render the icon at `size` px (design space is 512 units)."""
+    """Render the icon at `size` px (design space is 512 units).
+
+    Four rounded sticks (37x291, spacing 66, rotation 25 degrees clockwise, last
+    coral) centred on a cream rounded tile. Mirrors assets/icon/mindvault.svg.
+    """
     s = size * SS
-    k = s / 512.0  # design-unit -> pixel scale
+    k = s / 512.0
 
     def P(x, y):
         return (x * k, y * k)
 
-    tile = diagonal_gradient(
-        s,
-        [(0.0, (0x2B, 0x2A, 0x6E)), (0.55, (0x1D, 0x2A, 0x6B)),
-         (1.0, (0x0B, 0x6E, 0x7D))],
-    ).convert("RGBA")
-
-    mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        [P(16, 16), P(496, 496)], radius=108 * k, fill=255)
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    img.paste(tile, (0, 0), mask)
-
-    # glass sheen + depth, clipped to the tile
-    overlay = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
-    od.ellipse([P(-150, -110), P(450, 230)], fill=(255, 255, 255, 36))
-    od.ellipse([P(160, 280), P(720, 660)], fill=(0, 0, 0, 46))
-    img.paste(Image.composite(overlay, Image.new("RGBA", (s, s), (0, 0, 0, 0)), mask),
-              (0, 0), Image.composite(overlay.split()[3],
-                                      Image.new("L", (s, s), 0), mask))
-
     d = ImageDraw.Draw(img)
-    # tile rim light
-    d.rounded_rectangle([P(17.5, 17.5), P(494.5, 494.5)], radius=107 * k,
-                        outline=(120, 130, 180, 255), width=max(1, round(3 * k)))
+    d.rounded_rectangle([P(16, 16), P(496, 496)], radius=100 * k,
+                        fill=(0xFF, 0xF3, 0xE0, 255))
 
-    # vault ring: gradient approximated with arc segments
-    ring_box = [P(256 - 152, 256 - 152), P(256 + 152, 256 + 152)]
-    c_from, c_to = (0x7D, 0xD3, 0xFC), (0xA7, 0x8B, 0xFA)
-    steps = 180
-    for i in range(steps):
-        a0 = 360.0 * i / steps
-        # gradient position of the arc midpoint (top-left -> bottom-right)
-        mid = math.radians(a0 + 180.0 / steps)
-        t = (math.cos(mid) + math.sin(mid) + 2) / 4
-        d.arc(ring_box, a0, a0 + 360.0 / steps + 1,
-              fill=lerp(c_from, c_to, t) + (255,), width=round(40 * k))
-
-    # graph links / wheel spokes
-    for x, y in [(256, 128), (368, 330), (144, 330)]:
-        d.line([P(256, 256), P(x, y)], fill=(0xE0, 0xF2, 0xFE, 255),
-               width=round(22 * k))
-        r = 11 * k  # round caps
-        for cx, cy in [(256, 256), (x, y)]:
-            d.ellipse([P(cx, cy)[0] - r, P(cx, cy)[1] - r,
-                       P(cx, cy)[0] + r, P(cx, cy)[1] + r],
-                      fill=(0xE0, 0xF2, 0xFE, 255))
-
-    # satellite notes
-    for (x, y), color in [((256, 118), (0x7D, 0xD3, 0xFC)),
-                          ((378, 338), (0xA7, 0x8B, 0xFA)),
-                          ((134, 338), (0x2D, 0xD4, 0xBF))]:
-        d.ellipse([P(x - 34, y - 34), P(x + 34, y + 34)], fill=color + (255,))
-
-    # hub note
-    d.ellipse([P(210, 210), P(302, 302)], fill=(0xFB, 0xBF, 0x24, 255))
-    d.ellipse([P(210, 210), P(302, 302)], outline=(255, 243, 205, 255),
-              width=max(1, round(6 * k)))
+    ink = (0x2F, 0x28, 0x28, 255)
+    coral = (0xFF, 0x7A, 0x59, 255)
+    for cx, color in [(157, ink), (223, ink), (289, ink), (355, coral)]:
+        # draw the stick upright on its own layer, rotate about its centre
+        layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        ld = ImageDraw.Draw(layer)
+        ld.rounded_rectangle([P(cx - 18.5, 110.5), P(cx + 18.5, 401.5)],
+                             radius=18.5 * k, fill=color)
+        # PIL rotate() is counter-clockwise; SVG rotate(25) clockwise = PIL -25.
+        layer = layer.rotate(-25, resample=Image.BICUBIC,
+                             center=P(cx, 256))
+        img.alpha_composite(layer)
 
     return img.resize((size, size), Image.LANCZOS)
 
