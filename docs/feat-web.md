@@ -60,9 +60,13 @@ established pattern (web viewer, AI, sync).
   scope), stored only in the OS keychain (`share:github-token`),
   never in the vault and never in process argv. Gists are created
   **secret** (unlisted — anyone with the link can read).
-- **Expiry/revoke**: GitHub gists do not expire. Revoke = **Delete
-  gist** in the modal (the last gist per vault is remembered in
-  `.mindvault/share.json`).
+- **Expiry/revoke**: choose Never / 1 hour / 1, 7 or 30 days in
+  the modal (default 7 days). Gists never expire server-side, so
+  MindVault records every shared gist in `.mindvault/share.json`
+  and deletes expired ones on vault open and hourly while running
+  (the expiry is also in the gist description). Honest limit: if
+  MindVault never runs again, the gist stays until deleted by
+  hand. **Delete gist** revokes immediately.
 - Upload-hook config shape exists in `feat-share`
   (`UploadHook`, `{file}` placeholder) but the app does not execute
   hooks yet; local copy + gist are the supported routes.

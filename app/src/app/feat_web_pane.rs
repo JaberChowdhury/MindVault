@@ -5,8 +5,9 @@
 //! toasts. Each feature is a toggleable built-in plugin
 //! (`web-clipper` / `citations` / `share-note`); command gating in
 //! `run_command` refuses when off, and the URI route checks too.
-//! See `docs/feat-web.md` for limits (no JS rendering, gists have no
-//! expiry, bookmarklet rides `mindvault://clip` — no localhost server).
+//! See `docs/feat-web.md` for limits (no JS rendering, gist expiry
+//! is enforced by MindVault's sweep since gists never expire
+//! server-side, bookmarklet rides `mindvault://clip`).
 
 use super::*;
 use crate::secrets::SecretStore as _;
@@ -34,6 +35,8 @@ pub(super) struct FeatWebModal {
     gist_id: Option<String>,
     gist_url: Option<String>,
     token_saved: bool,
+    /// Chosen gist expiry for the next upload.
+    expiry: feat_share::Expiry,
 }
 
 impl NotesApp {
@@ -79,6 +82,7 @@ impl NotesApp {
             gist_id,
             gist_url,
             token_saved,
+            expiry: feat_share::Expiry::Days(7),
         });
         if let (Some(modal), Some(window)) = (&self.feat_web, window) {
             let focus = if kind == FeatWebKind::Share {
@@ -642,7 +646,15 @@ impl NotesApp {
             return;
         };
         let filename = format!("{}.html", clip_stem(&title));
-        let description = format!("Shared from MindVault: {title}");
+        let expiry = self
+            .feat_web
+            .as_ref()
+            .map(|modal| modal.expiry)
+            .unwrap_or(feat_share::Expiry::Never);
+        let now = unix_now();
+        let expires_at = expiry.expires_at(now);
+        let description = feat_share::share_description(&title, expiry, expires_at);
+        let record_title = title.clone();
         self.feat_web_set(Some("Uploading secret gist…".into()), None, true, cx);
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -652,7 +664,13 @@ impl NotesApp {
                 .await;
             this.update(cx, |this, cx| match result {
                 Ok(gist) => {
-                    this.save_share_state(&gist.id, &gist.html_url);
+                    this.record_share(feat_share::ShareRecord {
+                        gist_id: gist.id.clone(),
+                        html_url: gist.html_url.clone(),
+                        title: record_title,
+                        created_at: now,
+                        expires_at,
+                    });
                     if let Some(modal) = &mut this.feat_web {
                         modal.gist_id = Some(gist.id);
                         modal.gist_url = Some(gist.html_url.clone());
@@ -660,8 +678,15 @@ impl NotesApp {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(gist.html_url.clone()));
                     this.feat_web_set(
                         Some(format!(
-                            "Secret gist created and link copied: {} (anyone with the link can read it; gists do not expire — delete to revoke)",
-                            gist.html_url
+                            "Secret gist created and link copied: {} (anyone with the link can read it; {})",
+                            gist.html_url,
+                            match expires_at {
+                                Some(at) => format!(
+                                    "MindVault deletes it after {}",
+                                    feat_share::format_unix_utc(at)
+                                ),
+                                None => "it never expires — delete to revoke".to_string(),
+                            }
                         )),
                         None,
                         false,
@@ -711,13 +736,14 @@ impl NotesApp {
             }
         };
         self.feat_web_set(Some("Deleting gist…".into()), None, true, cx);
+        let revoke_id = gist_id.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move { feat_share::delete_gist(&token, &gist_id) })
                 .await;
             this.update(cx, |this, cx| match result {
                 Ok(()) => {
-                    this.save_share_state("", "");
+                    this.forget_share(&revoke_id);
                     if let Some(modal) = &mut this.feat_web {
                         modal.gist_id = None;
                         modal.gist_url = None;
@@ -737,35 +763,93 @@ impl NotesApp {
             .map(|vault| vault.join(".mindvault").join("share.json"))
     }
 
-    fn load_share_state(&self) -> (Option<String>, Option<String>) {
+    fn load_share_registry(&self) -> feat_share::ShareRegistry {
         let Some(path) = self.share_state_path() else {
-            return (None, None);
+            return feat_share::ShareRegistry::default();
         };
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return (None, None);
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-            return (None, None);
-        };
-        let get = |key: &str| {
-            value
-                .get(key)
-                .and_then(|value| value.as_str())
-                .filter(|value| !value.is_empty())
-                .map(str::to_string)
-        };
-        (get("gist_id"), get("html_url"))
+        std::fs::read_to_string(path)
+            .map(|raw| feat_share::ShareRegistry::from_json(&raw))
+            .unwrap_or_default()
     }
 
-    fn save_share_state(&self, gist_id: &str, html_url: &str) {
+    fn save_share_registry(&self, registry: &feat_share::ShareRegistry) {
         let Some(path) = self.share_state_path() else {
             return;
         };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let value = serde_json::json!({ "gist_id": gist_id, "html_url": html_url });
-        let _ = std::fs::write(path, value.to_string());
+        let _ = std::fs::write(path, registry.to_json());
+    }
+
+    fn load_share_state(&self) -> (Option<String>, Option<String>) {
+        let registry = self.load_share_registry();
+        match registry.latest() {
+            Some(record) => (Some(record.gist_id.clone()), Some(record.html_url.clone())),
+            None => (None, None),
+        }
+    }
+
+    fn record_share(&self, record: feat_share::ShareRecord) {
+        let mut registry = self.load_share_registry();
+        registry.add(record);
+        self.save_share_registry(&registry);
+    }
+
+    fn forget_share(&self, gist_id: &str) {
+        let mut registry = self.load_share_registry();
+        registry.remove(gist_id);
+        self.save_share_registry(&registry);
+    }
+
+    fn cycle_share_expiry(&mut self, cx: &mut Context<Self>) {
+        if let Some(modal) = &mut self.feat_web {
+            modal.expiry = modal.expiry.next();
+        }
+        cx.notify();
+    }
+
+    /// Delete expired shared gists for this vault. Runs on vault
+    /// open and hourly (see `arm_feat_timers`); needs the keychain
+    /// token, without which records stay for a later sweep.
+    pub(crate) fn sweep_expired_shares(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            return;
+        }
+        let registry = self.load_share_registry();
+        let expired = registry.expired(unix_now());
+        if expired.is_empty() {
+            return;
+        }
+        let Ok(token) = self.share_token() else {
+            return;
+        };
+        let vault = self.vault_path.clone();
+        cx.spawn(async move |this, cx| {
+            let deleted = cx
+                .background_spawn(async move {
+                    let mut registry = registry;
+                    let deleted = feat_share::sweep_expired(&mut registry, unix_now(), |id| {
+                        feat_share::delete_gist(&token, id)
+                    });
+                    (registry, deleted)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.vault_path == vault {
+                    let (registry, deleted) = deleted;
+                    if !deleted.is_empty() {
+                        this.save_share_registry(&registry);
+                        this.show_notice(
+                            format!("Deleted {} expired shared gist(s)", deleted.len()),
+                            cx,
+                        );
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     // ---- render ---------------------------------------------------------------
@@ -964,7 +1048,7 @@ impl NotesApp {
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(if modal.token_saved {
-                        "Your access key is saved securely. Shared links stay live until you delete them."
+                        "Your access key is saved securely. Anyone with a shared link can read it until it expires or you delete it."
                     } else {
                         "No access key saved yet. Without one, you can still copy the page."
                     }),
@@ -977,6 +1061,15 @@ impl NotesApp {
                         .child(url.clone()),
                 );
             }
+            body = body.child(
+                gpui::div()
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
+                    .text_color(theme.text_faint)
+                    .child(format!(
+                        "{}. MindVault deletes the gist when it expires (checked on                          vault open and hourly while running).",
+                        modal.expiry.label()
+                    )),
+            );
         } else {
             body = body.child(modal.field.clone());
         }
@@ -1027,6 +1120,10 @@ impl NotesApp {
             );
         if modal.kind == FeatWebKind::Share {
             actions = actions
+                .child(
+                    button("feat-web-expiry", modal.expiry.label(), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.cycle_share_expiry(cx))),
+                )
                 .child(
                     button("feat-web-copy-html", "Copy HTML", false)
                         .on_click(cx.listener(|this, _, _, cx| this.share_copy_html(cx))),
@@ -1092,4 +1189,11 @@ fn clip_stem(title: &str) -> String {
     } else {
         stem
     }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }

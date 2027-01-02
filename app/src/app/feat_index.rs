@@ -34,6 +34,9 @@ pub(super) struct FeatIndexState {
     suggestions_cache: RefCell<Option<(u64, usize, Vec<feat_related::Suggestion>)>>,
     ocr_hits_cache: RefCell<Option<(String, usize, Vec<feat_ocr::Hit>)>>,
     /// Duplicates overlay.
+    /// OCR model download confirm armed / in flight.
+    ocr_confirm_download: bool,
+    ocr_downloading: bool,
     dup_open: bool,
     dup_pairs: Vec<feat_duplicates::Pair>,
     dup_selected: usize,
@@ -52,6 +55,8 @@ impl Default for FeatIndexState {
             decisions_loaded_for: RefCell::new(None),
             suggestions_cache: RefCell::new(None),
             ocr_hits_cache: RefCell::new(None),
+            ocr_confirm_download: false,
+            ocr_downloading: false,
             dup_open: false,
             dup_pairs: Vec::new(),
             dup_selected: 0,
@@ -168,18 +173,129 @@ impl NotesApp {
             )
             .to_string();
         }
-        match self.tesseract_path() {
-            Some(path) => format!(
+        let models_dir = feat_ocr::engine::cache_dir();
+        let models_ready = feat_ocr::engine::is_installed(&models_dir);
+        match feat_ocr::choose_engine(self.tesseract_path().is_some(), models_ready) {
+            feat_ocr::EngineChoice::Tesseract => format!(
                 "tesseract found ({}). Image attachments are OCR'd in the \
                  background and cached by content hash in \
                  .mindvault/{}; PDFs contribute their embedded text \
                  layer, and scanned PDFs with no text layer are not \
                  OCR'd (no page rendering).",
-                path.display(),
+                self.tesseract_path()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
                 feat_ocr::CACHE_FILE
             ),
-            None => feat_ocr::INSTALL_HINT.to_string(),
+            feat_ocr::EngineChoice::BuiltIn => format!(
+                "Built-in OCR engine ready (models in {}). Image \
+                 attachments are OCR'd locally in the background and \
+                 cached by content hash in .mindvault/{}; PDFs \
+                 contribute their embedded text layer. The built-in \
+                 model reads Latin script; install tesseract for \
+                 other languages.",
+                models_dir.display(),
+                feat_ocr::CACHE_FILE
+            ),
+            feat_ocr::EngineChoice::None => feat_ocr::INSTALL_HINT.to_string(),
         }
+    }
+
+    pub(crate) fn ocr_models_ready(&self) -> bool {
+        feat_ocr::engine::is_installed(&feat_ocr::engine::cache_dir())
+    }
+
+    pub(crate) fn ocr_download_label(&self) -> String {
+        let dir = feat_ocr::engine::cache_dir();
+        if self.feat_index.ocr_downloading {
+            "Downloading OCR models…".to_string()
+        } else if self.ocr_models_ready() {
+            "Delete OCR models".to_string()
+        } else if self.feat_index.ocr_confirm_download {
+            format!(
+                "Download OCR models ({})",
+                feat_ocr::engine::human_size(feat_ocr::engine::download_size(&dir))
+            )
+        } else {
+            "Download OCR models…".to_string()
+        }
+    }
+
+    /// Two-step confirm, then one-time model download (curl,
+    /// SHA-256 verified by feat-ocr) — the voice-model pattern.
+    /// Clicking again when installed deletes the models.
+    pub(crate) fn download_ocr_models(&mut self, cx: &mut Context<Self>) {
+        let dir = feat_ocr::engine::cache_dir();
+        if self.ocr_models_ready() {
+            match feat_ocr::engine::remove_models(&dir) {
+                Ok(()) => self.show_notice("OCR models deleted", cx),
+                Err(message) => self.show_notice(message, cx),
+            }
+            cx.notify();
+            return;
+        }
+        if self.feat_index.ocr_downloading {
+            return;
+        }
+        if !self.feat_index.ocr_confirm_download {
+            self.feat_index.ocr_confirm_download = true;
+            self.show_notice(
+                format!(
+                    "Download the built-in OCR models ({}, one time, runs locally)? Click again to confirm.",
+                    feat_ocr::engine::human_size(feat_ocr::engine::download_size(&dir))
+                ),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        self.feat_index.ocr_confirm_download = false;
+        self.feat_index.ocr_downloading = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    std::fs::create_dir_all(&dir)
+                        .map_err(|e| format!("create {}: {e}", dir.display()))?;
+                    for manifest in feat_ocr::engine::MODELS {
+                        if feat_ocr::engine::installed_path(&dir, &manifest).is_file() {
+                            continue;
+                        }
+                        let part = dir.join(format!("{}.part", manifest.file_name));
+                        let status = crate::platform::hidden_command("curl")
+                            .args(["-fL", "--output"])
+                            .arg(&part)
+                            .arg(manifest.url)
+                            .status()
+                            .map_err(|e| format!("could not run curl: {e}"))?;
+                        if !status.success() {
+                            let _ = std::fs::remove_file(&part);
+                            return Err(format!(
+                                "{} download failed (curl {status})",
+                                manifest.name
+                            ));
+                        }
+                        feat_ocr::engine::install_download(&dir, &manifest, &part)?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.feat_index.ocr_downloading = false;
+                match result {
+                    Ok(()) => {
+                        this.show_notice("OCR models downloaded — built-in OCR is ready", cx);
+                        this.feat_index.ocr_scanned = None;
+                        this.maybe_start_ocr_scan(cx, true);
+                    }
+                    Err(message) => this.show_notice(format!("OCR download failed: {message}"), cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn load_ocr_cache(&self) {
@@ -349,7 +465,7 @@ impl NotesApp {
             self.show_notice("OCR scan is disabled in safe mode", cx);
             return;
         }
-        if self.tesseract_path().is_none() {
+        if self.tesseract_path().is_none() && !self.ocr_models_ready() {
             self.show_notice(feat_ocr::INSTALL_HINT, cx);
         }
         self.maybe_start_ocr_scan(cx, true);
@@ -1097,6 +1213,13 @@ fn scan_attachments(
         });
     }
     cache.retain_paths(&live);
+    // Built-in engine, loaded once per batch when tesseract is
+    // absent but the models are downloaded.
+    let builtin = if tesseract.is_none() {
+        feat_ocr::BuiltInEngine::load(&feat_ocr::engine::cache_dir()).ok()
+    } else {
+        None
+    };
     let mut added = 0usize;
     let mut done = 0usize;
     let mut extracted_total = 0usize;
@@ -1118,6 +1241,11 @@ fn scan_attachments(
                     crate::pdf_text::extract(&job.path).unwrap_or_default(),
                     feat_ocr::Source::PdfText,
                 ))
+            } else if let Some(engine) = &builtin {
+                match engine.ocr_image(&job.path) {
+                    Ok(text) => Some((text, feat_ocr::Source::Ocr)),
+                    Err(_) => None,
+                }
             } else if let Some(binary) = tesseract {
                 let output = crate::platform::hidden_command(binary)
                     .arg(&job.path)

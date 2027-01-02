@@ -862,7 +862,7 @@ impl NotesApp {
                 (
                     format!("Updating to v{}\u{2026} {:.0}%", update.version, percent),
                     format!(
-                        "{:.1} MB{} \u{00b7} you can keep working; MindVault will ask before restarting.",
+                        "{:.1} MB{}",
                         *downloaded as f64 / 1_000_000.0,
                         if update.asset.size > 0 {
                             format!(" of {:.1} MB", update.asset.size as f64 / 1_000_000.0)

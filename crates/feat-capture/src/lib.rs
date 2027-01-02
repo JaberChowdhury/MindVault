@@ -14,13 +14,16 @@
 //! …). Untriaged = still an unchecked `mv-capture` checkbox; the
 //! user can also just tick/delete lines by hand and triage agrees.
 //!
-//! Platform honesty: there is no in-process global hotkey here.
-//! The `global-hotkey` crate does not work on Wayland (no global
-//! key grabbing by design) and would add a platform dep tree for
-//! X11/Windows/macOS only. The global path is the CLI —
-//! `mindvault capture --inbox "text"` bound to any key in the
-//! user's window manager / OS shortcut settings, which works on
-//! Wayland too. In-app, the mini capture modal covers the rest.
+//! Global hotkey: on Wayland, [`hotkey`] registers through the
+//! XDG GlobalShortcuts portal (the compositor owns the binding;
+//! GNOME 45+/KDE 6 implement it). Where the portal is missing —
+//! wlroots, X11, Windows, macOS — the status says so and the
+//! fallback is the CLI, `mindvault capture --inbox "text"` bound
+//! to any key in the OS shortcut settings. In-app, the mini
+//! capture modal covers the rest.
+
+pub mod hotkey;
+pub use hotkey::{GlobalHotkey, HotkeyStatus};
 
 use std::fs;
 use std::io;

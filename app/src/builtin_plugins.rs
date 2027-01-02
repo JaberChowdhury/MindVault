@@ -696,7 +696,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinPlugin] = &[
     plugin(
         "ocr-search",
         "OCR search",
-        "Text inside image attachments, OCR'd in the background with tesseract when installed (not bundled), plus PDF text layers — all searchable.",
+        "Text inside image attachments, OCR'd locally in the background (built-in engine with one-time model download, or tesseract when installed), plus PDF text layers — all searchable.",
         glyph::FileImage,
         &["scan-attachments-ocr"],
     ),

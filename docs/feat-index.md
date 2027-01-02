@@ -5,15 +5,19 @@ Off means: commands refuse, surfaces close, and no background work runs.
 
 ## OCR search (`ocr-search`, crate `feat-ocr`)
 
-MindVault does **not** bundle an OCR engine. If `tesseract` is on the
-PATH, image attachments are OCR'd in the background (bounded batches)
-and the text is cached by content hash in `.mindvault/ocr-cache.json`,
-so each distinct file is OCR'd once. Hits appear in the search panel
-under "In attachments" with a snippet; clicking opens the image/PDF.
-PDFs contribute their embedded text layer (the existing extractor);
-scanned PDFs with no text layer are **not** OCR'd (no page
-rasterisation). Without tesseract, Settings → Core plugins → OCR
-search says so and tells you to install it; nothing runs.
+Two engines: a system `tesseract` when present (faster,
+multilingual), else the **built-in ocrs engine** (pure Rust) whose
+detection + recognition models download once (~12 MiB, SHA-256
+pinned, deletable in Settings → Core plugins → OCR search, the
+voice-model pattern). Image attachments are OCR'd locally in the
+background (bounded batches) and the text is cached by content hash
+in `.mindvault/ocr-cache.json`, so each distinct file is OCR'd
+once. Hits appear in the search panel under "In attachments" with a
+snippet; clicking opens the image/PDF. PDFs contribute their
+embedded text layer (the existing extractor); scanned PDFs with no
+text layer are **not** OCR'd (no page rasterisation). The built-in
+model reads Latin script; install tesseract for other languages.
+With neither engine ready, Settings says so and nothing runs.
 
 Command: "Scan attachments for OCR search" forces a pass.
 

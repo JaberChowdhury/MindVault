@@ -144,3 +144,74 @@ impl PageCtx {
         self.page + 1 >= self.pages
     }
 }
+
+/// Segment/shape counts for density comparisons against upstream
+/// (its SVG output can be counted the same way: paths + path
+/// commands). `filled_area` is the summed absolute shoelace area
+/// of filled shapes in pt² (overlaps double-counted — a density
+/// proxy, not coverage).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DensityStats {
+    pub shapes: usize,
+    pub segments: usize,
+    pub filled: usize,
+    pub stroked: usize,
+    pub filled_area: f32,
+}
+
+pub fn density_stats(shapes: &[Shape]) -> DensityStats {
+    let mut stats = DensityStats {
+        shapes: shapes.len(),
+        ..Default::default()
+    };
+    for shape in shapes {
+        stats.segments += shape.path.len();
+        if shape.fill.is_some() {
+            stats.filled += 1;
+            // Shoelace over flattened subpaths (cubics sampled).
+            let mut pts: Vec<Pt> = Vec::new();
+            let mut at = Pt::new(0.0, 0.0);
+            let mut start = at;
+            for seg in &shape.path {
+                match *seg {
+                    Seg::Move(p) => {
+                        at = p;
+                        start = p;
+                        pts.push(p);
+                    }
+                    Seg::Line(p) => {
+                        at = p;
+                        pts.push(p);
+                    }
+                    Seg::Cubic(a, b, c) => {
+                        for i in 1..=8 {
+                            let t = i as f32 / 8.0;
+                            let u = 1.0 - t;
+                            pts.push(Pt::new(
+                                u * u * u * at.x
+                                    + 3.0 * u * u * t * a.x
+                                    + 3.0 * u * t * t * b.x
+                                    + t * t * t * c.x,
+                                u * u * u * at.y
+                                    + 3.0 * u * u * t * a.y
+                                    + 3.0 * u * t * t * b.y
+                                    + t * t * t * c.y,
+                            ));
+                        }
+                        at = c;
+                    }
+                    Seg::Close => pts.push(start),
+                }
+            }
+            let mut area = 0.0f32;
+            for w in pts.windows(2) {
+                area += w[0].x * w[1].y - w[1].x * w[0].y;
+            }
+            stats.filled_area += area.abs() / 2.0;
+        }
+        if shape.stroke.is_some() {
+            stats.stroked += 1;
+        }
+    }
+    stats
+}

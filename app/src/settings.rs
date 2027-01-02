@@ -7419,7 +7419,28 @@ fn core_plugin_page(
                 "Engine",
                 Some(Scope::Vault),
                 None,
-                [info_row(theme, "tesseract", &app.ocr_status_line(), "")],
+                [
+                    info_row(theme, "Engine", &app.ocr_status_line(), ""),
+                    setting_row(
+                        theme,
+                        "Built-in OCR models",
+                        "One-time download (about 12 MiB), verified and stored on this device; recognition runs locally. Delete any time.",
+                        gpui::div()
+                            .id("ocr-download-models")
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme.border)
+                            .cursor_pointer()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .child(app.ocr_download_label())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.download_ocr_models(cx)
+                            }))
+                            .into_any_element(),
+                    ),
+                ],
             ))
         }
         "drawings" => {

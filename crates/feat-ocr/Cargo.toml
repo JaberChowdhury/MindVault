@@ -4,13 +4,19 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "MindVault OCR search: tesseract detection, hash cache, queue and snippets (no bundled engine)"
+description = "MindVault OCR search: built-in ocrs engine (models downloaded once, SHA-verified) or system tesseract, hash cache, queue and snippets"
 
 [lib]
 name = "feat_ocr"
 path = "src/lib.rs"
 
 [dependencies]
+# Built-in engine: ocrs + rten are pure Rust (no system libs);
+# models download once like tinyasr. image/sha2 already in lock.
+ocrs = "0.12"
+rten = "0.24"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }
+sha2 = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
 
