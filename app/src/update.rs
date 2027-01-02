@@ -1339,6 +1339,78 @@ pub(crate) fn swap_binaries(
     Ok(done.into_iter().map(|(target, _)| target).collect())
 }
 
+
+/// Copy the archive's icons into the hicolor theme and rewrite the
+/// desktop entry, then refresh caches. Best-effort: a failure here
+/// must never fail an otherwise good binary update.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn refresh_linux_icons(extracted: &Path, home: &Path) -> usize {
+    fn find(root: &Path, rel: &str, depth: usize) -> Option<PathBuf> {
+        let direct = root.join(rel);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        if depth == 0 {
+            return None;
+        }
+        for entry in std::fs::read_dir(root).ok()?.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(found) = find(&path, rel, depth - 1) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+    let hicolor = home.join(".local/share/icons/hicolor");
+    let mut copied = 0;
+    if let Some(svg) = find(extracted, "assets/icon/mindvault.svg", 3) {
+        let dest = hicolor.join("scalable/apps/mindvault.svg");
+        if std::fs::create_dir_all(dest.parent().unwrap()).is_ok()
+            && std::fs::copy(&svg, &dest).is_ok()
+        {
+            copied += 1;
+        }
+    }
+    for size in [16, 24, 32, 48, 64, 128, 256, 512, 1024] {
+        if let Some(png) = find(
+            extracted,
+            &format!("assets/icon/png/mindvault-{size}.png"),
+            3,
+        ) {
+            let dest = hicolor.join(format!("{size}x{size}/apps/mindvault.png"));
+            if std::fs::create_dir_all(dest.parent().unwrap()).is_ok()
+                && std::fs::copy(&png, &dest).is_ok()
+            {
+                copied += 1;
+            }
+        }
+    }
+    if copied == 0 {
+        return 0;
+    }
+    let apps = home.join(".local/share/applications");
+    let _ = std::fs::create_dir_all(&apps);
+    let bin = home.join(".local/bin/markdown-editor");
+    let icon = hicolor.join("512x512/apps/mindvault.png");
+    let desktop = format!(
+        "[Desktop Entry]\nType=Application\nName=MindVault\nGenericName=Markdown Vault\nComment=Obsidian-style markdown vault\nTryExec={}\nExec={} %U\nIcon={}\nTerminal=false\nCategories=Office;TextEditor;\nMimeType=text/markdown;text/x-markdown;x-scheme-handler/mindvault;\nKeywords=markdown;notes;vault;obsidian;knowledge;\nStartupNotify=true\nStartupWMClass=mindvault\n",
+        bin.display(),
+        bin.display(),
+        icon.display()
+    );
+    let _ = std::fs::write(apps.join("mindvault.desktop"), desktop);
+    let _ = std::process::Command::new("update-desktop-database")
+        .arg(&apps)
+        .output();
+    let _ = std::process::Command::new("gtk-update-icon-cache")
+        .args(["-q", "-t", "-f"])
+        .arg(&hicolor)
+        .output();
+    copied
+}
+
 /// The Windows helper: a running `.exe` cannot be replaced, so the
 /// swap waits for this process to exit, then moves the staged
 /// binaries in (keeping `.old` backups) and relaunches. Pure text
@@ -1449,6 +1521,12 @@ pub(crate) fn download_and_install(
         )));
     }
     swap_binaries(&staged, &exe_dir)?;
+    // Icons/desktop entry live outside the binary folder; refresh
+    // them too or a rebrand never reaches the dock (v0.1.1 bug).
+    #[cfg(target_os = "linux")]
+    if let Some(home) = std::env::home_dir() {
+        refresh_linux_icons(&extracted, &home);
+    }
     Ok(InstallOutcome::Restart {
         exe: current_exe.to_path_buf(),
     })
@@ -1965,6 +2043,29 @@ mod tests {
         assert!(verify_checksum(&file, "mindvault-v0.2.0-linux-x86_64.tar.gz", &wrong).is_err());
         assert!(verify_checksum(&file, "absent.tar.gz", &sums).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refresh_linux_icons_copies_icons_and_desktop() {
+        let base = std::env::temp_dir().join(format!("mindvault-icon-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let extracted = base.join("extracted/pkg");
+        let home = base.join("home");
+        std::fs::create_dir_all(extracted.join("assets/icon/png")).unwrap();
+        std::fs::write(extracted.join("assets/icon/mindvault.svg"), b"<svg/>").unwrap();
+        std::fs::write(extracted.join("assets/icon/png/mindvault-512.png"), b"new icon").unwrap();
+        let stale = home.join(".local/share/icons/hicolor/512x512/apps");
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join("mindvault.png"), b"old icon").unwrap();
+        assert_eq!(refresh_linux_icons(&base.join("extracted"), &home), 2);
+        assert_eq!(std::fs::read(stale.join("mindvault.png")).unwrap(), b"new icon");
+        let desktop = std::fs::read_to_string(
+            home.join(".local/share/applications/mindvault.desktop"),
+        )
+        .unwrap();
+        assert!(desktop.contains("512x512/apps/mindvault.png"));
+        assert!(desktop.contains("StartupWMClass=mindvault"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
