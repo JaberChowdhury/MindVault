@@ -62,6 +62,11 @@ pub(super) struct FeatState {
     reminder_state: ReminderState,
     reminder_timer_armed: bool,
     pomo_timer_armed: bool,
+    /// Share-expiry sweep loop armed (hourly).
+    share_timer_armed: bool,
+    /// Global quick-capture hotkey (XDG portal on Wayland).
+    global_hotkey: Option<feat_capture::GlobalHotkey>,
+    hotkey_status_shown: bool,
 }
 
 impl FeatState {
@@ -87,6 +92,9 @@ impl FeatState {
             reminder_state: ReminderState::default(),
             reminder_timer_armed: false,
             pomo_timer_armed: false,
+            share_timer_armed: false,
+            global_hotkey: None,
+            hotkey_status_shown: false,
         }
     }
 }
@@ -466,28 +474,185 @@ impl NotesApp {
             return;
         };
         let (today, _, _) = local_now();
-        let base = format!("flashcards-anki-{}.csv", feat_flashcards::format_day(today));
-        let mut path = vault.join(&base);
+        let stem = format!("flashcards-anki-{}", feat_flashcards::format_day(today));
+        let mut base = stem.clone();
         let mut n = 2;
-        while path.exists() {
-            path = vault.join(format!(
-                "flashcards-anki-{}-{n}.csv",
-                feat_flashcards::format_day(today)
-            ));
+        while vault.join(format!("{base}.apkg")).exists() {
+            base = format!("{stem}-{n}");
             n += 1;
         }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let deck = vault
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "MindVault".to_string());
+        let apkg = feat_flashcards::export_apkg(
+            &self.feat.cards,
+            &deck,
+            now_ms,
+            today,
+            Some(&self.feat.fc_state),
+        );
+        let apkg_path = vault.join(format!("{base}.apkg"));
+        let csv_path = vault.join(format!("{base}.csv"));
         let csv = feat_flashcards::anki_csv(&self.feat.cards);
-        match crate::save::atomic_write(&path, &csv) {
+        match crate::save::atomic_write_bytes(&apkg_path, &apkg)
+            .and_then(|()| crate::save::atomic_write(&csv_path, &csv))
+        {
             Ok(()) => self.show_notice(
                 format!(
-                    "Exported {} card(s) as Anki CSV to {} (import via Anki File → Import; not an .apkg)",
+                    "Exported {} card(s) to {} (Anki deck, schedule included) and {} (CSV)",
                     self.feat.cards.len(),
-                    path.display()
+                    apkg_path.display(),
+                    csv_path.display()
                 ),
                 cx,
             ),
             Err(error) => self.show_notice(format!("Export failed: {error}"), cx),
         }
+        cx.notify();
+    }
+
+    /// Import an Anki `.apkg`: cards land in `Anki Import/<deck>.md`
+    /// as Q/A lines; review scheduling (interval/ease/reps/lapses)
+    /// is carried into the SM-2 state, due reset to today.
+    pub(crate) fn import_flashcards_apkg(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault first", cx);
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose an Anki .apkg deck".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| this.finish_import_apkg(&path, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn finish_import_apkg(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.show_notice(format!("Could not read {}: {error}", path.display()), cx);
+                return;
+            }
+        };
+        let imported = match feat_flashcards::import_apkg(&bytes) {
+            Ok(imported) => imported,
+            Err(message) => {
+                self.show_notice(message, cx);
+                return;
+            }
+        };
+        if imported.cards.is_empty() {
+            self.show_notice("That deck has no cards", cx);
+            return;
+        }
+        self.load_feat_state();
+        let (today, _, _) = local_now();
+        // One note per deck name.
+        let mut by_deck: std::collections::BTreeMap<String, Vec<&feat_flashcards::ImportedCard>> =
+            std::collections::BTreeMap::new();
+        for card in &imported.cards {
+            let deck = if card.deck.trim().is_empty() {
+                "Imported deck".to_string()
+            } else {
+                card.deck.replace("::", " - ")
+            };
+            by_deck.entry(deck).or_default().push(card);
+        }
+        let dir = vault.join("Anki Import");
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.show_notice(format!("Import failed: {error}"), cx);
+            return;
+        }
+        let mut written = Vec::new();
+        for (deck, cards) in &by_deck {
+            let safe: String = deck
+                .chars()
+                .map(|c| match c {
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+                    c => c,
+                })
+                .collect();
+            let mut note_path = dir.join(format!("{safe}.md"));
+            let mut n = 2;
+            while note_path.exists() {
+                note_path = dir.join(format!("{safe} {n}.md"));
+                n += 1;
+            }
+            let mut body = format!("# {deck}\n\nImported from Anki.\n\n");
+            for card in cards {
+                let front = card.front.replace('\n', " ");
+                let back = card.back.replace('\n', " ");
+                body.push_str(&format!("Q:: {front}\nA:: {back}\n\n"));
+            }
+            if let Err(error) = crate::save::atomic_write(&note_path, &body) {
+                self.show_notice(format!("Import failed: {error}"), cx);
+                return;
+            }
+            written.push((note_path, deck.clone(), cards.clone()));
+        }
+        // Carry scheduling: re-parse the written notes so card ids
+        // match what review will compute.
+        let mut scheduled = 0usize;
+        for (note_path, _deck, cards) in &written {
+            let rel = crate::vault_config::relativize(&vault, note_path);
+            let body = std::fs::read_to_string(note_path).unwrap_or_default();
+            let parsed = feat_flashcards::parse_note(&rel, &body, &[]);
+            for (parsed_card, imported_card) in parsed.iter().zip(cards.iter()) {
+                if imported_card.reps > 0 {
+                    self.feat.fc_state.schedules.insert(
+                        parsed_card.id.clone(),
+                        feat_flashcards::Schedule {
+                            easiness: (imported_card.factor as f64 / 1000.0).max(1.3),
+                            repetitions: imported_card.reps.max(0) as u32,
+                            interval_days: imported_card.interval_days.max(1) as u32,
+                            due_day: today,
+                            lapses: imported_card.lapses.max(0) as u32,
+                            reviews: imported_card.reps.max(0) as u32,
+                        },
+                    );
+                    scheduled += 1;
+                }
+            }
+        }
+        let json = self.feat.fc_state.to_json();
+        self.save_feat_file("flashcards.json", &json);
+        self.refresh_feat_snapshot();
+        let media_note = if imported.media.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " {} media file(s) were not extracted (references kept as text).",
+                imported.media.len()
+            )
+        };
+        self.show_notice(
+            format!(
+                "Imported {} card(s) into Anki Import/ ({scheduled} with schedule, due today).{media_note}",
+                imported.cards.len()
+            ),
+            cx,
+        );
         cx.notify();
     }
 
@@ -700,6 +865,83 @@ impl NotesApp {
                                 return false;
                             }
                             this.check_reminders_now(false, cx);
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        // Share expiry: sweep on arm (vault open) + hourly.
+        if self.core_plugin_enabled("share-note") && !self.feat.share_timer_armed {
+            self.feat.share_timer_armed = true;
+            self.sweep_expired_shares(cx);
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(3600))
+                        .await;
+                    let keep = this
+                        .update(cx, |this, cx| {
+                            if !this.core_plugin_enabled("share-note") || this.vault_path.is_none()
+                            {
+                                this.feat.share_timer_armed = false;
+                                return false;
+                            }
+                            this.sweep_expired_shares(cx);
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        // Global quick-capture hotkey via the XDG portal (Wayland).
+        // Poll activations 4x/s; report the honest status once.
+        if self.core_plugin_enabled("quick-capture") && self.feat.global_hotkey.is_none() {
+            self.feat.global_hotkey = Some(feat_capture::GlobalHotkey::start());
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                    let keep = this
+                        .update(cx, |this, cx| {
+                            if !this.core_plugin_enabled("quick-capture") {
+                                this.feat.global_hotkey = None;
+                                this.feat.hotkey_status_shown = false;
+                                return false;
+                            }
+                            let (status, activated) = {
+                                let Some(hotkey) = &mut this.feat.global_hotkey else {
+                                    return false;
+                                };
+                                let status = if this.feat.hotkey_status_shown {
+                                    None
+                                } else {
+                                    hotkey.status().cloned()
+                                };
+                                (status, hotkey.try_activated())
+                            };
+                            if let Some(status) = status {
+                                this.feat.hotkey_status_shown = true;
+                                crate::diagnostics::info(&status.message());
+                                if status.is_registered() {
+                                    this.show_notice(status.message(), cx);
+                                }
+                            }
+                            if activated {
+                                this.open_system_modal(
+                                    crate::system_features::SysModal::Capture,
+                                    cx,
+                                );
+                            }
                             true
                         })
                         .unwrap_or(false);
@@ -1055,10 +1297,18 @@ impl NotesApp {
                 .child(self.feat_button(
                     theme,
                     SharedString::from("feat-export"),
-                    "Export Anki CSV".into(),
+                    "Export Anki deck (.apkg)".into(),
                     false,
                     cx,
                     |this, cx| this.export_flashcards_anki(cx),
+                ))
+                .child(self.feat_button(
+                    theme,
+                    SharedString::from("feat-import-apkg"),
+                    "Import Anki deck (.apkg)".into(),
+                    false,
+                    cx,
+                    |this, cx| this.import_flashcards_apkg(cx),
                 )),
         );
         self.feat_page(theme, "bezel-flashcards", body)

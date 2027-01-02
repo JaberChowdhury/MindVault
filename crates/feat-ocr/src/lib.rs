@@ -1,30 +1,33 @@
-//! OCR search core: pure logic, no engine bundled.
+//! OCR search core.
 //!
-//! MindVault does **not** ship an OCR engine. If the user has
-//! `tesseract` on their PATH, image attachments (and PDFs with no
-//! extractable text layer, via their rendered page images — the app
-//! decides) are OCR'd in the background and the text is cached by
+//! Two engines, chosen by [`engine::choose_engine`]: a system
+//! `tesseract` when present (faster, multilingual), else the
+//! built-in ocrs engine ([`engine`]) whose models download once
+//! (~12 MiB, SHA-256 pinned, deletable) like voice-to-text's.
+//! With neither, the feature is honestly inert until the user
+//! downloads the models or installs tesseract; PDFs still
+//! contribute their embedded text layer. OCR text is cached by
 //! content hash in `<vault>/.mindvault/ocr-cache.json`, so each
-//! distinct file is OCR'd once ever. Without tesseract the feature
-//! is honestly inert: Settings says "install tesseract", PDFs still
-//! contribute their embedded text layer (extracted by the app's
-//! existing PDF code), and nothing runs in the background.
+//! distinct file is OCR'd once ever.
 //!
 //! Everything here is pure: detection takes the PATH string and an
 //! existence probe, the cache serialises to/from a string, the
 //! queue is a value, and tesseract output parsing is fixture-tested
 //! with no binary present. The app owns processes and files.
 
+pub mod engine;
+pub use engine::{BuiltInEngine, EngineChoice, choose_engine};
+
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// Cache file inside `<vault>/.mindvault/`.
 pub const CACHE_FILE: &str = "ocr-cache.json";
-/// Honest Settings copy when no engine is present.
-pub const INSTALL_HINT: &str = "OCR needs tesseract, which MindVault does not bundle. Install tesseract \
-     (e.g. your package manager's `tesseract-ocr`) and restart MindVault; \
-     until then images are not OCR'd and PDFs contribute only their \
-     embedded text layer.";
+/// Honest Settings copy when no engine is ready yet.
+pub const INSTALL_HINT: &str = "OCR models are not downloaded yet. Download the built-in \
+     OCR models in Settings \u{2192} OCR search (one-time, about 12 MiB, runs \
+     locally), or install tesseract; until then images are not OCR'd and \
+     PDFs contribute only their embedded text layer.";
 
 /// Content identity: FNV-1a 64 over the bytes plus the length, as
 /// hex. A cache key, not a security hash — a collision would show

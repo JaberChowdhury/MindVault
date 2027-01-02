@@ -215,7 +215,8 @@ pub fn grow_page(opts: &Options, page: &PageCtx, margin: Rect, text: Rect) -> Ve
             garden_top,
             page.is_last(),
             if opts.visitors {
-                (3.0 * opts.density).round() as usize
+                // Upstream VCAP: at most 4 flying visitors a page.
+                (4.0 * opts.density.min(1.0)).round() as usize
             } else {
                 0
             },
@@ -479,7 +480,7 @@ pub(crate) fn grow_plants(
     // Ghost flower behind everything (upstream L_GHOST, lift 0.62):
     // one or two pale blooms the garden grows around.
     if density >= 0.4 && opts.theme == Theme::Species {
-        let ng = if rng.chance(0.75) { 1 } else { 0 } + i32::from(rng.chance(0.25));
+        let ng = rng.int(1, 2);
         for k in 0..ng {
             let c = Pt::new(
                 rect.x + rect.w * rng.range(0.35, 0.65),
@@ -491,9 +492,9 @@ pub(crate) fn grow_plants(
                             rng.range(0.45, 0.6)
                         },
             );
-            let s = rng.range(0.95, 1.18) * CM;
+            let s = rng.range(1.3, 1.6) * CM;
             let sp = page_species[k as usize % page_species.len()];
-            p.lift = 0.74;
+            p.lift = 0.62;
             if sp.form == FlowerForm::Lily {
                 let t0 = p.pal.flower_t(sp, Some(rng));
                 p.lily(c, s, t0, sp, rng);
@@ -556,8 +557,14 @@ pub(crate) fn grow_plants(
             add_stem_points(&mut stems, field, &pts, w0, w1, sp_idx, 1);
             let tip = pts[pts.len() - 1];
             main_tips.push((tip, sp_idx));
-            // Hero flower at the stem top, sized by the genome.
-            let hr = (rng.range(0.75, 1.15) * CM * sp.petal_len).min(rect.w * 0.30);
+            // Hero flower at the stem top: upstream
+            // s = min(1.75cm, colright*0.27), scaled by the genome.
+            // Cap by headroom so the bloom does not rise far
+            // above the garden top into the text.
+            let hr = ((1.75 * CM).min(col_w * 0.27) * sp.petal_len)
+                .min(rect.w * 0.30)
+                .min(tip.y - garden_top + 38.0)
+                .max(0.3 * CM);
             if season > 0.18 && season < 0.82 {
                 p.flower(tip, hr, sp, season, rng);
                 field.occupy_k(tip, hr, 0.85);
@@ -641,7 +648,13 @@ pub(crate) fn grow_plants(
         .collect();
     let mut counts = vec![0usize; MOTIFS.len()];
     let smallest = 0.36 * CM / density.sqrt();
-    let max_motifs = (34.0 * af * density) as usize;
+    // Upstream NBMAX: floor(40*D) below full density, no cap at
+    // D>=1 (the loop then stops at SMALLEST/sqrt(D) holes).
+    let max_motifs = if density < 1.0 {
+        (40.0 * af * density) as usize
+    } else {
+        usize::MAX
+    };
     for _ in 0..400 {
         if counts.iter().sum::<usize>() >= max_motifs {
             break;
@@ -704,7 +717,7 @@ pub(crate) fn grow_plants(
         // Size: as large as the hole allows, within the motif range.
         let mut s = m.smax;
         if m.r_k * s * CM > free * 0.95 {
-            s = (free * 0.95 / (m.r_k * CM)).max(m.smin * 0.8);
+            s = (free * 0.95 / (m.r_k * CM)).max(m.smin);
         }
         let s_pt = s * CM;
         // Motif axis: away from the stem, leaning up.
@@ -756,7 +769,7 @@ pub(crate) fn grow_plants(
 
     // Small holes: leaflet pairs / buds / florets near stems, copper
     // accents far from them (upstream section 5).
-    let maxfill = (14.0 * af * density) as usize;
+    let maxfill = (28.0 * af * density) as usize;
     let (mut fills, mut accents) = (0usize, 0usize);
     for _ in 0..600 {
         let Some((c, free, si)) = field.largest_free_near(rng, &stems, f32::MAX) else {
@@ -916,13 +929,13 @@ fn stem_leaves(
             let mut ok = false;
             for _ in 0..3 {
                 let mid = polar(pts[i], len * 0.55, a);
-                if field.free_radius(mid) >= 0.15 * len {
+                if field.free_radius(mid) >= 0.24 * len {
                     ok = true;
                     break;
                 }
-                len *= 0.8;
+                len *= 0.75;
             }
-            if !ok || len < 0.55 * CM {
+            if !ok || len < 0.7 * CM {
                 continue;
             }
             p.leaf(pts[i], a, len, sp, rng);
@@ -970,7 +983,7 @@ fn branch_to(
     let w = (spt.width * 0.7).min(0.04 * CM);
     p.stem(&pts, w, (w * 0.45).max(0.34));
     add_stem_points(stems, field, &pts, w, (w * 0.45).max(0.34), spt.species, 2);
-    if d > CM && rng.chance(0.65) {
+    if d > CM {
         let nl = if d > 2.0 * CM { 2 } else { 1 };
         for j in 0..nl {
             let i = ((pts.len() as f32) * (0.25 + 0.3 * (j + 1) as f32 / nl as f32)) as usize;
@@ -1407,6 +1420,44 @@ mod tests {
         let mut other = opts;
         other.seed = 7;
         assert_ne!(a, grow_page(&other, &page, margin, text));
+    }
+
+    #[test]
+    pub(crate) fn density_scales_with_option() {
+        // Density constants follow upstream (filler cap
+        // 28*af*density, visitors 4/page, ghost flowers 1-2):
+        // shape count must grow with the density option and stay
+        // in the measured band (mean of seeds 1..=8 at density 1
+        // was ~2087 shapes / ~95k segments for a 170x780pt
+        // margin; upstream emits ~9.5k tiny wash-stroke paths /
+        // ~156k commands for a full page, so segment counts are
+        // indicative, not 1:1).
+        let count = |density: f32| {
+            let mut total = 0usize;
+            for seed in 1..=4u64 {
+                let opts = Options {
+                    seed,
+                    density,
+                    ..Options::default()
+                };
+                let page = PageCtx {
+                    page: 1,
+                    pages: 4,
+                    heading_ys: vec![],
+                };
+                total += grow_page(
+                    &opts,
+                    &page,
+                    Rect::new(0.0, 0.0, 170.0, 780.0),
+                    Rect::new(190.0, 0.0, 380.0, 780.0),
+                )
+                .len();
+            }
+            total / 4
+        };
+        let (low, mid, high) = (count(0.5), count(1.0), count(1.35));
+        assert!(low < mid && mid <= high, "{low} {mid} {high}");
+        assert!((1200..3200).contains(&mid), "density-1 shapes {mid}");
     }
 
     #[test]

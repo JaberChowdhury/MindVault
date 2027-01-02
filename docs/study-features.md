@@ -25,11 +25,15 @@ card in the same session), persisted in `.mindvault/flashcards.json`
 keyed by a stable hash of source + question — editing an answer keeps
 its schedule, editing the question starts a fresh card.
 
-Export (`export-flashcards-anki`) writes an Anki-importable **CSV**
-(front, back, tags, with Anki header directives) into the vault root.
-It is deliberately not `.apkg`: that format is a zipped SQLite
-collection, and a fake one would be rejected by Anki. Import via
-Anki → File → Import.
+Export (`export-flashcards-anki`) writes a real Anki **`.apkg`**
+deck (ZIP + `collection.anki2` SQLite, Basic + Cloze notes, tags,
+SM-2 schedule mapped to Anki interval/ease/reps/lapses) plus the
+plain CSV, into the vault root. **Import Anki deck (.apkg)** in the
+flashcards tab reads a deck back: cards land in
+`Anki Import/<deck>.md` as Q/A lines with scheduling carried over
+(due reset to today). Media files inside a package are listed but
+not extracted; `collection.anki21b` (zstd) packages need Anki's
+"Support older Anki versions" export option.
 
 ## Study mode (`study-mode`, ribbon + `open-study-mode`)
 

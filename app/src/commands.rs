@@ -1442,10 +1442,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     ),
     command!(
         "export-flashcards-anki",
-        "Export flashcards as Anki CSV",
+        "Export flashcards as Anki deck",
         "Study",
-        "Write all flashcards to a CSV file Anki can import",
-        "flashcards anki export csv deck",
+        "Write all flashcards to an Anki .apkg deck (plus CSV) in the vault",
+        "flashcards anki export apkg csv deck",
         None,
         glyph::Layers,
         CmdExportFlashcardsAnki

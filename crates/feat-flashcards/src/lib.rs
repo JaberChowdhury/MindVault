@@ -19,6 +19,9 @@
 //! Dates are day numbers (days since 1970-01-01) supplied by the
 //! caller, so every function here is deterministic and testable.
 
+pub mod apkg;
+pub use apkg::{ImportedCard, ImportedDeck, export_apkg, import_apkg};
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -566,9 +569,8 @@ pub fn decks(cards: &[Card]) -> (Vec<String>, Vec<String>) {
 // ---- Anki export -----------------------------------------------------------
 
 /// Anki-importable CSV (front, back, tags) with Anki's header
-/// directives. This is deliberately CSV, not `.apkg`: a real apkg
-/// is a zipped SQLite collection, and faking one would produce a
-/// file Anki rejects — the UI labels it "Anki CSV" honestly.
+/// directives. Kept alongside the real `.apkg` export
+/// ([`export_apkg`]) for tools that prefer plain text.
 pub fn anki_csv(cards: &[Card]) -> String {
     let mut out = String::from("#separator:comma\n#html:false\n#columns:Front,Back,Tags\n");
     for card in cards {

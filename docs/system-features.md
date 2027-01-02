@@ -20,13 +20,15 @@ no new external dependencies were added.
 - Entry format: `- [ ] <!-- mv-capture ts=… source=cli --> text`
   with indented continuation lines. Ticking/deleting a line by
   hand also triages it.
-- **Global hotkey limit (honest):** MindVault does not grab a
-  global key itself. The `global-hotkey` crate cannot work on
-  Wayland (global key grabbing is disallowed by design) and
-  would add a platform dependency tree for X11/Windows/macOS
-  only. Bind `mindvault capture --inbox "…"` (or a small script
-  prompting for text) in your OS/window-manager shortcut
-  settings instead — that works everywhere, including Wayland.
+- **Global hotkey:** on Wayland, MindVault registers
+  Ctrl+Shift+Space through the XDG **GlobalShortcuts portal**
+  (the compositor owns the binding and may show a confirm/rebind
+  dialog; GNOME 45+ and KDE Plasma 6 implement it). Pressing it
+  opens the capture modal from any app. Where the portal is
+  missing (wlroots compositors, X11, Windows, macOS) MindVault
+  says so in the log and the fallback stands: bind
+  `mindvault capture --inbox "…"` in your OS/window-manager
+  shortcut settings — that works everywhere.
 
 ## Voice to text
 

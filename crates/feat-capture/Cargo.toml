@@ -11,9 +11,15 @@ rust-version = "1.85"
 name = "feat_capture"
 path = "src/lib.rs"
 
-# Zero dependencies on purpose: entry format/parse/triage is plain
-# text + std::fs, so the CLI can use it without pulling anything in.
+# Entry format/parse/triage is plain text + std::fs. The only
+# dependencies are for the Linux GlobalShortcuts portal hotkey
+# (ashpd/futures-* already in the workspace lockfile via GPUI).
 [dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14", default-features = false, features = ["global_shortcuts", "async-io"] }
+futures-lite = "2"
+futures-util = "0.3"
 
 [lints.rust]
 unsafe_code = "deny"

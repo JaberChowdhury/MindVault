@@ -2,9 +2,14 @@
 //! (no external resource loads) and optionally upload it as a
 //! GitHub gist with the user's own token.
 //!
-//! Honest limits, stated rather than faked:
-//! * GitHub gists have **no expiry** — a gist lives until deleted.
-//!   Revoke = delete ([`delete_gist`]); the UI says so.
+//! Expiry: GitHub gists have no server-side expiry, so MindVault
+//! keeps a registry ([`ShareRegistry`], `.mindvault/share.json`)
+//! of shared gists with an expiry time and deletes expired ones
+//! ([`sweep_expired`]) when the app runs — on vault open and
+//! hourly while open. Honest limit, stated in the UI: if MindVault
+//! never runs again, the gist stays; anyone with the link can read
+//! it until the sweep deletes it. The expiry is also written into
+//! the gist description so readers see it.
 //! * A "secret" gist is unlisted, not private: anyone with the link
 //!   can read it. The payload defaults to secret and the UI warns.
 //! * Without a token this is local-only: copy the HTML, or save it
@@ -483,6 +488,238 @@ impl UploadHook {
     }
 }
 
+// ---- expiry registry -----------------------------------------------------------
+//
+// Gists never expire server-side. The registry records every gist
+// MindVault created for a vault with its expiry; a sweep (vault
+// open + hourly in the app) deletes the expired ones with the
+// user's token. A failed delete keeps the record for the next
+// sweep — expiry is retried, never silently dropped.
+
+/// How long a shared gist lives before the sweep deletes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expiry {
+    Never,
+    Hours(u32),
+    Days(u32),
+}
+
+impl Expiry {
+    pub const CHOICES: [Expiry; 5] = [
+        Expiry::Never,
+        Expiry::Hours(1),
+        Expiry::Days(1),
+        Expiry::Days(7),
+        Expiry::Days(30),
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Expiry::Never => "Never expires",
+            Expiry::Hours(1) => "Expires in 1 hour",
+            Expiry::Hours(_) => "Expires in hours",
+            Expiry::Days(1) => "Expires in 1 day",
+            Expiry::Days(7) => "Expires in 7 days",
+            Expiry::Days(30) => "Expires in 30 days",
+            Expiry::Days(_) => "Expires in days",
+        }
+    }
+
+    pub fn next(self) -> Expiry {
+        let at = Self::CHOICES.iter().position(|c| *c == self).unwrap_or(0);
+        Self::CHOICES[(at + 1) % Self::CHOICES.len()]
+    }
+
+    /// Unix seconds at which a gist shared at `now` expires.
+    pub fn expires_at(self, now: i64) -> Option<i64> {
+        match self {
+            Expiry::Never => None,
+            Expiry::Hours(h) => Some(now + i64::from(h) * 3_600),
+            Expiry::Days(d) => Some(now + i64::from(d) * 86_400),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRecord {
+    pub gist_id: String,
+    pub html_url: String,
+    pub title: String,
+    pub created_at: i64,
+    /// Unix seconds; `None` = never expires.
+    pub expires_at: Option<i64>,
+}
+
+impl ShareRecord {
+    pub fn is_expired(&self, now: i64) -> bool {
+        self.expires_at.is_some_and(|at| now >= at)
+    }
+}
+
+/// All gists shared from one vault. Persisted as JSON by the app
+/// in `.mindvault/share.json` (back-compatible: the old
+/// `{gist_id, html_url}` shape still loads as one never-expiring
+/// record).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShareRegistry {
+    pub records: Vec<ShareRecord>,
+}
+
+impl ShareRegistry {
+    pub fn from_json(raw: &str) -> Self {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+            return Self::default();
+        };
+        if let Some(list) = value.get("shares").and_then(|v| v.as_array()) {
+            let records = list
+                .iter()
+                .filter_map(|item| {
+                    let gist_id = item.get("gist_id")?.as_str()?.to_string();
+                    if gist_id.is_empty() {
+                        return None;
+                    }
+                    Some(ShareRecord {
+                        gist_id,
+                        html_url: item
+                            .get("html_url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        title: item
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        created_at: item.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0),
+                        expires_at: item.get("expires_at").and_then(|v| v.as_i64()),
+                    })
+                })
+                .collect();
+            return Self { records };
+        }
+        // Legacy single-gist shape.
+        let gist_id = value
+            .get("gist_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if gist_id.is_empty() {
+            return Self::default();
+        }
+        Self {
+            records: vec![ShareRecord {
+                gist_id: gist_id.to_string(),
+                html_url: value
+                    .get("html_url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                title: String::new(),
+                created_at: 0,
+                expires_at: None,
+            }],
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        let shares: Vec<serde_json::Value> = self
+            .records
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                    "gist_id": r.gist_id,
+                    "html_url": r.html_url,
+                    "title": r.title,
+                    "created_at": r.created_at,
+                    "expires_at": r.expires_at,
+                })
+            })
+            .collect();
+        // Keep the legacy keys pointing at the newest record so
+        // older builds still find a gist to revoke.
+        let last = self.records.last();
+        serde_json::json!({
+            "gist_id": last.map(|r| r.gist_id.as_str()).unwrap_or(""),
+            "html_url": last.map(|r| r.html_url.as_str()).unwrap_or(""),
+            "shares": shares,
+        })
+        .to_string()
+    }
+
+    pub fn add(&mut self, record: ShareRecord) {
+        self.records.retain(|r| r.gist_id != record.gist_id);
+        self.records.push(record);
+    }
+
+    pub fn remove(&mut self, gist_id: &str) {
+        self.records.retain(|r| r.gist_id != gist_id);
+    }
+
+    pub fn latest(&self) -> Option<&ShareRecord> {
+        self.records.last()
+    }
+
+    pub fn expired(&self, now: i64) -> Vec<ShareRecord> {
+        self.records
+            .iter()
+            .filter(|r| r.is_expired(now))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Delete every expired gist via `delete` (the app passes
+/// [`delete_gist`] with the keychain token). Records whose delete
+/// fails stay in the registry for the next sweep. Returns the
+/// records actually deleted.
+pub fn sweep_expired(
+    registry: &mut ShareRegistry,
+    now: i64,
+    mut delete: impl FnMut(&str) -> Result<(), String>,
+) -> Vec<ShareRecord> {
+    let mut deleted = Vec::new();
+    for record in registry.expired(now) {
+        if delete(&record.gist_id).is_ok() {
+            registry.remove(&record.gist_id);
+            deleted.push(record);
+        }
+    }
+    deleted
+}
+
+/// Gist description carrying the expiry for readers.
+pub fn share_description(title: &str, expiry: Expiry, expires_at: Option<i64>) -> String {
+    match expires_at {
+        Some(at) => format!(
+            "Shared from MindVault: {title} ({} — deleted by MindVault after {})",
+            expiry.label().to_lowercase(),
+            format_unix_utc(at)
+        ),
+        None => format!("Shared from MindVault: {title}"),
+    }
+}
+
+/// `YYYY-MM-DD HH:MM UTC` for a Unix timestamp (civil-from-days).
+pub fn format_unix_utc(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        tod / 3600,
+        (tod % 3600) / 60
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -560,5 +797,95 @@ mod tests {
     fn delete_rejects_bad_id_without_network() {
         assert!(delete_gist("token", "../etc").is_err());
         assert!(upload_gist("", "n.html", "d", "<p/>", false).is_err());
+    }
+
+    #[test]
+    fn expiry_registry_round_trip_and_legacy() {
+        let mut registry = ShareRegistry::default();
+        registry.add(ShareRecord {
+            gist_id: "aaa".into(),
+            html_url: "https://gist.github.com/aaa".into(),
+            title: "Note".into(),
+            created_at: 1_000,
+            expires_at: Expiry::Days(7).expires_at(1_000),
+        });
+        registry.add(ShareRecord {
+            gist_id: "bbb".into(),
+            html_url: "https://gist.github.com/bbb".into(),
+            title: "Forever".into(),
+            created_at: 2_000,
+            expires_at: None,
+        });
+        let back = ShareRegistry::from_json(&registry.to_json());
+        assert_eq!(back, registry);
+        assert_eq!(back.latest().unwrap().gist_id, "bbb");
+        // Legacy shape loads as one never-expiring record.
+        let legacy = ShareRegistry::from_json(r#"{"gist_id":"old1","html_url":"u"}"#);
+        assert_eq!(legacy.records.len(), 1);
+        assert_eq!(legacy.records[0].expires_at, None);
+        assert!(ShareRegistry::from_json("garbage").records.is_empty());
+        assert!(
+            ShareRegistry::from_json(r#"{"gist_id":"","html_url":""}"#)
+                .records
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn sweep_deletes_expired_keeps_failures_and_unexpired() {
+        let now = 1_800_000_000;
+        let mut registry = ShareRegistry::default();
+        for (id, expires_at) in [
+            ("expired-ok", Some(now - 1)),
+            ("expired-fails", Some(now - 10)),
+            ("future", Some(now + 3_600)),
+            ("never", None),
+            ("boundary", Some(now)),
+        ] {
+            registry.add(ShareRecord {
+                gist_id: id.into(),
+                html_url: String::new(),
+                title: String::new(),
+                created_at: now - 86_400,
+                expires_at,
+            });
+        }
+        let deleted = sweep_expired(&mut registry, now, |id| {
+            if id == "expired-fails" {
+                Err("network".into())
+            } else {
+                Ok(())
+            }
+        });
+        let deleted_ids: Vec<&str> = deleted.iter().map(|r| r.gist_id.as_str()).collect();
+        assert_eq!(deleted_ids, ["expired-ok", "boundary"]);
+        let kept: Vec<&str> = registry
+            .records
+            .iter()
+            .map(|r| r.gist_id.as_str())
+            .collect();
+        assert_eq!(kept, ["expired-fails", "future", "never"]);
+        // Next sweep retries the failure.
+        let deleted = sweep_expired(&mut registry, now + 60, |_| Ok(()));
+        assert_eq!(deleted.len(), 1);
+        assert_eq!(registry.records.len(), 2);
+    }
+
+    #[test]
+    fn expiry_labels_and_description() {
+        assert_eq!(Expiry::Never.expires_at(5), None);
+        assert_eq!(Expiry::Hours(1).expires_at(5), Some(3_605));
+        assert_eq!(Expiry::Days(7).label(), "Expires in 7 days");
+        assert_eq!(Expiry::Never.next(), Expiry::Hours(1));
+        assert_eq!(Expiry::Days(30).next(), Expiry::Never);
+        // 2027-01-01 00:00 UTC.
+        assert_eq!(format_unix_utc(1_798_761_600), "2027-01-01 00:00 UTC");
+        let desc = share_description("My Note", Expiry::Days(1), Some(1_798_761_600));
+        assert!(desc.contains("expires in 1 day"), "{desc}");
+        assert!(desc.contains("2027-01-01"), "{desc}");
+        assert_eq!(
+            share_description("My Note", Expiry::Never, None),
+            "Shared from MindVault: My Note"
+        );
     }
 }
