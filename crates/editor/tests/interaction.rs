@@ -1647,7 +1647,13 @@ fn a_composition_replaces_the_selection_and_unmark_commits_it(cx: &mut TestAppCo
             assert_eq!(editor.marked_text_range(window, cx), None);
         })
         .unwrap();
-    cx.simulate_keystrokes("ctrl-z");
+    // macOS binds undo to cmd-z (editor/keys.rs); ctrl-z there is
+    // unbound, which left the composition in place on the mac runner.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
     assert_eq!(source(&editor, &mut cx).trim(), "hello world");
 }
 
@@ -1667,7 +1673,13 @@ fn undo_after_an_ime_commit_skips_the_half_composed_text(cx: &mut TestAppContext
             assert_eq!(editor.source().trim(), "ab仮名");
         })
         .unwrap();
-    cx.simulate_keystrokes("ctrl-z");
+    // macOS binds undo to cmd-z (editor/keys.rs); ctrl-z there is
+    // unbound, which left the composition in place on the mac runner.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
     assert_eq!(
         source(&editor, &mut cx).trim(),
         "ab",

@@ -579,9 +579,12 @@ fn appearance_mirror_tracks_installed_theme() {
     assert_eq!(current_appearance(), Appearance::Dark);
 }
 
-/// What the window asks the compositor for. Windows takes Mica, DWM's own
-/// backdrop; `Blurred` there is the accent API's acrylic at a zero tint, which
-/// leaves the desktop showing through as if nothing were applied.
+/// What the window asks the compositor for. Every platform currently asks
+/// for `Blurred`: Windows Mica (`MicaBackdrop`, new in v0.0.9) is a suspect
+/// in the Windows launch crash, so `window_background_appearance` holds it
+/// back until a Windows launch smoke test clears it (see glass.rs). This
+/// test pins that deliberate hold, not the eventual Mica answer — flip both
+/// together when Mica is re-enabled.
 #[test]
 fn a_window_with_behind_window_blending_asks_for_the_backdrop_its_platform_has() {
     let mut theme = Theme::dark();
@@ -593,12 +596,10 @@ fn a_window_with_behind_window_blending_asks_for_the_backdrop_its_platform_has()
     );
 
     theme.vibrancy = true;
-    let wanted = if cfg!(target_os = "windows") {
-        WindowBackgroundAppearance::MicaBackdrop
-    } else {
+    assert_eq!(
+        theme.window_background_appearance(),
         WindowBackgroundAppearance::Blurred
-    };
-    assert_eq!(theme.window_background_appearance(), wanted);
+    );
 }
 
 /// A window frosts where the compositor has a backdrop to put behind it; a card

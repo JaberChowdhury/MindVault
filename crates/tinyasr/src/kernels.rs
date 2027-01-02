@@ -5449,6 +5449,9 @@ mod tests {
                     assert!((want[r * n + j] - want_f32[r * n + j]).abs() < 0.05 * (k as f32).sqrt() * if int4 { 0.1 } else { 1.0 });
                 }
             }
+            // Only the aarch64/arm arms below push; on x86_64 `mut` is unused
+            // and clippy -D warnings fails the workspace gate.
+            #[allow(unused_mut)]
             let mut paths = vec![Path::Scalar];
             #[cfg(target_arch = "aarch64")]
             {

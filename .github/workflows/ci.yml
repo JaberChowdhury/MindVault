@@ -37,8 +37,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      # Not `--all`: crates/tinyasr is vendored unformatted and rustfmt.toml's
+      # `ignore` is nightly-only, so stable rustfmt formats it anyway and the
+      # job can never pass. Format every workspace package except tinyasr.
       - name: cargo fmt --check
-        run: cargo fmt --all -- --check
+        run: |
+          pkgs=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(" ".join("-p " + p["name"] for p in json.load(sys.stdin)["packages"] if p["name"] != "tinyasr"))')
+          cargo fmt $pkgs -- --check
 
   # No-unwrap ratchet: vendored Bezel unwrap count may only decrease against
   # the committed baseline; app/ and crates/diff_view deny unwrap outright
