@@ -13,7 +13,7 @@ path = "src/lib.rs"
 
 [dependencies]
 # sha2 0.10 is already in the workspace lockfile (app update checks).
-sha2 = "0.10"
+sha2 = "0.11"
 flate2 = "1"
 # Apache-2.0, zero dependencies, vendored (upstream repo is ~2 GB with models).
 tinyasr = { path = "../tinyasr" }
