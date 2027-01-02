@@ -19,7 +19,7 @@
 //! ```ignore
 //! let meter = cx.new(Stats::new);
 //! div().relative().size_full().child(page)
-//!     .child(div().absolute().bottom(px(40.0)).right(px(12.0)).child(meter))
+//!     .child(div().absolute().bottom(px(theme::layout::space_40())).right(px(theme::layout::space_12())).child(meter))
 //! ```
 
 use std::collections::VecDeque;
@@ -331,10 +331,10 @@ impl Render for Stats {
                     .occlude()
                     .cursor_pointer()
                     .w(px(if expanded { WIDTH_EXPANDED } else { WIDTH }))
-                    .p(px(10.0))
+                    .p(px(theme::layout::space_10()))
                     .flex()
                     .flex_col()
-                    .gap(px(3.0))
+                    .gap(px(theme::layout::space_3()))
                     .child(
                         div()
                             .flex()
@@ -444,9 +444,9 @@ impl Render for Stats {
                                 .id("dev-overlay-copy")
                                 .occlude()
                                 .cursor_pointer()
-                                .mt(px(4.0))
-                                .px(px(8.0))
-                                .py(px(5.0))
+                                .mt(px(theme::layout::space_4()))
+                                .px(px(theme::layout::space_8()))
+                                .py(px(theme::layout::space_5()))
                                 .rounded(px(Theme::control_radius()))
                                 .bg(theme.element_hover)
                                 .text_style(TextStyle::Caption)
@@ -485,7 +485,10 @@ impl Render for Stats {
 }
 
 fn divider(theme: &Theme) -> impl IntoElement {
-    div().h(px(1.0)).my(px(3.0)).bg(theme.border_faint)
+    div()
+        .h(px(theme::layout::HEIGHT_1))
+        .my(px(theme::layout::space_3()))
+        .bg(theme.border_faint)
 }
 
 fn detail_row(theme: &Theme, label: &'static str, value: String) -> impl IntoElement {
@@ -494,7 +497,7 @@ fn detail_row(theme: &Theme, label: &'static str, value: String) -> impl IntoEle
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .child(
             div()
                 .text_style(TextStyle::Caption)
@@ -537,10 +540,10 @@ fn metric_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             div()
-                .w(px(46.0))
+                .w(px(theme::layout::WIDTH_46))
                 .text_style(TextStyle::Subheadline)
                 .text_color(theme.text_faint)
                 .child(label),
@@ -563,13 +566,13 @@ fn metric_row(
                 .flex()
                 .flex_row()
                 .items_end()
-                .gap(px(1.0))
+                .gap(px(theme::layout::space_1()))
                 .children(bars.into_iter().map(move |v| {
                     let h = (v / max).clamp(0.04, 1.0) * SPARK_H;
                     div()
                         .flex_1()
                         .h(px(h))
-                        .rounded(px(1.0))
+                        .rounded(px(theme::layout::RADIUS_1))
                         .bg(color.opacity(0.75))
                 })),
         )

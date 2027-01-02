@@ -39,6 +39,7 @@ pub use app::AppExt;
 
 pub mod appearance;
 pub mod icon_scale;
+pub mod layout;
 
 mod brand;
 pub mod corner;

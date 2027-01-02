@@ -63,7 +63,7 @@ impl Split {
             first: first.into_any_element(),
             second: second.into_any_element(),
             ratio: 0.5,
-            min: px(0.0),
+            min: px(theme::layout::LENGTH_0),
             resized: None,
             shown: Pane::First,
             back: None,
@@ -89,7 +89,7 @@ impl Split {
     }
 
     pub fn min(mut self, min: Pixels) -> Self {
-        self.min = min.max(px(0.0));
+        self.min = min.max(px(theme::layout::LENGTH_0));
         self
     }
 
@@ -155,7 +155,7 @@ impl RenderOnce for Split {
             div()
                 .flex_grow(weight)
                 .flex_shrink(1.0)
-                .flex_basis(px(0.0))
+                .flex_basis(px(theme::layout::WIDTH_0))
                 .min_w_0()
                 .min_h_0()
                 .overflow_hidden()
@@ -206,7 +206,7 @@ impl RenderOnce for Split {
                             bounds.size.height
                         }
                     };
-                    if extent <= px(0.0) {
+                    if extent <= px(theme::layout::LENGTH_0) {
                         return;
                     }
                     let ratio =

@@ -49,7 +49,7 @@ pub const TERM_FONT_SIZE: f32 = 13.0;
 pub const TERM_LINE_HEIGHT: f32 = 18.0;
 
 /// How thick a beam or underline cursor paints.
-const CURSOR_THICKNESS: Pixels = px(2.0);
+const CURSOR_THICKNESS: Pixels = px(theme::layout::LENGTH_2);
 
 /// The grid's font features: ligatures and contextual alternates off. A
 /// terminal is a fixed grid, so the shaper must emit one cell-width advance per
@@ -772,7 +772,7 @@ fn shape_row(
         };
         let underline = cell.underline.then_some(gpui::UnderlineStyle {
             color: Some(color),
-            thickness: px(1.0),
+            thickness: px(theme::layout::LENGTH_1),
             wavy: false,
         });
         let len = ch.len_utf8();

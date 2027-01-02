@@ -398,9 +398,9 @@ impl NotesApp {
         let active = self.terminal.active;
         let mut header = stack::row()
             .flex_none()
-            .h(px(34.0))
-            .gap(px(4.0))
-            .px(px(8.0))
+            .h(px(theme::layout::HEIGHT_34))
+            .gap(px(theme::layout::space_4()))
+            .px(px(theme::layout::space_8()))
             .items_center()
             .border_b_1()
             .border_color(theme.border)
@@ -418,9 +418,9 @@ impl NotesApp {
                     .id(gpui::SharedString::from(format!("terminal-tab-{id}")))
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
-                    .px(px(8.0))
-                    .py(px(3.0))
+                    .gap(px(theme::layout::space_6()))
+                    .px(px(theme::layout::space_8()))
+                    .py(px(theme::layout::space_3()))
                     .rounded(px(theme::corner::radius(6.0)))
                     .when(is_active, |chip| chip.bg(theme.element_hover))
                     .cursor_pointer()
@@ -523,10 +523,10 @@ impl NotesApp {
         // `Theme::font_mono` like every other code surface.
         .with_text_size(self.fonts().effective_size(crate::fonts::FontSlot::Mono))
         .with_content_inset(gpui::Edges {
-            top: px(4.0),
-            right: px(8.0),
-            bottom: px(4.0),
-            left: px(8.0),
+            top: px(theme::layout::LENGTH_4),
+            right: px(theme::layout::LENGTH_8),
+            bottom: px(theme::layout::LENGTH_4),
+            left: px(theme::layout::LENGTH_8),
         });
 
         let body = gpui::div()
@@ -548,7 +548,8 @@ impl NotesApp {
             .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                 // pixel_delta's y is positive scrolling up, which is
                 // into the emulator's history.
-                let lines = f32::from(event.delta.pixel_delta(px(18.0)).y) / 18.0;
+                let lines =
+                    f32::from(event.delta.pixel_delta(px(theme::layout::LENGTH_18)).y) / 18.0;
                 if lines != 0.0
                     && let Some(tab) = this.terminal.active_tab()
                 {
@@ -582,7 +583,7 @@ impl NotesApp {
                 gpui::div()
                     .id("terminal-resize")
                     .flex_none()
-                    .h(px(5.0))
+                    .h(px(theme::layout::HEIGHT_5))
                     .cursor(gpui::CursorStyle::ResizeUpDown)
                     .on_drag(TerminalDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
             )

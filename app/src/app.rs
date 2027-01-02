@@ -5254,8 +5254,8 @@ impl Render for NotesApp {
                     self.status_menu.open(
                         (),
                         Place::At(Point::new(
-                            viewport.width - px(320.0),
-                            viewport.height - px(40.0),
+                            viewport.width - px(theme::layout::LENGTH_320),
+                            viewport.height - px(theme::layout::LENGTH_40),
                         )),
                         items,
                         |this, path, _window, cx| this.handle_status_details(path, cx),
@@ -5267,7 +5267,10 @@ impl Render for NotesApp {
                     let items = self.editor_menu_items(cx);
                     self.editor_menu.open(
                         (),
-                        Place::At(Point::new(viewport.width - px(320.0), px(48.0))),
+                        Place::At(Point::new(
+                            viewport.width - px(theme::layout::LENGTH_320),
+                            px(theme::layout::LENGTH_48),
+                        )),
                         items,
                         |this, path, window, cx| this.handle_editor_menu(path, window, cx),
                         window,
@@ -5282,9 +5285,12 @@ impl Render for NotesApp {
                         let key = ExplorerMenu::Note(note);
                         let items = self.explorer_menu_items(key);
                         let at = if mode == "bottom" {
-                            Point::new(px(120.0), viewport.height - px(40.0))
+                            Point::new(
+                                px(theme::layout::LENGTH_120),
+                                viewport.height - px(theme::layout::LENGTH_40),
+                            )
                         } else {
-                            Point::new(px(120.0), px(120.0))
+                            Point::new(px(theme::layout::LENGTH_120), px(theme::layout::LENGTH_120))
                         };
                         self.explorer_menu.open(
                             key,
@@ -5313,7 +5319,10 @@ impl Render for NotesApp {
                         let items = self.explorer_menu_items(key);
                         self.explorer_menu.open(
                             key,
-                            Place::At(Point::new(px(120.0), px(120.0))),
+                            Place::At(Point::new(
+                                px(theme::layout::LENGTH_120),
+                                px(theme::layout::LENGTH_120),
+                            )),
                             items,
                             move |this, path, window, cx| {
                                 this.handle_explorer_menu(key, path, window, cx);
@@ -5521,7 +5530,7 @@ impl Render for NotesApp {
             stack::column()
                 .id("bezel-notes")
                 .size_full()
-                .gap(px(0.0))
+                .gap(px(theme::layout::space_0()))
                 .bg(theme.window_bg())
                 // Global ink floor: bare text anywhere in the shell
                 // inherits primary ink, never GPUI's near-black
@@ -5631,7 +5640,7 @@ impl Render for NotesApp {
                     stack::row()
                         .flex_1()
                         .min_h_0()
-                        .gap(px(0.0))
+                        .gap(px(theme::layout::space_0()))
                         .when(self.settings.show_ribbon, |row| {
                             row.child(self.ribbon(&theme, window, cx))
                         })
@@ -5811,8 +5820,8 @@ impl Render for NotesApp {
             frame = frame.child(
                 gpui::div()
                     .absolute()
-                    .bottom(px(48.0))
-                    .right(px(16.0))
+                    .bottom(px(theme::layout::space_48()))
+                    .right(px(theme::layout::space_16()))
                     .child(pending),
             );
         }

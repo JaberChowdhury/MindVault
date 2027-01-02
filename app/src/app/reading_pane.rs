@@ -247,7 +247,7 @@ impl NotesApp {
                     if let Some(top) = jump_layouts.top(at) {
                         let bounds = jump_scroll.bounds();
                         let offset = jump_scroll.offset();
-                        let dy = top - bounds.top() - px(16.0);
+                        let dy = top - bounds.top() - px(theme::layout::LENGTH_16);
                         jump_scroll.set_offset(gpui::point(offset.x, offset.y - dy));
                     }
                 })),
@@ -290,8 +290,8 @@ impl NotesApp {
         let Some(top) = layouts.top(Cursor::new(block, Part::Body, 0)) else {
             return;
         };
-        let target = from - (top - scroll.bounds().top() - px(16.0));
-        if (target - from).abs() <= px(8.0) {
+        let target = from - (top - scroll.bounds().top() - px(theme::layout::LENGTH_16));
+        if (target - from).abs() <= px(theme::layout::LENGTH_8) {
             self.scroll_reading_to(note, block);
             return;
         }
@@ -308,13 +308,14 @@ impl NotesApp {
                 let done = this
                     .update(cx, |_, cx| {
                         let offset = scroll.offset();
-                        if (offset.y - last).abs() > px(1.0) {
+                        if (offset.y - last).abs() > px(theme::layout::LENGTH_1) {
                             return true; // reader took over
                         }
                         let Some(top) = layouts.top(Cursor::new(block, Part::Body, 0)) else {
                             return true;
                         };
-                        let target = offset.y - (top - scroll.bounds().top() - px(16.0));
+                        let target =
+                            offset.y - (top - scroll.bounds().top() - px(theme::layout::LENGTH_16));
                         let t = start.elapsed().as_secs_f32() / duration.as_secs_f32();
                         if t >= 1.0 {
                             scroll.set_offset(gpui::point(offset.x, target));
@@ -349,7 +350,7 @@ impl NotesApp {
         if let Some(top) = open.view.layouts.top(Cursor::new(block, Part::Body, 0)) {
             let bounds = open.scroll.bounds();
             let offset = open.scroll.offset();
-            let dy = top - bounds.top() - px(16.0);
+            let dy = top - bounds.top() - px(theme::layout::LENGTH_16);
             open.scroll.set_offset(gpui::point(offset.x, offset.y - dy));
         }
     }

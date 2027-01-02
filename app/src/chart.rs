@@ -1557,13 +1557,13 @@ pub(crate) fn render_fence(
             gpui::div()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .border_1()
                 .border_color(theme.danger.opacity(0.55))
                 .bg(theme.surface_card)
-                .px(px(12.0))
-                .py(px(10.0))
+                .px(px(theme::layout::space_12()))
+                .py(px(theme::layout::space_10()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -1636,9 +1636,9 @@ fn render_spec(spec: &ChartSpec, fence_height: Option<u32>, theme: &Theme) -> An
                                 origin: gpui::point(px(ox + x), px(oy + y)),
                                 size: gpui::size(px(w), px(h)),
                             },
-                            px(1.5),
+                            px(theme::layout::LENGTH_1_5),
                             ink(color),
-                            px(0.0),
+                            px(theme::layout::LENGTH_0),
                             gpui::transparent_black(),
                             gpui::BorderStyle::default(),
                         ));
@@ -1674,7 +1674,7 @@ fn render_spec(spec: &ChartSpec, fence_height: Option<u32>, theme: &Theme) -> An
                             },
                             px(r),
                             ink(color),
-                            px(0.0),
+                            px(theme::layout::LENGTH_0),
                             gpui::transparent_black(),
                             gpui::BorderStyle::default(),
                         ));
@@ -1752,8 +1752,8 @@ fn render_spec(spec: &ChartSpec, fence_height: Option<u32>, theme: &Theme) -> An
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface_card)
-        .px(px(10.0))
-        .py(px(8.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_8()))
         .font_family(font_family)
         .child(canvas);
     for warning in &warnings {

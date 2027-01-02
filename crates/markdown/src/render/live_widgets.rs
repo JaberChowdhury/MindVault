@@ -252,7 +252,7 @@ impl Widget {
                     .w_full()
                     .min_w_0()
                     .px(px(CODE_PADDING_X))
-                    .py(px(4.0))
+                    .py(px(theme::layout::SPACE_4))
                     .child(div().w_full().min_w_0().child(element)),
             )
             .into_any_element()
@@ -463,10 +463,10 @@ fn embed_element(
 ) -> AnyElement {
     if capped {
         return div()
-            .border_l(px(2.0))
+            .border_l(px(theme::layout::BORDER_2))
             .border_color(theme.border)
-            .pl(px(12.0))
-            .py(px(4.0))
+            .pl(px(theme::layout::SPACE_12))
+            .py(px(theme::layout::SPACE_4))
             .text_size(px(typography.body.size()))
             .text_color(theme.text_muted)
             .child(SharedString::from(format!(
@@ -484,10 +484,10 @@ fn embed_element(
     crate::app::link::embed(crate::Link::new(&url, base), display, line, window, cx).unwrap_or_else(
         || {
             div()
-                .border_l(px(2.0))
+                .border_l(px(theme::layout::BORDER_2))
                 .border_color(theme.border)
-                .pl(px(12.0))
-                .py(px(4.0))
+                .pl(px(theme::layout::SPACE_12))
+                .py(px(theme::layout::SPACE_4))
                 .font_family(theme.font_mono.clone())
                 .text_size(px(typography.code.size()))
                 .text_color(theme.text_muted)

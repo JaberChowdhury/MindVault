@@ -55,7 +55,7 @@ pub struct MenuIndent(pub Pixels);
 
 impl Default for MenuIndent {
     fn default() -> Self {
-        Self(px(12.0))
+        Self(px(theme::layout::LENGTH_12))
     }
 }
 
@@ -127,8 +127,8 @@ pub enum Described {
 impl Default for MenuWidth {
     fn default() -> Self {
         Self {
-            min: px(180.0),
-            described: Described::Fixed(px(280.0)),
+            min: px(theme::layout::LENGTH_180),
+            described: Described::Fixed(px(theme::layout::LENGTH_280)),
         }
     }
 }
@@ -1067,7 +1067,11 @@ impl<V: 'static> Tree<V> {
                         .min_w_0()
                         .flex()
                         .when(!inline, |text| text.flex_col())
-                        .when(inline, |text| text.flex_row().items_baseline().gap(px(8.0)))
+                        .when(inline, |text| {
+                            text.flex_row()
+                                .items_baseline()
+                                .gap(px(theme::layout::space_8()))
+                        })
                         .child(
                             div()
                                 .truncate()
@@ -1152,7 +1156,7 @@ impl<V: 'static> Tree<V> {
                     .child(match visible.is_empty() {
                         true => div()
                             .px(px(popover::MENU_PAD + popover::MENU_ROW_INSET))
-                            .pb(px(8.0))
+                            .pb(px(theme::layout::space_8()))
                             .text_style(TextStyle::Body)
                             .text_color(theme.text_muted)
                             .child("No matches")
@@ -1299,9 +1303,9 @@ impl<V: 'static> Tree<V> {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(4.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
+                    .gap(px(theme::layout::space_4()))
+                    .px(px(theme::layout::space_8()))
+                    .py(px(theme::layout::space_6()))
                     .rounded(px(Theme::inset_radius(
                         Theme::surface_radius(),
                         popover::MENU_PAD,
@@ -1426,7 +1430,7 @@ pub fn glyph_slot(theme: &Theme, icon: Option<Icon>, enabled: bool, danger: bool
 /// the description stays muted.
 fn description_line(theme: &Theme, description: SharedString, enabled: bool) -> gpui::Div {
     div()
-        .mt(px(2.0))
+        .mt(px(theme::layout::space_2()))
         .truncate()
         .text_style(TextStyle::Subheadline)
         .text_color(if enabled {
@@ -1446,8 +1450,8 @@ fn disabled_row(theme: &Theme) -> gpui::Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
-        .px(px(8.0))
+        .gap(px(theme::layout::space_10()))
+        .px(px(theme::layout::space_8()))
         .py(px(popover::MENU_ROW_PAD_Y))
         // The disabled twin of `popover::menu_row`, in the same card — so it
         // takes its corners from the same rule rather than a matching literal.

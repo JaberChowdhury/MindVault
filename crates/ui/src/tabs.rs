@@ -484,7 +484,7 @@ pub fn chip(theme: &Theme, state: State) -> Control {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(theme::layout::space_6()))
             .h(px(Theme::BUTTON_HEIGHT))
             .px(px(TAB_PAD))
             .rounded(px(Theme::control_radius()))
@@ -514,7 +514,7 @@ pub fn close(theme: &Theme, key: impl Into<SharedString>, when: Close) -> Statef
         ))))
         .flex_none()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .p(px(2.0))
+        .p(px(theme::layout::space_2()))
         .child(
             crate::icons::icon(crate::icons::glyph::X)
                 .size(px(theme::icon_scale::size(11.0)))

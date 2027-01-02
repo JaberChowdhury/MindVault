@@ -393,8 +393,8 @@ fn chip(
     };
     gpui::div()
         .id(id.into())
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(6.0)))
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
@@ -415,9 +415,9 @@ fn render_mode_controls(
     let local = state.mode == GraphMode::Local;
     let mut row = stack::row()
         .items_center()
-        .gap(px(4.0))
-        .p(px(4.0))
-        .rounded(px(10.0))
+        .gap(px(theme::layout::space_4()))
+        .p(px(theme::layout::space_4()))
+        .rounded(px(theme::layout::RADIUS_10))
         .bg(theme.sidebar_bg().opacity(0.92))
         .border_1()
         .border_color(theme.border_faint)
@@ -444,8 +444,8 @@ fn render_mode_controls(
     }
     gpui::div()
         .absolute()
-        .top(px(10.0))
-        .left(px(10.0))
+        .top(px(theme::layout::space_10()))
+        .left(px(theme::layout::space_10()))
         .child(row)
         .into_any_element()
 }
@@ -461,9 +461,9 @@ fn render_floating_controls(
     let painter = app.painter();
     let row = stack::row()
         .items_center()
-        .gap(px(2.0))
-        .p(px(4.0))
-        .rounded(px(10.0))
+        .gap(px(theme::layout::space_2()))
+        .p(px(theme::layout::space_4()))
+        .rounded(px(theme::layout::RADIUS_10))
         .bg(theme.sidebar_bg().opacity(0.92))
         .border_1()
         .border_color(theme.border_faint)
@@ -506,8 +506,8 @@ fn render_floating_controls(
         );
     gpui::div()
         .absolute()
-        .top(px(10.0))
-        .right(px(10.0))
+        .top(px(theme::layout::space_10()))
+        .right(px(theme::layout::space_10()))
         .child(row)
         .into_any_element()
 }
@@ -550,11 +550,11 @@ fn render_counts(app: &NotesApp, state: &GraphState, theme: &Theme) -> AnyElemen
     }
     gpui::div()
         .absolute()
-        .bottom(px(10.0))
-        .left(px(10.0))
-        .px(px(10.0))
-        .py(px(5.0))
-        .rounded(px(10.0))
+        .bottom(px(theme::layout::space_10()))
+        .left(px(theme::layout::space_10()))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
+        .rounded(px(theme::layout::RADIUS_10))
         .bg(theme.sidebar_bg().opacity(0.92))
         .border_1()
         .border_color(theme.border_faint)
@@ -582,9 +582,9 @@ fn render_node_menu(
         let hover_bg = theme.element_hover;
         gpui::div()
             .id(id)
-            .px(px(10.0))
-            .py(px(6.0))
-            .rounded(px(6.0))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_6()))
+            .rounded(px(theme::layout::RADIUS_6))
             .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text)
             .cursor_pointer()
@@ -592,16 +592,16 @@ fn render_node_menu(
             .child(label)
     };
     let menu = stack::column()
-        .p(px(4.0))
-        .w(px(180.0))
-        .rounded(px(10.0))
+        .p(px(theme::layout::space_4()))
+        .w(px(theme::layout::WIDTH_180))
+        .rounded(px(theme::layout::RADIUS_10))
         .bg(theme.sidebar_bg())
         .border_1()
         .border_color(theme.border_faint)
         .child(
             gpui::div()
-                .px(px(10.0))
-                .py(px(6.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_6()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text)
@@ -963,16 +963,18 @@ fn render_canvas(
                         strikethrough: None,
                     };
                     // Single line, never wrapped (Obsidian).
-                    if let Ok(lines) =
-                        window
-                            .text_system()
-                            .shape_text(label.clone(), px(10.5), &[run], None, None)
-                        && let Some(line) = lines.first()
+                    if let Ok(lines) = window.text_system().shape_text(
+                        label.clone(),
+                        px(theme::layout::LENGTH_10_5),
+                        &[run],
+                        None,
+                        None,
+                    ) && let Some(line) = lines.first()
                     {
                         let width = f32::from(line.width());
                         let _ = line.paint(
                             gpui::point(px(x - width / 2.0), px(y + r + 3.0)),
-                            px(13.0),
+                            px(theme::layout::LENGTH_13),
                             gpui::TextAlign::Left,
                             None,
                             window,
@@ -1002,7 +1004,7 @@ fn render_canvas(
         })
         .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
             cx.stop_propagation();
-            let delta = event.delta.pixel_delta(px(16.0));
+            let delta = event.delta.pixel_delta(px(theme::layout::LENGTH_16));
             let y: f32 = delta.y.into();
             if y != 0.0 {
                 this.graph_zoom_at(event.position, if y > 0.0 { 1.1 } else { 1.0 / 1.1 }, cx);
@@ -1046,7 +1048,7 @@ fn empty(theme: &Theme, title: &'static str, copy: &'static str) -> AnyElement {
         .inset_0()
         .items_center()
         .justify_center()
-        .px(px(24.0))
+        .px(px(theme::layout::space_24()))
         .child(theme.empty_state(glyph::GitGraph, title, copy))
         .into_any_element()
 }
@@ -1055,8 +1057,8 @@ fn empty(theme: &Theme, title: &'static str, copy: &'static str) -> AnyElement {
 
 fn section_title(theme: &Theme, title: &'static str) -> AnyElement {
     gpui::div()
-        .pt(px(10.0))
-        .pb(px(4.0))
+        .pt(px(theme::layout::space_10()))
+        .pb(px(theme::layout::space_4()))
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
@@ -1074,7 +1076,7 @@ fn toggle_row(
 ) -> AnyElement {
     stack::row()
         .items_center()
-        .py(px(3.0))
+        .py(px(theme::layout::space_3()))
         .child(
             gpui::div()
                 .flex_1()
@@ -1108,7 +1110,7 @@ fn slider_row(
     let slider = theme
         .slider(fraction.clamp(0.0, 1.0))
         .id(slider_id.clone())
-        .w(px(110.0))
+        .w(px(theme::layout::WIDTH_110))
         .on_drag(SliderDrag(slider_id), |_, _, _, cx| cx.new(|_| gpui::Empty))
         .on_drag_move(cx.listener(
             move |this, event: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
@@ -1120,11 +1122,11 @@ fn slider_row(
         ));
     stack::row()
         .items_center()
-        .gap(px(8.0))
-        .py(px(3.0))
+        .gap(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_3()))
         .child(
             gpui::div()
-                .w(px(82.0))
+                .w(px(theme::layout::WIDTH_82))
                 .flex_none()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
@@ -1133,7 +1135,7 @@ fn slider_row(
         .child(slider)
         .child(
             gpui::div()
-                .w(px(34.0))
+                .w(px(theme::layout::WIDTH_34))
                 .flex_none()
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
@@ -1155,12 +1157,12 @@ fn legend_row(theme: &Theme, color: gpui::Hsla, label: String, count: usize) -> 
     stack::row()
         .id(SharedString::from(format!("graph-legend-{label}")))
         .items_center()
-        .gap(px(7.0))
-        .py(px(2.0))
+        .gap(px(theme::layout::space_7()))
+        .py(px(theme::layout::space_2()))
         .child(
             gpui::div()
-                .w(px(10.0))
-                .h(px(10.0))
+                .w(px(theme::layout::WIDTH_10))
+                .h(px(theme::layout::HEIGHT_10))
                 .flex_none()
                 .rounded(px(theme::corner::radius(5.0)))
                 .bg(color),
@@ -1191,7 +1193,9 @@ fn render_controls(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let settings = &state.settings;
-    let mut col = stack::column().px(px(14.0)).pb(px(16.0));
+    let mut col = stack::column()
+        .px(px(theme::layout::space_14()))
+        .pb(px(theme::layout::space_16()));
 
     // Search filter (was in the old header bar).
     col = col.child(section_title(theme, "Search"));
@@ -1258,7 +1262,7 @@ fn render_controls(
 
     // Groups + legend
     col = col.child(section_title(theme, "Groups"));
-    let mut group_row = stack::row().gap(px(6.0));
+    let mut group_row = stack::row().gap(px(theme::layout::space_6()));
     for by in [GroupBy::None, GroupBy::Folder, GroupBy::Tag] {
         group_row = group_row.child(
             chip(
@@ -1426,11 +1430,11 @@ fn render_controls(
     gpui::div()
         .id("graph-controls-panel")
         .absolute()
-        .top(px(54.0))
-        .right(px(10.0))
-        .bottom(px(10.0))
-        .w(px(264.0))
-        .rounded(px(10.0))
+        .top(px(theme::layout::space_54()))
+        .right(px(theme::layout::space_10()))
+        .bottom(px(theme::layout::space_10()))
+        .w(px(theme::layout::WIDTH_264))
+        .rounded(px(theme::layout::RADIUS_10))
         .bg(theme.sidebar_bg().opacity(0.97))
         .overflow_y_scroll()
         .border_1()
@@ -1467,7 +1471,7 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
         .map(|node| node.title.clone())
         .unwrap_or_default();
 
-    let mut col = stack::column().gap(px(2.0)).child(
+    let mut col = stack::column().gap(px(theme::layout::space_2())).child(
         gpui::div()
             .text_size(crate::ui_tokens::TEXT_SMALL)
             .font_weight(gpui::FontWeight::MEDIUM)
@@ -1481,7 +1485,7 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
     ] {
         col = col.child(
             gpui::div()
-                .pt(px(6.0))
+                .pt(px(theme::layout::space_6()))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(format!("{label} ({})", list.len())),
@@ -1507,8 +1511,8 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
                         label.to_lowercase(),
                         path.to_string_lossy()
                     )))
-                    .px(px(6.0))
-                    .py(px(3.0))
+                    .px(px(theme::layout::space_6()))
+                    .py(px(theme::layout::space_3()))
                     .rounded(px(theme::corner::radius(5.0)))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)

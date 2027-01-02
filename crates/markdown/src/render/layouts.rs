@@ -226,7 +226,7 @@ impl BlockLayouts {
         let ticks = elapsed.as_secs_f32() / FENCE_SCROLL_TICK.as_secs_f32();
         let step = (f32::from(past) / 2.0).clamp(-FENCE_SCROLL_MAX, FENCE_SCROLL_MAX) * ticks;
         let offset = scroll.offset();
-        let x = (offset.x - px(step)).clamp(-scroll.max_offset().x, px(0.0));
+        let x = (offset.x - px(step)).clamp(-scroll.max_offset().x, px(theme::layout::LENGTH_0));
         if x == offset.x {
             return false;
         }
@@ -380,11 +380,11 @@ impl BlockLayouts {
         // from the keyboard. Landing at its start reveals its source.
         let widget = frames.widgets.iter().filter(|widget| match down {
             true => {
-                widget.bounds.top() >= row.bounds.bottom() - px(0.5)
+                widget.bounds.top() >= row.bounds.bottom() - px(theme::layout::LENGTH_0_5)
                     && next.is_none_or(|next| widget.bounds.top() < next.bounds.top())
             }
             false => {
-                widget.bounds.bottom() <= row.bounds.top() + px(0.5)
+                widget.bounds.bottom() <= row.bounds.top() + px(theme::layout::LENGTH_0_5)
                     && next.is_none_or(|next| widget.bounds.bottom() > next.bounds.bottom())
             }
         });
@@ -782,7 +782,7 @@ impl BlockLayouts {
                     .tops
                     .iter()
                     .zip(&tops)
-                    .any(|(was, now)| (*was - *now).abs() > px(0.5))
+                    .any(|(was, now)| (*was - *now).abs() > px(theme::layout::LENGTH_0_5))
         });
         frames.placed = Some(Placed {
             origin,
@@ -906,7 +906,7 @@ pub(super) fn record_rows(
                 range: range.start + shown.offset(line_start + held.start)
                     ..range.start + shown.offset(line_start + held.end),
                 bounds: Bounds::new(
-                    origin + point(px(0.0), line_height * row as f32),
+                    origin + point(px(theme::layout::LENGTH_0), line_height * row as f32),
                     size(bounds.size.width, line_height),
                 ),
                 line_start,

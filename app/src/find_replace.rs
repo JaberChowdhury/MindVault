@@ -657,8 +657,8 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
         gpui::div()
             .id(id)
             .flex_none()
-            .px(px(7.0))
-            .py(px(3.0))
+            .px(px(theme::layout::space_7()))
+            .py(px(theme::layout::space_3()))
             .rounded(px(theme::corner::radius(6.0)))
             .border_1()
             .border_color(if active {
@@ -689,7 +689,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
         gpui::div()
             .id(id)
             .flex_none()
-            .p(px(5.0))
+            .p(px(theme::layout::space_5()))
             .rounded(px(theme::corner::radius(6.0)))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
@@ -708,16 +708,16 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
     let mut bar = stack::column()
         .flex_none()
         .w_full()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(8.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_8()))
         .bg(theme.sidebar_bg())
         .border_b_1()
         .border_color(theme.border_faint)
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     ui::icons::icon(glyph::Search)
                         .size(crate::ui_tokens::icon_15())
@@ -801,8 +801,8 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             gpui::div()
                 .id(id)
                 .flex_none()
-                .px(px(10.0))
-                .py(px(5.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .border_1()
@@ -817,8 +817,8 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
         bar = bar.child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
-                .child(gpui::div().w(px(15.0)).flex_none())
+                .gap(px(theme::layout::space_8()))
+                .child(gpui::div().w(px(theme::layout::WIDTH_15)).flex_none())
                 .child(
                     gpui::div()
                         .flex_1()
@@ -835,7 +835,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
         if let Some(error) = &state.error {
             bar = bar.child(
                 gpui::div()
-                    .pl(px(23.0))
+                    .pl(px(theme::layout::space_23()))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.danger)
                     .child(error.clone()),

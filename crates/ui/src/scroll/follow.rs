@@ -5,7 +5,7 @@ use super::*;
 /// How close to the bottom still counts as following. A wheel lands on
 /// fractional offsets and a re-layout can move the end by a hair; without slack
 /// a view would unpin itself for a rounding error nobody asked for.
-pub const FOLLOW_SLACK: Pixels = px(4.0);
+pub const FOLLOW_SLACK: Pixels = px(theme::layout::LENGTH_4);
 
 /// Whether `offset` is at the end of the scrollable range, within `slack`.
 ///
@@ -14,10 +14,10 @@ pub const FOLLOW_SLACK: Pixels = px(4.0);
 /// `max_offset - |offset|`. Content that fits is always "at the bottom" — there
 /// is nowhere else to be, and answering `false` would unpin an empty log.
 pub fn at_bottom(max_offset: Pixels, offset: Pixels, slack: Pixels) -> bool {
-    if max_offset <= px(0.0) {
+    if max_offset <= px(theme::layout::LENGTH_0) {
         return true;
     }
-    let travelled = offset.clamp(-max_offset, px(0.0)).abs();
+    let travelled = offset.clamp(-max_offset, px(theme::layout::LENGTH_0)).abs();
     max_offset - travelled <= slack
 }
 
@@ -31,7 +31,7 @@ pub struct FollowState(Rc<Cell<(bool, Pixels)>>);
 
 impl Default for FollowState {
     fn default() -> Self {
-        Self(Rc::new(Cell::new((true, px(0.0)))))
+        Self(Rc::new(Cell::new((true, px(theme::layout::LENGTH_0)))))
     }
 }
 
@@ -87,13 +87,13 @@ pub fn follow(handle: impl Into<Scroller>, state: &FollowState) -> gpui::AnyElem
             let offset = handle.offset().y;
             let (was_pinned, last_max) = state.0.get();
 
-            let pinned = if (max_offset - last_max).abs() > px(0.5) {
+            let pinned = if (max_offset - last_max).abs() > px(theme::layout::LENGTH_0_5) {
                 was_pinned
             } else {
                 at_bottom(max_offset, offset, FOLLOW_SLACK)
             };
 
-            if pinned && (offset + max_offset).abs() > px(0.5) {
+            if pinned && (offset + max_offset).abs() > px(theme::layout::LENGTH_0_5) {
                 handle.scroll_to_end();
                 window.request_animation_frame();
             }

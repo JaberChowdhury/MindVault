@@ -520,7 +520,7 @@ impl Editor {
     ) -> Option<gpui::Bounds<gpui::Pixels>> {
         let painted = self.layouts.picture_bounds(ix)?;
         // Zero until the picture has decoded — nothing to grab yet.
-        if painted.size.width <= px(0.0) {
+        if painted.size.width <= px(theme::layout::LENGTH_0) {
             return None;
         }
         let column = self.column_width(ix)?;
@@ -617,7 +617,7 @@ impl Editor {
                 .split_handle(Axis::Horizontal, SplitStyle::Line { dragging })
                 .id("image-resize-handle")
                 .absolute()
-                .left(picture.origin.x + picture.size.width - px(4.5))
+                .left(picture.origin.x + picture.size.width - px(theme::layout::LENGTH_4_5))
                 .top(picture.origin.y)
                 .h(picture.size.height)
                 .on_mouse_down(
@@ -688,8 +688,8 @@ impl Editor {
                 // row's would.
                 .child(
                     div()
-                        .px(px(8.0))
-                        .py(px(6.0))
+                        .px(px(theme::layout::SPACE_8))
+                        .py(px(theme::layout::SPACE_6))
                         .child(prompt.field.clone().into_any_element()),
                 )
                 .into_any_element(),

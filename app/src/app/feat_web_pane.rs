@@ -747,10 +747,10 @@ impl NotesApp {
             let mut dropzone = stack::column()
                 .items_center()
                 .justify_center()
-                .gap(px(10.0))
+                .gap(px(theme::layout::space_10()))
                 .w_full()
-                .py(px(28.0))
-                .px(px(24.0))
+                .py(px(theme::layout::space_28()))
+                .px(px(theme::layout::space_24()))
                 .rounded(px(theme::corner::radius(12.0)))
                 .border_1()
                 .border_dashed()
@@ -758,7 +758,7 @@ impl NotesApp {
                 .bg(theme.surface_card)
                 .child(
                     ui::icons::icon(glyph::BookmarkPlus)
-                        .size(px(44.0))
+                        .size(px(theme::layout::SIZE_44))
                         .text_color(theme.accent),
                 )
                 .child(
@@ -791,14 +791,14 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .w_full()
-                            .h(px(4.0))
-                            .rounded(px(2.0))
+                            .h(px(theme::layout::HEIGHT_4))
+                            .rounded(px(theme::layout::RADIUS_2))
                             .bg(theme.element_hover)
                             .child(
                                 gpui::div()
                                     .h_full()
-                                    .w(px(160.0))
-                                    .rounded(px(2.0))
+                                    .w(px(theme::layout::WIDTH_160))
+                                    .rounded(px(theme::layout::RADIUS_2))
                                     .bg(theme.accent),
                             ),
                     );
@@ -815,22 +815,26 @@ impl NotesApp {
             let card = crate::modal::card(theme)
                 .id("feat-web-card")
                 .key_context(FEAT_WEB_CONTEXT)
-                .w(px(520.0))
+                .w(px(theme::layout::WIDTH_520))
                 .max_w_full()
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(crate::modal::topbar(theme, "Save link", close))
-                .child(stack::column().p(px(16.0)).child(dropzone))
+                .child(
+                    stack::column()
+                        .p(px(theme::layout::space_16()))
+                        .child(dropzone),
+                )
                 .child(
                     stack::row()
                         .justify_end()
-                        .gap(px(8.0))
-                        .px(px(16.0))
-                        .pb(px(16.0))
+                        .gap(px(theme::layout::space_8()))
+                        .px(px(theme::layout::space_16()))
+                        .pb(px(theme::layout::space_16()))
                         .child(
                             gpui::div()
                                 .id("feat-web-cancel")
-                                .px(px(14.0))
-                                .py(px(7.0))
+                                .px(px(theme::layout::space_14()))
+                                .py(px(theme::layout::space_7()))
                                 .rounded(px(theme::corner::radius(8.0)))
                                 .cursor_pointer()
                                 .text_size(crate::ui_tokens::TEXT_BODY)
@@ -844,8 +848,8 @@ impl NotesApp {
                         .child(
                             gpui::div()
                                 .id("feat-web-confirm")
-                                .px(px(14.0))
-                                .py(px(7.0))
+                                .px(px(theme::layout::space_14()))
+                                .py(px(theme::layout::space_7()))
                                 .rounded(px(theme::corner::radius(8.0)))
                                 .cursor_pointer()
                                 .text_size(crate::ui_tokens::TEXT_BODY)
@@ -859,9 +863,9 @@ impl NotesApp {
                             stack::row()
                                 .id("feat-web-paste")
                                 .items_center()
-                                .gap(px(6.0))
-                                .px(px(14.0))
-                                .py(px(7.0))
+                                .gap(px(theme::layout::space_6()))
+                                .px(px(theme::layout::space_14()))
+                                .py(px(theme::layout::space_7()))
                                 .rounded(px(theme::corner::radius(8.0)))
                                 .cursor_pointer()
                                 .text_size(crate::ui_tokens::TEXT_BODY)
@@ -910,12 +914,15 @@ impl NotesApp {
         let hover = theme.element_hover;
         let close = crate::modal::close_button(theme, self.painter, "feat-web-close", "Close")
             .on_click(cx.listener(|this, _, _, cx| this.close_feat_web(cx)));
-        let mut body = stack::column().gap(px(10.0)).p(px(16.0)).child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(blurb),
-        );
+        let mut body = stack::column()
+            .gap(px(theme::layout::space_10()))
+            .p(px(theme::layout::space_16()))
+            .child(
+                gpui::div()
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                    .text_color(theme.text_muted)
+                    .child(blurb),
+            );
         if modal.kind == FeatWebKind::Share {
             body = body.child(modal.token_field.clone()).child(
                 gpui::div()
@@ -957,8 +964,8 @@ impl NotesApp {
         let button = |id: &'static str, label: &'static str, primary: bool| {
             let base = gpui::div()
                 .id(id)
-                .px(px(14.0))
-                .py(px(7.0))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_7()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .cursor_pointer()
                 .text_size(crate::ui_tokens::TEXT_BODY)
@@ -976,9 +983,9 @@ impl NotesApp {
         };
         let mut actions = stack::row()
             .justify_end()
-            .gap(px(8.0))
-            .px(px(16.0))
-            .pb(px(16.0))
+            .gap(px(theme::layout::space_8()))
+            .px(px(theme::layout::space_16()))
+            .pb(px(theme::layout::space_16()))
             .child(
                 button("feat-web-cancel", "Cancel", false)
                     .on_click(cx.listener(|this, _, _, cx| this.close_feat_web(cx))),
@@ -1016,7 +1023,7 @@ impl NotesApp {
         let card = crate::modal::card(theme)
             .id("feat-web-card")
             .key_context(FEAT_WEB_CONTEXT)
-            .w(px(520.0))
+            .w(px(theme::layout::WIDTH_520))
             .max_w_full()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(crate::modal::topbar(theme, title, close))

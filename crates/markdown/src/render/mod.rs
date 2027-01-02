@@ -867,7 +867,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         .enumerate()
         .map(|(ix, block)| {
             if hidden[ix] {
-                return px(0.0);
+                return px(theme::layout::LENGTH_0);
             }
             px(match doc.blocks.get(ix.wrapping_sub(1)) {
                 None => 0.0,
@@ -966,10 +966,10 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
             if hidden[ix] {
                 guess = Guess {
                     chars: 0,
-                    line: px(0.0),
+                    line: px(theme::layout::LENGTH_0),
                     rows: 0,
-                    extra: px(0.0),
-                    indent: px(0.0),
+                    extra: px(theme::layout::LENGTH_0),
+                    indent: px(theme::layout::LENGTH_0),
                 };
             } else if callout_folded[ix] {
                 // A folded callout's first block paints its label alone.
@@ -1066,7 +1066,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 folded_root: owned.folded_roots.get(ix).copied().unwrap_or(false),
             };
             if owned.hidden[ix] {
-                return div().h(px(0.0)).into_any_element();
+                return div().h(px(theme::layout::HEIGHT_0)).into_any_element();
             }
             let quote = Quote {
                 run: owned.runs[ix],
@@ -1261,7 +1261,7 @@ fn block_box(
                     .left(px((level - 1) as f32 * typography.indent() + 3.0))
                     .top(-quote.gap)
                     .bottom_0()
-                    .w(px(1.0))
+                    .w(px(theme::layout::WIDTH_1))
                     .bg(theme.border)
                     .into_any_element()
             })
@@ -1284,7 +1284,7 @@ fn block_box(
                 // selection, or a rule between two paragraphs looks untouched
                 // right up until it disappears.
                 .when(overlay.covers_block() && block.opaque(), |el| {
-                    el.rounded(px(4.0)).bg(theme.selection)
+                    el.rounded(px(theme::layout::RADIUS_4)).bg(theme.selection)
                 })
                 .child(quoted(
                     block,
@@ -1303,7 +1303,7 @@ fn block_box(
                             .absolute()
                             .right_0()
                             .top_0()
-                            .px(px(6.0))
+                            .px(px(theme::layout::SPACE_6))
                             .rounded_full()
                             .bg(theme.surface_raised)
                             .border_1()
@@ -1343,13 +1343,17 @@ fn quoted(
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
-            .pb(px(2.0))
+            .gap(px(theme::layout::SPACE_6))
+            .pb(px(theme::layout::SPACE_2))
             .text_size(px(typography.body.size()))
             .line_height(px(typography.body.line_height()))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color)
-            .child(ui::icons::icon(icon).size(px(15.0)).text_color(color))
+            .child(
+                ui::icons::icon(icon)
+                    .size(px(theme::layout::SIZE_15))
+                    .text_color(color),
+            )
             .child(title);
         if alert.foldable() {
             let glyph = if quote.folded {
@@ -1361,7 +1365,11 @@ fn quoted(
                 .id(ElementId::named_usize("callout-fold", overlay.block))
                 .flex()
                 .items_center()
-                .child(ui::icons::icon(glyph).size(px(15.0)).text_color(color));
+                .child(
+                    ui::icons::icon(glyph)
+                        .size(px(theme::layout::SIZE_15))
+                        .text_color(color),
+                );
             if let Some(toggle) = overlay.callout_toggle.cloned() {
                 let ix = overlay.block;
                 chevron = chevron.cursor_pointer().on_mouse_down(
@@ -1381,7 +1389,11 @@ fn quoted(
         .left(px(
             -((block.indent - run.level.min(block.indent)) as f32) * typography.indent()
         ))
-        .top(if run.first { px(0.0) } else { -quote.gap })
+        .top(if run.first {
+            px(theme::layout::LENGTH_0)
+        } else {
+            -quote.gap
+        })
         .bottom_0()
         .w(px(QUOTE_BAR))
         .bg(color);
@@ -1389,8 +1401,8 @@ fn quoted(
         .relative()
         .child(bar)
         .pl(px(QUOTE_BAR + QUOTE_INSET))
-        .pr(px(10.0))
-        .py(px(2.0))
+        .pr(px(theme::layout::SPACE_10))
+        .py(px(theme::layout::SPACE_2))
         .text_color(theme.text_muted)
         .children(label);
     // A folded callout paints its label alone; the body blocks are
@@ -1399,7 +1411,9 @@ fn quoted(
         body = body.child(element);
     }
     if callout.is_some() {
-        body = body.bg(color.opacity(0.08)).rounded(px(6.0));
+        body = body
+            .bg(color.opacity(0.08))
+            .rounded(px(theme::layout::RADIUS_6));
     }
     body.into_any_element()
 }
@@ -1501,8 +1515,8 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
         chars,
         line,
         rows: 0,
-        extra: px(0.0),
-        indent: px(0.0),
+        extra: px(theme::layout::LENGTH_0),
+        indent: px(theme::layout::LENGTH_0),
     };
     let guess = match &block.kind {
         // An embed alone in its block paints its target, not one line of
@@ -1514,7 +1528,7 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
             if text.sole_embed().is_some() =>
         {
             Guess {
-                extra: px(160.0),
+                extra: px(theme::layout::LENGTH_160),
                 ..prose(0, body)
             }
         }
@@ -1548,7 +1562,7 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
             }
         }
         BlockKind::Image { alt, .. } => Guess {
-            extra: px(240.0),
+            extra: px(theme::layout::LENGTH_240),
             ..prose(alt.text.len(), px(typography.caption.line_height()))
         },
         BlockKind::Bookmark { .. } => Guess {
@@ -1578,7 +1592,7 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
         }
         BlockKind::Rule => Guess {
             extra: body,
-            ..prose(0, px(0.0))
+            ..prose(0, px(theme::layout::LENGTH_0))
         },
         BlockKind::Html(raw) => {
             let lines = crate::raw_html::text_of(raw).lines().count().max(1);
@@ -1597,11 +1611,19 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
             + if quoted {
                 px(QUOTE_BAR + QUOTE_INSET + 10.0)
             } else {
-                px(0.0)
+                px(theme::layout::LENGTH_0)
             },
         extra: guess.extra
-            + if quoted { px(4.0) } else { px(0.0) }
-            + if label { body + px(2.0) } else { px(0.0) },
+            + if quoted {
+                px(theme::layout::LENGTH_4)
+            } else {
+                px(theme::layout::LENGTH_0)
+            }
+            + if label {
+                body + px(theme::layout::LENGTH_2)
+            } else {
+                px(theme::layout::LENGTH_0)
+            },
         ..guess
     }
 }
@@ -1741,7 +1763,7 @@ fn block_element(
                         el.on_action(move |_: &LeaveBlock, window, cx| leave(ix, window, cx))
                     })
                     .when(overlay.covers_block(), |el| {
-                        el.rounded(px(4.0)).bg(theme.selection)
+                        el.rounded(px(theme::layout::RADIUS_4)).bg(theme.selection)
                     })
                     .group(painted_group(overlay.block))
                     .child(element)
@@ -1811,7 +1833,7 @@ fn block_element(
                     el.on_action(move |_: &LeaveBlock, window, cx| leave(ix, window, cx))
                 })
                 .when(overlay.covers_block(), |el| {
-                    el.rounded(px(4.0)).bg(theme.selection)
+                    el.rounded(px(theme::layout::RADIUS_4)).bg(theme.selection)
                 })
                 .group(painted_group(overlay.block))
                 .child(element)
@@ -1837,7 +1859,7 @@ fn block_element(
             rows,
         } => table(align, header, rows, overlay, typography, theme, window, cx),
         BlockKind::Rule => div()
-            .h(px(1.0))
+            .h(px(theme::layout::HEIGHT_1))
             .w_full()
             .bg(theme.border)
             .into_any_element(),
@@ -1886,7 +1908,7 @@ fn math_block(
                         el.on_action(move |_: &LeaveBlock, window, cx| leave(ix, window, cx))
                     })
                     .when(overlay.covers_block(), |el| {
-                        el.rounded(px(4.0)).bg(theme.selection)
+                        el.rounded(px(theme::layout::RADIUS_4)).bg(theme.selection)
                     })
                     .group(painted_group(overlay.block))
                     .child(element)
@@ -1956,9 +1978,9 @@ fn disc(typography: &Typography, theme: &Theme) -> AnyElement {
         .items_center()
         .child(
             div()
-                .ml(px(1.0))
-                .w(px(5.0))
-                .h(px(5.0))
+                .ml(px(theme::layout::SPACE_1))
+                .w(px(theme::layout::WIDTH_5))
+                .h(px(theme::layout::HEIGHT_5))
                 .rounded_full()
                 .bg(theme.text_faint),
         )
@@ -1969,9 +1991,9 @@ fn checkbox(checked: bool, overlay: Overlay, typography: &Typography, theme: &Th
     let ix = overlay.block;
     let mut box_ = div()
         .relative()
-        .w(px(13.0))
-        .h(px(13.0))
-        .rounded(px(3.5))
+        .w(px(theme::layout::WIDTH_13))
+        .h(px(theme::layout::HEIGHT_13))
+        .rounded(px(theme::layout::RADIUS_3_5))
         .border_1()
         .flex()
         .items_center()
@@ -2064,14 +2086,14 @@ fn html_block(
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(theme::layout::SPACE_6))
             .text_size(px(typography.body.size()))
             .line_height(px(typography.body.line_height()))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.text)
             .child(
                 ui::icons::icon(glyph)
-                    .size(px(15.0))
+                    .size(px(theme::layout::SIZE_15))
                     .text_color(theme.text_muted),
             )
             .child(details.summary.clone());
@@ -2086,12 +2108,12 @@ fn html_block(
         }
         let mut body = div().flex().flex_col().child(head);
         if !overlay.folded && !details.body.trim().is_empty() {
-            body = body.child(div().pl(px(21.0)).pt(px(4.0)).child(inner_markdown(
-                &details.body,
-                overlay,
-                window,
-                cx,
-            )));
+            body = body.child(
+                div()
+                    .pl(px(theme::layout::SPACE_21))
+                    .pt(px(theme::layout::SPACE_4))
+                    .child(inner_markdown(&details.body, overlay, window, cx)),
+            );
         }
         return body.into_any_element();
     }
@@ -2114,12 +2136,12 @@ fn html_block(
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
-            .rounded(px(6.0))
+            .gap(px(theme::layout::SPACE_6))
+            .rounded(px(theme::layout::RADIUS_6))
             .border_1()
             .border_color(theme.border)
-            .px(px(10.0))
-            .py(px(6.0))
+            .px(px(theme::layout::SPACE_10))
+            .py(px(theme::layout::SPACE_6))
             .text_size(px(typography.body.size()))
             .text_color(theme.text_muted)
             .child(format!("<{name}>"))
@@ -2210,11 +2232,11 @@ fn embed_element(
         // that looks like a broken embed. The double-press-to-edit
         // wrapper below still applies.
         div()
-            .border_l(px(2.0))
+            .border_l(px(theme::layout::BORDER_2))
             .border_color(theme.border)
-            .pl(px(12.0))
-            .py(px(4.0))
-            .text_size(px(13.0))
+            .pl(px(theme::layout::SPACE_12))
+            .py(px(theme::layout::SPACE_4))
+            .text_size(px(theme::layout::TEXT_13))
             .text_color(theme.text_muted)
             .child(SharedString::from(format!(
                 "Embed not expanded: this note has more than {MAX_EMBEDS_PER_DOC} embeds. \
@@ -2241,7 +2263,7 @@ fn embed_element(
                 el.on_action(move |_: &LeaveBlock, window, cx| leave(ix, window, cx))
             })
             .when(overlay.covers_block(), |el| {
-                el.rounded(px(4.0)).bg(theme.selection)
+                el.rounded(px(theme::layout::RADIUS_4)).bg(theme.selection)
             })
             .when_some(overlay.activate.cloned(), |el, activate| {
                 el.on_mouse_down(MouseButton::Left, move |event, window, cx| {

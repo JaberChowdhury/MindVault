@@ -492,9 +492,9 @@ impl MultiSelect {
                         .flex_row()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(4.0))
+                        .gap(px(theme::layout::space_4()))
                         .px(px(popover::MENU_ROW_INSET))
-                        .py(px(4.0))
+                        .py(px(theme::layout::space_4()))
                         .children(chips),
                 )
             })
@@ -511,7 +511,7 @@ impl MultiSelect {
         if self.rows.is_empty() {
             return div()
                 .px(px(popover::MENU_ROW_INSET))
-                .py(px(8.0))
+                .py(px(theme::layout::space_8()))
                 .text_style(TextStyle::Body)
                 .text_color(theme.text_muted)
                 .child("No matches")
@@ -639,7 +639,7 @@ impl MultiSelect {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(theme::layout::space_4()))
                     .p(px(popover::MENU_PAD))
                     .child(
                         theme

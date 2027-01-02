@@ -95,10 +95,18 @@ pub fn frame(child: impl IntoElement, window: &mut Window, cx: &App) -> Div {
                 // corners the border rounds.
                 .overflow_hidden()
                 .border_color(border)
-                .when(!tiling.top, |surface| surface.border_t(px(1.0)))
-                .when(!tiling.bottom, |surface| surface.border_b(px(1.0)))
-                .when(!tiling.left, |surface| surface.border_l(px(1.0)))
-                .when(!tiling.right, |surface| surface.border_r(px(1.0)))
+                .when(!tiling.top, |surface| {
+                    surface.border_t(px(theme::layout::BORDER_1))
+                })
+                .when(!tiling.bottom, |surface| {
+                    surface.border_b(px(theme::layout::BORDER_1))
+                })
+                .when(!tiling.left, |surface| {
+                    surface.border_l(px(theme::layout::BORDER_1))
+                })
+                .when(!tiling.right, |surface| {
+                    surface.border_r(px(theme::layout::BORDER_1))
+                })
                 .when(!(tiling.top || tiling.left), |surface| {
                     surface.rounded_tl(radius)
                 })
@@ -216,7 +224,7 @@ fn bands(window: Size<Pixels>, inset: Pixels) -> [(ResizeEdge, Bounds<Pixels>); 
     };
     let (far_x, far_y) = (window.width - inset, window.height - inset);
     let (span_x, span_y) = (window.width - inset - inset, window.height - inset - inset);
-    let zero = px(0.0);
+    let zero = px(theme::layout::LENGTH_0);
 
     [
         (ResizeEdge::TopLeft, band(zero, zero, inset, inset)),

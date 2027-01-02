@@ -68,8 +68,8 @@ pub(crate) fn chip(
     };
     gpui::div()
         .id(id.into())
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(6.0)))
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()

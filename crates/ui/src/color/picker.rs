@@ -402,18 +402,18 @@ impl Render for ColorPicker {
 
         stack::column()
             .w_full()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(self.area(Area::Field, field, cx))
             .child(self.area(Area::Hue, hue, cx))
             .children(alpha)
             .child(
                 stack::row()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .items_center()
                     .child(
                         div()
                             .flex_none()
-                            .size(px(20.0))
+                            .size(px(theme::layout::SIZE_20))
                             .rounded(px(theme::corner::radius(999.0)))
                             .border_1()
                             .border_color(theme.ink(0.25))

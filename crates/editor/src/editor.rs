@@ -1172,7 +1172,7 @@ impl Editor {
             .position(self.selection.head, self.selection.affinity)?;
         Some(gpui::Bounds::new(
             point,
-            gpui::size(gpui::px(0.0), line_height),
+            gpui::size(gpui::px(theme::layout::LENGTH_0), line_height),
         ))
     }
 }

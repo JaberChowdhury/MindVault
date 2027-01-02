@@ -16,9 +16,10 @@
 //! Audit + migration plan: `context/central-config-refactor.md`.
 
 use crate::fonts::{
-    DEFAULT_HEADING_SPACING, DEFAULT_LINE_HEIGHT, DEFAULT_LIST_SPACING, DEFAULT_PARAGRAPH_SPACING,
-    FontSettings, HEADING_SPACING_RANGE, ICON_SCALE_RANGE, LINE_HEIGHT_RANGE, LINE_HEIGHT_STEP,
-    LIST_SPACING_RANGE, PARAGRAPH_SPACING_RANGE, SPACING_STEP,
+    DEFAULT_DENSITY, DEFAULT_HEADING_SPACING, DEFAULT_LINE_HEIGHT, DEFAULT_LIST_SPACING,
+    DEFAULT_PARAGRAPH_SPACING, DENSITY_RANGE, FontSettings, HEADING_SPACING_RANGE,
+    ICON_SCALE_RANGE, LINE_HEIGHT_RANGE, LINE_HEIGHT_STEP, LIST_SPACING_RANGE,
+    PARAGRAPH_SPACING_RANGE, SPACING_STEP,
 };
 
 /// One numeric setting in the central registry.
@@ -106,6 +107,17 @@ pub(crate) const NUMERIC_SETTINGS: &[NumericSetting] = &[
         percent: true,
         get: |f| f.icon_scale,
         set: |f, v| f.icon_scale = v,
+    },
+    NumericSetting {
+        id: "interface-density",
+        label: "Interface density",
+        description: "Space around buttons, rows and panels. Lower is tighter, higher is airier. Notes themselves do not change.",
+        range: DENSITY_RANGE,
+        step: 0.05,
+        default: DEFAULT_DENSITY,
+        percent: true,
+        get: |f| f.layout_density,
+        set: |f, v| f.layout_density = v,
     },
 ];
 

@@ -326,13 +326,15 @@ pub(crate) fn render_overlay(
     };
     let entry = app.file_icons.get(&target.rel).cloned().unwrap_or_default();
 
-    let mut swatches = stack::row().gap(px(6.0)).items_center();
+    let mut swatches = stack::row()
+        .gap(px(theme::layout::space_6()))
+        .items_center();
     // "No colour" first: a hollow swatch with a slash of an X.
     let no_color = entry.color.is_none();
     swatches = swatches.child(
         gpui::div()
             .id("icon-color-none")
-            .size(px(22.0))
+            .size(px(theme::layout::SIZE_22))
             .rounded(px(theme::corner::radius(999.0)))
             .border_1()
             .border_color(if no_color { theme.accent } else { theme.border })
@@ -357,7 +359,7 @@ pub(crate) fn render_overlay(
         swatches = swatches.child(
             gpui::div()
                 .id(gpui::SharedString::from(format!("icon-color-{name}")))
-                .size(px(22.0))
+                .size(px(theme::layout::SIZE_22))
                 .rounded(px(theme::corner::radius(999.0)))
                 .bg(color)
                 .border_2()
@@ -375,8 +377,8 @@ pub(crate) fn render_overlay(
     let footer_button = |id: &'static str, label: &'static str| {
         gpui::div()
             .id(id)
-            .px(px(10.0))
-            .py(px(5.0))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_5()))
             .rounded(px(theme::corner::radius(7.0)))
             .border_1()
             .border_color(theme.border)
@@ -387,7 +389,9 @@ pub(crate) fn render_overlay(
             .child(label)
     };
 
-    let mut footer = stack::row().gap(px(8.0)).items_center();
+    let mut footer = stack::row()
+        .gap(px(theme::layout::space_8()))
+        .items_center();
     if target.is_folder {
         let inherit = entry.inherit;
         footer = footer.child(
@@ -417,8 +421,8 @@ pub(crate) fn render_overlay(
 
     let card = stack::column()
         .id("icon-picker-card")
-        .gap(px(10.0))
-        .p(px(14.0))
+        .gap(px(theme::layout::space_10()))
+        .p(px(theme::layout::space_14()))
         .rounded(px(theme::corner::radius(12.0)))
         .border_1()
         .border_color(theme.border)

@@ -4137,9 +4137,9 @@ impl LiveRowPaint {
             for rect in range_rects(layout, range, 0.0, 0.0, align) {
                 window.paint_quad(quad(
                     rect,
-                    px(2.0),
+                    px(theme::layout::LENGTH_2),
                     color,
-                    px(0.0),
+                    px(theme::layout::LENGTH_0),
                     gpui::transparent_black(),
                     BorderStyle::default(),
                 ));
@@ -4169,7 +4169,7 @@ impl LiveRowPaint {
                 layout.line_layouts().iter().map(|line| &**line),
                 layout.bounds().origin,
                 layout.line_height(),
-                px(2.0),
+                px(theme::layout::LENGTH_2),
                 &ui::input::overdraw::overdraws(runs, self.page, &layers),
                 window,
             );
@@ -4398,11 +4398,11 @@ fn runs_for(
                 },
                 underline: style.underline.then_some(UnderlineStyle {
                     color: Some(theme.text_muted),
-                    thickness: px(1.0),
+                    thickness: px(theme::layout::LENGTH_1),
                     wavy: false,
                 }),
                 strikethrough: style.strike.then_some(StrikethroughStyle {
-                    thickness: px(1.0),
+                    thickness: px(theme::layout::LENGTH_1),
                     color: Some(theme.text_muted),
                 }),
             }
@@ -5223,7 +5223,7 @@ fn live_frame(
             if let Some(widget) = &plan.widgets[index] {
                 return Guess {
                     chars: 0,
-                    line: px(0.0),
+                    line: px(theme::layout::LENGTH_0),
                     rows: 0,
                     extra: px(widget.guess_height(code, cx)),
                     indent: px(gutter_width + 2.0 * CODE_PADDING_X),
@@ -5256,7 +5256,7 @@ fn live_frame(
                         chars: span.len(),
                         line: px(metrics(kind, typography).1),
                         rows: 0,
-                        extra: px(0.0),
+                        extra: px(theme::layout::LENGTH_0),
                         indent: px(gutter_width + 2.0 * CODE_PADDING_X),
                     }
                 }
@@ -5363,7 +5363,7 @@ fn table_element(
                 rows.push(
                     div()
                         .flex_none()
-                        .h(px(2.0))
+                        .h(px(theme::layout::HEIGHT_2))
                         .w_full()
                         .bg(theme.text_faint)
                         .into_any_element(),
@@ -5395,20 +5395,24 @@ fn table_element(
                     row = row.bg(theme.ink(0.025));
                 }
                 if index + 1 < group.lines.end && !matches!(ctxs[index + 1], Ctx::TableDelim) {
-                    row = row.border_b(px(1.0)).border_color(theme.border_faint);
+                    row = row
+                        .border_b(px(theme::layout::BORDER_1))
+                        .border_color(theme.border_faint);
                 }
                 for col in 0..columns {
                     let mut cell_el = div()
                         .flex_grow(weights[col])
                         .flex_shrink(weights[col])
-                        .flex_basis(px(0.0))
+                        .flex_basis(px(theme::layout::WIDTH_0))
                         .min_w(px(minimums[col]))
                         .px(px(CODE_PADDING_X))
                         .py(px(TABLE_CELL_PAD_Y))
                         .text_size(px(body.size()))
                         .line_height(px(body.line_height()));
                     if col > 0 {
-                        cell_el = cell_el.border_l(px(1.0)).border_color(theme.border_faint);
+                        cell_el = cell_el
+                            .border_l(px(theme::layout::BORDER_1))
+                            .border_color(theme.border_faint);
                     }
                     if let Some(cell) = cells.get(col) {
                         let trimmed = trim_range(line, cell.clone());
@@ -5448,7 +5452,7 @@ fn table_element(
         .min_w(px(minimums.iter().sum::<f32>()))
         .border_1()
         .border_color(theme.border_faint)
-        .rounded(px(6.0))
+        .rounded(px(theme::layout::RADIUS_6))
         .children(rows);
     let scrolled = ui::scroll::Viewport::new(
         format!("lp-table-scroll-{}", ranges[group.lines.start].start),

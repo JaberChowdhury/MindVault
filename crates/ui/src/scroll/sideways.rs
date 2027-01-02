@@ -53,7 +53,10 @@ pub fn take_sideways(handle: &ScrollHandle, state: &SidewaysState) -> impl IntoE
                 }
                 let offset = handle.offset();
                 let next = point(
-                    (offset.x + delta.x).clamp(-handle.max_offset().x.max(px(0.0)), px(0.0)),
+                    (offset.x + delta.x).clamp(
+                        -handle.max_offset().x.max(px(theme::layout::LENGTH_0)),
+                        px(theme::layout::LENGTH_0),
+                    ),
                     offset.y,
                 );
                 if next != offset {

@@ -702,9 +702,9 @@ impl NotesApp {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(5.0))
-            .h(px(22.0))
-            .px(px(9.0))
+            .gap(px(theme::layout::space_5()))
+            .h(px(theme::layout::HEIGHT_22))
+            .px(px(theme::layout::space_9()))
             .rounded(px(Theme::control_radius()))
             .bg(bg)
             .border_1()
@@ -736,8 +736,8 @@ impl NotesApp {
             pill = pill.child(
                 gpui::div()
                     .absolute()
-                    .left(px(0.0))
-                    .top(px(0.0))
+                    .left(px(theme::layout::space_0()))
+                    .top(px(theme::layout::space_0()))
                     .h_full()
                     .w(gpui::relative(fraction))
                     .bg(theme.warning.opacity(0.22)),
@@ -877,8 +877,8 @@ impl NotesApp {
             gpui::div()
                 .id(id)
                 .flex_none()
-                .px(px(10.0))
-                .py(px(5.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(7.0)))
                 .bg(if primary {
                     theme.accent_strong
@@ -900,7 +900,9 @@ impl NotesApp {
                 .into_any_element()
         };
 
-        let mut actions_row = stack::row().items_center().gap(px(8.0));
+        let mut actions_row = stack::row()
+            .items_center()
+            .gap(px(theme::layout::space_8()));
         match actions {
             PromptActions::Install | PromptActions::Retry | PromptActions::Restart => {
                 if !notes.trim().is_empty() {
@@ -975,10 +977,10 @@ impl NotesApp {
         }
 
         let mut card = stack::column()
-            .w(px(360.0))
-            .gap(px(8.0))
-            .p(px(14.0))
-            .rounded(px(12.0))
+            .w(px(theme::layout::WIDTH_360))
+            .gap(px(theme::layout::space_8()))
+            .p(px(theme::layout::space_14()))
+            .rounded(px(theme::layout::RADIUS_12))
             .bg(theme.modal_bg())
             .border_1()
             .border_color(theme.border_faint)
@@ -986,7 +988,7 @@ impl NotesApp {
             .child(
                 stack::row()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(
                         ui::icons::icon(glyph::RefreshCw)
                             .size(crate::ui_tokens::icon_16())
@@ -1011,15 +1013,15 @@ impl NotesApp {
             .when_some(progress, |column, fraction| {
                 column.child(
                     gpui::div()
-                        .h(px(4.0))
+                        .h(px(theme::layout::HEIGHT_4))
                         .w_full()
-                        .rounded(px(2.0))
+                        .rounded(px(theme::layout::RADIUS_2))
                         .bg(theme.surface_raised)
                         .child(
                             gpui::div()
                                 .h_full()
                                 .w(gpui::relative(fraction.clamp(0.0, 1.0)))
-                                .rounded(px(2.0))
+                                .rounded(px(theme::layout::RADIUS_2))
                                 .bg(theme.accent),
                         ),
                 )
@@ -1028,10 +1030,10 @@ impl NotesApp {
         if self.updater.show_notes && !notes.trim().is_empty() {
             let panel = stack::column()
                 .id("update-notes-panel")
-                .max_h(px(240.0))
+                .max_h(px(theme::layout::HEIGHT_240))
                 .overflow_y_scroll()
-                .p(px(10.0))
-                .rounded(px(8.0))
+                .p(px(theme::layout::space_10()))
+                .rounded(px(theme::layout::RADIUS_8))
                 .bg(theme.surface_raised.opacity(0.55))
                 .border_1()
                 .border_color(theme.border_faint)
@@ -1077,8 +1079,8 @@ impl NotesApp {
                 .child(
                     gpui::div()
                         .absolute()
-                        .bottom(px(34.0))
-                        .right(px(10.0))
+                        .bottom(px(theme::layout::space_34()))
+                        .right(px(theme::layout::space_10()))
                         .occlude()
                         .child(card),
                 )

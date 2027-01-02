@@ -565,7 +565,7 @@ impl Editor {
                         .absolute()
                         .left(point.x - self.origin.x)
                         .top(point.y - self.origin.y)
-                        .w(px(2.0))
+                        .w(px(theme::layout::WIDTH_2))
                         .h(line)
                         .bg(theme.caret)
                         .into_any_element(),

@@ -3267,8 +3267,8 @@ fn chip(theme: &Theme, label: &str, active: bool) -> gpui::Div {
         (gpui::transparent_black(), theme.border, theme.text_muted)
     };
     gpui::div()
-        .px(px(9.0))
-        .py(px(4.0))
+        .px(px(theme::layout::space_9()))
+        .py(px(theme::layout::space_4()))
         .rounded(px(theme::corner::radius(7.0)))
         .bg(bg)
         .border_1()
@@ -3283,23 +3283,28 @@ fn section_title(theme: &Theme, title: &str) -> gpui::Div {
     gpui::div()
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.text_muted)
-        .mt(px(2.0))
-        .mb(px(2.0))
+        .mt(px(theme::layout::space_2()))
+        .mb(px(theme::layout::space_2()))
         .child(title.to_string())
 }
 
 fn labeled_row(label: &str, theme: &Theme, field: Entity<TextField>) -> AnyElement {
     stack::row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             gpui::div()
-                .w(px(92.0))
+                .w(px(theme::layout::WIDTH_92))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(label.to_string()),
         )
-        .child(gpui::div().flex_1().min_w(px(0.0)).child(field))
+        .child(
+            gpui::div()
+                .flex_1()
+                .min_w(px(theme::layout::WIDTH_0))
+                .child(field),
+        )
         .into_any_element()
 }
 
@@ -3307,8 +3312,8 @@ fn card_block(theme: &Theme, title: &str) -> gpui::Div {
     gpui::div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .p(px(16.0))
+        .gap(px(theme::layout::space_8()))
+        .p(px(theme::layout::space_16()))
         .rounded(px(theme::corner::radius(10.0)))
         .bg(theme.card_glass_bg())
         .border_1()
@@ -3341,10 +3346,10 @@ fn exporting_indicator(
     gpui::div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .w_full()
-        .min_w(px(0.0))
-        .p(px(10.0))
+        .min_w(px(theme::layout::WIDTH_0))
+        .p(px(theme::layout::space_10()))
         .rounded(px(theme::corner::radius(10.0)))
         .bg(theme.surface)
         .border_1()
@@ -3353,8 +3358,8 @@ fn exporting_indicator(
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
-                .min_w(px(0.0))
+                .gap(px(theme::layout::space_8()))
+                .min_w(px(theme::layout::WIDTH_0))
                 .child(ui::loaders::gradient_spinner(
                     "pdf-export-spinner",
                     theme,
@@ -3365,7 +3370,7 @@ fn exporting_indicator(
                 .child(
                     gpui::div()
                         .flex_1()
-                        .min_w(px(0.0))
+                        .min_w(px(theme::layout::WIDTH_0))
                         .text_size(crate::ui_tokens::TEXT_SMALL)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text)
@@ -3384,7 +3389,7 @@ fn exporting_indicator(
         .child(
             gpui::div()
                 .w_full()
-                .min_w(px(0.0))
+                .min_w(px(theme::layout::WIDTH_0))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .overflow_hidden()
@@ -3393,7 +3398,7 @@ fn exporting_indicator(
         .child(
             gpui::div()
                 .relative()
-                .h(px(6.0))
+                .h(px(theme::layout::HEIGHT_6))
                 .w_full()
                 .rounded(px(theme::corner::radius(999.0)))
                 .bg(track)
@@ -3441,7 +3446,7 @@ fn number_row(
     let slider = theme
         .slider(fraction)
         .id(slider_id.clone())
-        .w(px(180.0))
+        .w(px(theme::layout::WIDTH_180))
         .on_drag(SliderDrag(slider_id.clone()), |_, _, _, cx| {
             cx.new(|_| gpui::Empty)
         })
@@ -3464,8 +3469,8 @@ fn number_row(
             let hover = theme.element_hover;
             gpui::div()
                 .id(SharedString::from(format!("pdf-{id}-{btn_id}")))
-                .w(px(28.0))
-                .h(px(28.0))
+                .w(px(theme::layout::WIDTH_28))
+                .h(px(theme::layout::HEIGHT_28))
                 .rounded(px(theme::corner::radius(7.0)))
                 .bg(bg)
                 .border_1()
@@ -3488,22 +3493,26 @@ fn number_row(
         };
 
     stack::row()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .items_center()
         .child(
             gpui::div()
-                .w(px(82.0))
+                .w(px(theme::layout::WIDTH_82))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(label.to_string()),
         )
         .child(stepper_btn("dec", "−", -step, field.clone()))
-        .child(gpui::div().w(px(72.0)).child(field.clone()))
+        .child(
+            gpui::div()
+                .w(px(theme::layout::WIDTH_72))
+                .child(field.clone()),
+        )
         .child(stepper_btn("inc", "+", step, field.clone()))
         .child(slider)
         .child(
             gpui::div()
-                .w(px(44.0))
+                .w(px(theme::layout::WIDTH_44))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child({
@@ -3542,9 +3551,9 @@ fn nav_item(
         )))
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .h(px(32.0))
-        .px(px(8.0))
+        .gap(px(theme::layout::space_8()))
+        .h(px(theme::layout::HEIGHT_32))
+        .px(px(theme::layout::space_8()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(bg)
         .hover(move |s| s.bg(hover))
@@ -3577,17 +3586,17 @@ pub fn render(
     let active_tab = st.tab;
 
     // --- Style tab ---
-    let mut style_tab = stack::column().gap(px(12.0));
+    let mut style_tab = stack::column().gap(px(theme::layout::space_12()));
     style_tab = style_tab.child(crate::pdf_batch::preset_row(app, theme, cx));
 
     let mut font_block = card_block(theme, "Fonts");
     font_block = font_block.child(
         stack::row()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .items_center()
             .child(
                 gpui::div()
-                    .w(px(72.0))
+                    .w(px(theme::layout::WIDTH_72))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child("Body"),
@@ -3596,9 +3605,9 @@ pub fn render(
                 gpui::div()
                     .id("pdf-body-font")
                     .flex_1()
-                    .min_w(px(0.0))
-                    .px(px(10.0))
-                    .py(px(6.0))
+                    .min_w(px(theme::layout::WIDTH_0))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_6()))
                     .rounded(px(theme::corner::radius(8.0)))
                     .bg(theme.input_bg)
                     .border_1()
@@ -3620,11 +3629,11 @@ pub fn render(
     );
     font_block = font_block.child(
         stack::row()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .items_center()
             .child(
                 gpui::div()
-                    .w(px(72.0))
+                    .w(px(theme::layout::WIDTH_72))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child("Code"),
@@ -3633,9 +3642,9 @@ pub fn render(
                 gpui::div()
                     .id("pdf-code-font")
                     .flex_1()
-                    .min_w(px(0.0))
-                    .px(px(10.0))
-                    .py(px(6.0))
+                    .min_w(px(theme::layout::WIDTH_0))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_6()))
                     .rounded(px(theme::corner::radius(8.0)))
                     .bg(theme.input_bg)
                     .border_1()
@@ -3667,7 +3676,7 @@ pub fn render(
             .cloned()
             .collect();
         let picking_body = st.picking_body_font;
-        let mut list = stack::column().gap(px(2.0));
+        let mut list = stack::column().gap(px(theme::layout::space_2()));
         for name in fonts_filtered {
             let name_for_click = name.clone();
             let name_for_preview = name.clone();
@@ -3679,8 +3688,8 @@ pub fn render(
                         if picking_body { "body" } else { "code" },
                         label
                     )))
-                    .px(px(8.0))
-                    .py(px(6.0))
+                    .px(px(theme::layout::space_8()))
+                    .py(px(theme::layout::space_6()))
                     .rounded(px(theme::corner::radius(6.0)))
                     .hover(|s| s.bg(theme.element_hover))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -3704,8 +3713,8 @@ pub fn render(
         }
         font_block = font_block.child(
             stack::column()
-                .gap(px(6.0))
-                .p(px(8.0))
+                .gap(px(theme::layout::space_6()))
+                .p(px(theme::layout::space_8()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .border_1()
                 .border_color(theme.border)
@@ -3724,7 +3733,7 @@ pub fn render(
                 .child(
                     gpui::div()
                         .id("pdf-font-list")
-                        .max_h(px(220.0))
+                        .max_h(px(theme::layout::HEIGHT_220))
                         .overflow_y_scroll()
                         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(list),
@@ -3733,7 +3742,10 @@ pub fn render(
     }
     let mut theme_block = card_block(theme, "Style");
     theme_block = theme_block.child(section_title(theme, "Theme"));
-    let mut theme_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut theme_row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for name in THEMES {
         let name_static = *name;
         let active = st.theme == name_static;
@@ -3749,7 +3761,10 @@ pub fn render(
     }
     theme_block = theme_block.child(theme_row);
     theme_block = theme_block.child(section_title(theme, "Page"));
-    let mut page_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut page_row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for size in PageSize::ALL {
         let active = st.page_size == size;
         page_row = page_row.child(
@@ -3776,7 +3791,10 @@ pub fn render(
     }
     theme_block = theme_block.child(page_row);
     theme_block = theme_block.child(section_title(theme, "Paragraph"));
-    let mut align_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut align_row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for a in Align::ALL {
         let active = st.align == a;
         align_row = align_row.child(
@@ -3794,7 +3812,7 @@ pub fn render(
     style_tab = style_tab.child(font_block).child(theme_block);
 
     // --- Document tab ---
-    let mut doc_tab = stack::column().gap(px(12.0));
+    let mut doc_tab = stack::column().gap(px(theme::layout::space_12()));
     let mut meta = card_block(theme, "Metadata");
     meta = meta.child(labeled_row("Title", theme, st.title.clone()));
     meta = meta.child(labeled_row("Author", theme, st.author.clone()));
@@ -3803,9 +3821,9 @@ pub fn render(
     meta = meta.child(
         gpui::div()
             .id("pdf-toc-toggle")
-            .mt(px(4.0))
-            .px(px(10.0))
-            .py(px(7.0))
+            .mt(px(theme::layout::space_4()))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_7()))
             .rounded(px(theme::corner::radius(8.0)))
             .bg(if toc {
                 theme.element_hover
@@ -3832,7 +3850,7 @@ pub fn render(
     doc_tab = doc_tab.child(meta);
 
     // --- Layout tab ---
-    let mut layout_tab = stack::column().gap(px(12.0));
+    let mut layout_tab = stack::column().gap(px(theme::layout::space_12()));
     let mut layout = card_block(theme, "Typography");
     layout = layout.child(number_row(
         "Font size",
@@ -3929,7 +3947,7 @@ pub fn render(
         ),
     };
 
-    let mut status_block = stack::column().gap(px(8.0)).w_full();
+    let mut status_block = stack::column().gap(px(theme::layout::space_8())).w_full();
     if let Some(err) = &st.error {
         status_block = status_block.child(
             gpui::div()
@@ -3974,14 +3992,14 @@ pub fn render(
         ));
     }
     let actions = stack::column()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .w_full()
         .child(
             gpui::div()
                 .id("pdf-export-run")
                 .w_full()
-                .px(px(14.0))
-                .py(px(9.0))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_9()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(if st.exporting {
                     theme.accent.opacity(0.65)
@@ -4020,9 +4038,9 @@ pub fn render(
             gpui::div()
                 .id("pdf-export-save-as")
                 .w_full()
-                .px(px(14.0))
-                .py(px(9.0))
-                .rounded(px(8.0))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_9()))
+                .rounded(px(theme::layout::RADIUS_8))
                 .bg(theme.surface)
                 .border_1()
                 .border_color(theme.border)
@@ -4052,9 +4070,9 @@ pub fn render(
                 gpui::div()
                     .id("pdf-export-reveal")
                     .w_full()
-                    .px(px(14.0))
-                    .py(px(9.0))
-                    .rounded(px(8.0))
+                    .px(px(theme::layout::space_14()))
+                    .py(px(theme::layout::space_9()))
+                    .rounded(px(theme::layout::RADIUS_8))
                     .bg(theme.surface)
                     .border_1()
                     .border_color(theme.border)
@@ -4071,8 +4089,8 @@ pub fn render(
             gpui::div()
                 .id("pdf-export-cancel")
                 .w_full()
-                .px(px(14.0))
-                .py(px(9.0))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_9()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface)
                 .border_1()
@@ -4091,13 +4109,13 @@ pub fn render(
         .bg(theme.sidebar_bg())
         .border_r_1()
         .border_color(theme.border_faint)
-        .p(px(12.0))
-        .gap(px(4.0))
+        .p(px(theme::layout::space_12()))
+        .gap(px(theme::layout::space_4()))
         .child(
             gpui::div()
-                .px(px(8.0))
-                .pt(px(6.0))
-                .pb(px(4.0))
+                .px(px(theme::layout::space_8()))
+                .pt(px(theme::layout::space_6()))
+                .pb(px(theme::layout::space_4()))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child("OPTIONS"),
@@ -4155,7 +4173,7 @@ pub fn render(
         .child(
             gpui::div()
                 .w_full()
-                .pt(px(12.0))
+                .pt(px(theme::layout::space_12()))
                 .border_t_1()
                 .border_color(theme.border_faint)
                 .child(status_block),
@@ -4195,7 +4213,10 @@ pub fn render(
         .bg(theme.content_bg());
     content = content.child(modal::content_header(theme, tab_title, tab_desc));
 
-    let body_col = stack::column().p(px(28.0)).gap(px(8.0)).child(tab_content);
+    let body_col = stack::column()
+        .p(px(theme::layout::space_28()))
+        .gap(px(theme::layout::space_8()))
+        .child(tab_content);
     content = content.child(
         scroll::pane("pdf-export-content", scroll::Axes::Vertical)
             .flex_1()
@@ -4206,17 +4227,17 @@ pub fn render(
     let close = modal::close_button(theme, app.painter(), "pdf-export-close", "Close (Esc)")
         .on_click(cx.listener(|this, _, _, cx| this.close_pdf_export(cx)));
     let card = modal::card(theme)
-        .w(px(980.0))
+        .w(px(theme::layout::WIDTH_980))
         // Compact windows: never wider/taller than the window.
         .max_w_full()
         .max_h_full()
-        .h(px(700.0))
+        .h(px(theme::layout::HEIGHT_700))
         .child(modal::topbar(theme, "Export PDF", close))
         .child(
             stack::row()
                 .flex_1()
                 .min_h_0()
-                .gap(px(0.0))
+                .gap(px(theme::layout::space_0()))
                 .items_stretch()
                 .child(nav)
                 .child(content),

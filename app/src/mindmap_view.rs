@@ -512,9 +512,9 @@ pub(crate) fn render(
     let header = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(8.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_8()))
         .border_b_1()
         .border_color(theme.border_faint)
         .child(
@@ -577,8 +577,8 @@ pub(crate) fn render(
     }
     let footer = gpui::div()
         .flex_none()
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_6()))
         .border_t_1()
         .border_color(theme.border_faint)
         .child(crate::shell::text(
@@ -610,7 +610,7 @@ pub(crate) fn render(
             let oy = f32::from(bounds.origin.y);
             for ((x1, y1), (x2, y2)) in &edges {
                 let mid = (x1 + x2) / 2.0;
-                let mut path = gpui::PathBuilder::stroke(px(1.5));
+                let mut path = gpui::PathBuilder::stroke(px(theme::layout::LENGTH_1_5));
                 path.move_to(gpui::point(px(ox + x1), px(oy + y1)));
                 path.curve_to(
                     gpui::point(px(ox + x2), px(oy + y2)),
@@ -651,7 +651,7 @@ pub(crate) fn render(
         .on_action(cx.listener(|this, _: &MindMapClose, _, cx| this.mindmap_close(cx)))
         .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
             cx.stop_propagation();
-            let delta = event.delta.pixel_delta(px(16.0));
+            let delta = event.delta.pixel_delta(px(theme::layout::LENGTH_16));
             let y: f32 = delta.y.into();
             if y != 0.0 {
                 this.mindmap_zoom_at(event.position, if y > 0.0 { 1.1 } else { 1.0 / 1.1 }, cx);

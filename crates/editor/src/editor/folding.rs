@@ -756,7 +756,7 @@ impl Editor {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.0))
+                    .rounded(px(theme::layout::RADIUS_4))
                     .cursor(CursorStyle::PointingHand)
                     .hover(|el| el.bg(theme.surface_raised))
                     .child(

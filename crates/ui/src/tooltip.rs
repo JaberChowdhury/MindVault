@@ -128,8 +128,8 @@ impl Tooltip {
                 // Tooltips are small and frequent, so this is a tighter card than
                 // `popover_card`: less padding, no menu rhythm.
                 popover::popover_card(theme)
-                    .px(px(8.0))
-                    .py(px(5.0))
+                    .px(px(theme::layout::space_8()))
+                    .py(px(theme::layout::space_5()))
                     .flex()
                     .flex_row()
                     .items_center()

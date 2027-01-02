@@ -165,9 +165,9 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     let header = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(2.0))
-        .px(px(10.0))
-        .py(px(8.0))
+        .gap(px(theme::layout::space_2()))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_8()))
         .child(
             shell::icon(
                 theme,
@@ -203,8 +203,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             gpui::div()
                 .id("calendar-today")
-                .px(px(8.0))
-                .py(px(4.0))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(6.0)))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
@@ -217,8 +217,11 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
 
     // Weekday header, aligned with the grid: a blank over the week
     // numbers, then Mo..Su.
-    let mut weekday_row = stack::row().flex_none().gap(px(2.0)).px(px(10.0));
-    weekday_row = weekday_row.child(gpui::div().w(px(30.0)).flex_none());
+    let mut weekday_row = stack::row()
+        .flex_none()
+        .gap(px(theme::layout::space_2()))
+        .px(px(theme::layout::space_10()));
+    weekday_row = weekday_row.child(gpui::div().w(px(theme::layout::WIDTH_30)).flex_none());
     for label in ui::date::weekday_labels(ui::date::Weekday::Monday) {
         weekday_row = weekday_row.child(
             gpui::div()
@@ -230,17 +233,22 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         );
     }
 
-    let mut weeks = stack::column().flex_none().gap(px(2.0)).px(px(10.0));
+    let mut weeks = stack::column()
+        .flex_none()
+        .gap(px(theme::layout::space_2()))
+        .px(px(theme::layout::space_10()));
     for week in &grid {
         let Some(monday) = week.first().map(|cell| cell.date) else {
             continue;
         };
         let week_number = monday.iso_week().week();
-        let mut row = stack::row().gap(px(2.0)).items_stretch();
+        let mut row = stack::row()
+            .gap(px(theme::layout::space_2()))
+            .items_stretch();
         row = row.child(
             gpui::div()
                 .id(SharedString::from(format!("calendar-week-{monday}")))
-                .w(px(30.0))
+                .w(px(theme::layout::WIDTH_30))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -268,8 +276,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     let mut shortcuts = stack::row()
         .flex_none()
         .flex_wrap()
-        .gap(px(4.0))
-        .px(px(10.0));
+        .gap(px(theme::layout::space_4()))
+        .px(px(theme::layout::space_10()));
     for period in Period::ALL {
         let enabled = app.periodic_config().get(period).enabled;
         shortcuts = shortcuts.child(
@@ -278,8 +286,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     "calendar-open-{}",
                     period.noun()
                 )))
-                .px(px(9.0))
-                .py(px(5.0))
+                .px(px(theme::layout::space_9()))
+                .py(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(7.0)))
                 .border_1()
                 .border_color(theme.border_faint)
@@ -314,8 +322,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     let nav = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(4.0))
-        .px(px(10.0))
+        .gap(px(theme::layout::space_4()))
+        .px(px(theme::layout::space_10()))
         .child(
             shell::icon(
                 theme,
@@ -352,7 +360,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     stack::column()
         .flex_1()
         .min_h_0()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(header)
         // Jump to a date with the same Bezel picker date properties
         // use: choosing a day moves the pane to its month and opens
@@ -360,8 +368,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             stack::column()
                 .flex_none()
-                .gap(px(4.0))
-                .px(px(10.0))
+                .gap(px(theme::layout::space_4()))
+                .px(px(theme::layout::space_10()))
                 .child(shell::text(
                     TextStyle::Caption,
                     theme.text_faint,
@@ -371,11 +379,16 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         )
         .child(weekday_row)
         .child(weeks)
-        .child(gpui::div().px(px(10.0)).pt(px(6.0)).child(shell::text(
-            TextStyle::Caption,
-            theme.text_faint,
-            "PERIODIC NOTES",
-        )))
+        .child(
+            gpui::div()
+                .px(px(theme::layout::space_10()))
+                .pt(px(theme::layout::space_6()))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    "PERIODIC NOTES",
+                )),
+        )
         .child(shortcuts)
         .child(nav)
         .child(shell::hint(
@@ -402,12 +415,12 @@ fn day_cell(theme: &Theme, cell: DayCell, cx: &mut Context<NotesApp>) -> AnyElem
     let mut element = gpui::div()
         .id(SharedString::from(format!("calendar-day-{date}")))
         .flex_1()
-        .h(px(34.0))
+        .h(px(theme::layout::HEIGHT_34))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(2.0))
+        .gap(px(theme::layout::space_2()))
         .rounded(px(theme::corner::radius(7.0)))
         .cursor_pointer()
         .hover(|style| style.bg(theme.element_hover))
@@ -428,8 +441,8 @@ fn day_cell(theme: &Theme, cell: DayCell, cx: &mut Context<NotesApp>) -> AnyElem
         )
         .child(
             gpui::div()
-                .w(px(5.0))
-                .h(px(5.0))
+                .w(px(theme::layout::WIDTH_5))
+                .h(px(theme::layout::HEIGHT_5))
                 .rounded(px(theme::corner::radius(999.0)))
                 .when(cell.has_note, |dot| dot.bg(dot_color)),
         );

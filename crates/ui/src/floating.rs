@@ -140,7 +140,7 @@ impl Floating {
 /// [`crate::popover`], [`crate::hover_card`] and [`crate::tooltip`].
 ///
 /// ```ignore
-/// floating::layer("composer").bottom(px(16.0)).left_0().right_0().child(composer)
+/// floating::layer("composer").bottom(px(theme::layout::space_16())).left_0().right_0().child(composer)
 /// ```
 ///
 /// It blocks the whole box it covers, gaps included: a band of cards with air

@@ -1620,13 +1620,13 @@ fn card(theme: &Theme) -> gpui::Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(2.0))
+        .gap(px(theme::layout::space_2()))
         .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface_card)
-        .px(px(12.0))
-        .py(px(10.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_10()))
 }
 
 fn error_element(theme: &Theme, message: &str) -> AnyElement {
@@ -1652,7 +1652,7 @@ fn header_element(theme: &Theme, total: usize, noun: &str) -> AnyElement {
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             div()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -1671,8 +1671,8 @@ fn header_element(theme: &Theme, total: usize, noun: &str) -> AnyElement {
 
 fn group_header(theme: &Theme, label: &str) -> AnyElement {
     div()
-        .pt(px(8.0))
-        .pb(px(2.0))
+        .pt(px(theme::layout::space_8()))
+        .pb(px(theme::layout::space_2()))
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)
@@ -1863,8 +1863,8 @@ fn list_row(host: &WeakEntity<NotesApp>, theme: &Theme, row: &Row, with_field: b
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .py(px(2.0))
+        .gap(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_2()))
         .text_size(crate::ui_tokens::TEXT_BODY)
         .child(div().text_color(theme.text_faint).child("\u{2022}"))
         .child(note_link(

@@ -139,8 +139,8 @@ pub fn header(theme: &Theme) -> gpui::Div {
 pub fn header_cell(theme: &Theme, column: &Column, sorted: Option<bool>) -> gpui::Div {
     cell_frame(column)
         .truncate()
-        .py(px(8.0))
-        .gap(px(4.0))
+        .py(px(theme::layout::space_8()))
+        .gap(px(theme::layout::space_4()))
         .text_style(TextStyle::Subheadline)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(if sorted.is_some() {

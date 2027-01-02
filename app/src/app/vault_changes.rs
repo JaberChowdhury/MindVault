@@ -497,9 +497,9 @@ impl NotesApp {
             .flex_none()
             .w_full()
             .items_center()
-            .gap(px(8.0))
-            .px(px(12.0))
-            .py(px(8.0))
+            .gap(px(theme::layout::space_8()))
+            .px(px(theme::layout::space_12()))
+            .py(px(theme::layout::space_8()))
             .bg(theme.surface_raised)
             .border_b_1()
             .border_color(theme.warning);
@@ -3546,7 +3546,14 @@ impl NotesApp {
 
     fn open_window_with(&mut self, note_path: Option<PathBuf>, cx: &mut Context<Self>) {
         let vault = self.vault_path.clone();
-        let bounds = gpui::Bounds::centered(None, gpui::size(px(1200.0), px(800.0)), cx);
+        let bounds = gpui::Bounds::centered(
+            None,
+            gpui::size(
+                px(theme::layout::LENGTH_1200),
+                px(theme::layout::LENGTH_800),
+            ),
+            cx,
+        );
         // Window frame style (Settings → Appearance → Platform):
         // decided at creation, like the main window's.
         let frame = crate::settings_window::frame_options(self.settings.window_frame, "MindVault");
@@ -5028,16 +5035,16 @@ impl NotesApp {
         let card = gpui::div()
             .id("delete-confirm-card")
             .key_context(super::DIALOG_CONTEXT)
-            .w(px(420.0))
+            .w(px(theme::layout::WIDTH_420))
             .rounded(px(theme::corner::radius(12.0)))
             .border_1()
             .border_color(theme.border)
             .bg(theme.modal_bg())
 .shadow(theme::hig::Elevation::Dialog.shadows())
-            .p(px(20.0))
+            .p(px(theme::layout::space_20()))
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(theme::layout::space_12()))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
@@ -5070,9 +5077,9 @@ impl NotesApp {
                         .id("delete-attachments-row")
                         .flex()
                         .items_start()
-                        .gap(px(8.0))
-                        .px(px(10.0))
-                        .py(px(8.0))
+                        .gap(px(theme::layout::space_8()))
+                        .px(px(theme::layout::space_10()))
+                        .py(px(theme::layout::space_8()))
                         .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface_raised)
                         .border_1()
@@ -5113,15 +5120,15 @@ impl NotesApp {
             .child(
                 stack::row()
                     .justify_end()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(
                         ui::focus::focusable(
                             theme,
                             &self.key_focus_handle("delete-cancel", cx),
                             gpui::div()
                                 .id("delete-confirm-cancel")
-                                .px(px(14.0))
-                                .py(px(7.0))
+                                .px(px(theme::layout::space_14()))
+                                .py(px(theme::layout::space_7()))
                                 .rounded(px(theme::corner::radius(8.0)))
                                 .border_1()
                                 .border_color(theme.border)
@@ -5144,8 +5151,8 @@ impl NotesApp {
                                 .id("delete-confirm-delete")
                                 .border_1()
                                 .border_color(gpui::transparent_black())
-                                .px(px(14.0))
-                                .py(px(7.0))
+                                .px(px(theme::layout::space_14()))
+                                .py(px(theme::layout::space_7()))
                                 .rounded(px(theme::corner::radius(8.0)))
                                 .bg(danger)
                                 .hover(move |style| style.bg(danger_hover))

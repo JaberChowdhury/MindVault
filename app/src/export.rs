@@ -2089,7 +2089,7 @@ pub(crate) fn render(
     let state = app.export_state();
     let settings = app.settings();
 
-    let mut rows = stack::column().gap(px(4.0));
+    let mut rows = stack::column().gap(px(theme::layout::space_4()));
     for format in ExportFormat::ALL {
         let unavailable =
             matches!(format, ExportFormat::Docx | ExportFormat::Odt) && state.pandoc.is_none();
@@ -2113,7 +2113,7 @@ pub(crate) fn render(
         let mut text_col = stack::column()
             .flex_1()
             .min_w_0()
-            .gap(px(2.0))
+            .gap(px(theme::layout::space_2()))
             .child(
                 gpui::div()
                     .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -2143,9 +2143,9 @@ pub(crate) fn render(
                 .id(SharedString::from(format!("export-row-{:?}", format)))
                 .w_full()
                 .items_center()
-                .gap(px(12.0))
-                .px(px(14.0))
-                .py(px(10.0))
+                .gap(px(theme::layout::space_12()))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_10()))
                 .rounded(px(theme::corner::radius(10.0)))
                 .border_1()
                 .border_color(theme.border_faint)
@@ -2167,14 +2167,14 @@ pub(crate) fn render(
         stack::row()
             .w_full()
             .items_center()
-            .gap(px(12.0))
-            .px(px(14.0))
-            .py(px(8.0))
+            .gap(px(theme::layout::space_12()))
+            .px(px(theme::layout::space_14()))
+            .py(px(theme::layout::space_8()))
             .child(
                 stack::column()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.0))
+                    .gap(px(theme::layout::space_2()))
                     .child(
                         gpui::div()
                             .text_size(crate::ui_tokens::TEXT_BODY)
@@ -2191,8 +2191,8 @@ pub(crate) fn render(
             .child(
                 gpui::div()
                     .id(id)
-                    .px(px(10.0))
-                    .py(px(4.0))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_4()))
                     .rounded(px(theme::corner::radius(999.0)))
                     .border_1()
                     .border_color(theme.border)
@@ -2210,8 +2210,8 @@ pub(crate) fn render(
     };
 
     let mut body = stack::column()
-        .p(px(24.0))
-        .gap(px(14.0))
+        .p(px(theme::layout::space_24()))
+        .gap(px(theme::layout::space_14()))
         .child(rows)
         .child(
             gpui::div()
@@ -2261,7 +2261,7 @@ pub(crate) fn render(
     let close = modal::close_button(theme, app.painter(), "export-close", "Close (Esc)")
         .on_click(cx.listener(|this, _, _, cx| this.close_export_dialog(cx)));
     let card = modal::card(theme)
-        .w(px(640.0))
+        .w(px(theme::layout::WIDTH_640))
         // Compact windows: never wider/taller than the window.
         .max_w_full()
         .max_h_full()

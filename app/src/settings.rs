@@ -899,12 +899,12 @@ fn render_shell(
         .border_r_1()
         .border_color(theme.border_faint)
         .p(px(if narrow { 8.0 } else { 16.0 }))
-        .gap(px(10.0));
+        .gap(px(theme::layout::space_10()));
     if !narrow {
         nav = nav.child(app.settings_search_field());
     }
     let nav_scroll = {
-        let mut col = stack::column().gap(px(2.0));
+        let mut col = stack::column().gap(px(theme::layout::space_2()));
         for (group, tabs) in SettingsTab::GROUPS {
             if !narrow {
                 let label = i18n::t(
@@ -961,8 +961,8 @@ fn render_shell(
         // moves atop the content so search survives narrow.
         content = content.child(
             gpui::div()
-                .px(px(16.0))
-                .pt(px(14.0))
+                .px(px(theme::layout::space_16()))
+                .pt(px(theme::layout::space_14()))
                 .child(app.settings_search_field()),
         );
     }
@@ -992,7 +992,7 @@ fn render_shell(
     let actions = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(theme::layout::space_4()))
         .when(!in_window, |row| {
             row.child(
                 modal::topbar_button(
@@ -1018,7 +1018,7 @@ fn render_shell(
     let body = stack::row()
         .flex_1()
         .min_h_0()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .items_stretch()
         .child(nav)
         .child(content);
@@ -1028,7 +1028,7 @@ fn render_shell(
         // in the settings window's root) owns corners/border.
         return stack::column()
             .size_full()
-            .gap(px(0.0))
+            .gap(px(theme::layout::space_0()))
             .bg(theme.modal_bg())
             .text_color(theme.text)
             .key_context(crate::app::SETTINGS_CONTEXT)
@@ -1042,11 +1042,11 @@ fn render_shell(
     // 1080x760 gives the grouped cards room to breathe (HIG pass).
     let card = modal::card(theme)
         .w(px(card_w))
-        .max_w(px(1080.0))
+        .max_w(px(theme::layout::WIDTH_1080))
         .h(px(
             760.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))
         ))
-        .max_h(px(760.0))
+        .max_h(px(theme::layout::HEIGHT_760))
         .child(topbar)
         .child(body);
 
@@ -1079,11 +1079,11 @@ fn search_results(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let results = search_entries(query);
-    let mut col = stack::column().w_full().gap(px(0.0));
+    let mut col = stack::column().w_full().gap(px(theme::layout::space_0()));
     if results.is_empty() {
         col = col.child(
             gpui::div()
-                .pt(px(28.0))
+                .pt(px(theme::layout::space_28()))
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(format!(
@@ -1110,11 +1110,11 @@ fn search_results(
                         entry.title
                     )))
                     .w_full()
-                    .min_h(px(52.0))
+                    .min_h(px(theme::layout::HEIGHT_52))
                     .items_center()
-                    .gap(px(12.0))
-                    .py(px(10.0))
-                    .px(px(16.0))
+                    .gap(px(theme::layout::space_12()))
+                    .py(px(theme::layout::space_10()))
+                    .px(px(theme::layout::space_16()))
                     .hover(move |s| s.bg(hover))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| match entry.plugin {
@@ -1130,7 +1130,7 @@ fn search_results(
                         stack::column()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.0))
+                            .gap(px(theme::layout::space_2()))
                             .child(
                                 gpui::div()
                                     .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -1184,13 +1184,13 @@ fn settings_header(theme: &Theme, title: &str, description: &str) -> AnyElement 
         .flex_none()
         .w_full()
         .items_center()
-        .px(px(36.0))
-        .pt(px(30.0))
+        .px(px(theme::layout::space_36()))
+        .pt(px(theme::layout::space_30()))
         .child(
             stack::column()
                 .w_full()
                 .max_w(px(CONTENT_MAX_W))
-                .gap(px(5.0))
+                .gap(px(theme::layout::space_5()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_TITLE_XL)
@@ -1216,17 +1216,17 @@ fn centred_content(body: AnyElement) -> AnyElement {
     stack::column()
         .w_full()
         .items_center()
-        .px(px(36.0))
-        .pb(px(48.0))
+        .px(px(theme::layout::space_36()))
+        .pb(px(theme::layout::space_48()))
         .child(gpui::div().w_full().max_w(px(CONTENT_MAX_W)).child(body))
         .into_any_element()
 }
 
 fn section_label(theme: &Theme, label: &str) -> AnyElement {
     gpui::div()
-        .px(px(10.0))
-        .pt(px(18.0))
-        .pb(px(6.0))
+        .px(px(theme::layout::space_10()))
+        .pt(px(theme::layout::space_18()))
+        .pb(px(theme::layout::space_6()))
         .text_size(crate::ui_tokens::TEXT_SMALL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
@@ -1256,10 +1256,10 @@ fn nav_item(
         .id(SharedString::from(format!("settings-tab-{}", tab.id())))
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .h(px(36.0))
-        .px(px(10.0))
-        .rounded(px(9.0))
+        .gap(px(theme::layout::space_10()))
+        .h(px(theme::layout::HEIGHT_36))
+        .px(px(theme::layout::space_10()))
+        .rounded(px(theme::layout::RADIUS_9))
         .border_1()
         .border_color(gpui::transparent_black())
         .bg(bg)
@@ -1334,7 +1334,7 @@ fn content_body(
 fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     use ui::widgets::{Controls as _, SliderDrag, slider_fraction};
 
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
 
     col = col
         .child(group_section(
@@ -1400,7 +1400,10 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
     let selected_is_glass = themes::find_def(app.theme_name()).is_some_and(|def| def.glass);
     let opacity = app.settings().glass_opacity as f32 / 100.0;
     let slider_id: gpui::ElementId = "glass-opacity-slider".into();
-    let mut slider = theme.slider(opacity).id(slider_id.clone()).w(px(220.0));
+    let mut slider = theme
+        .slider(opacity)
+        .id(slider_id.clone())
+        .w(px(theme::layout::WIDTH_220));
     if selected_is_glass {
         slider = slider
             .on_drag(SliderDrag(slider_id), |_, _, _, cx| cx.new(|_| gpui::Empty))
@@ -1419,7 +1422,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
 
     let slider_row = stack::row()
         .items_center()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .child(slider)
         .child(
             gpui::div()
@@ -1494,7 +1497,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                     },
                     stack::row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(theme::layout::space_8()))
                         .child(action_button(
                             theme,
                             "custom-icon-pick",
@@ -1543,7 +1546,10 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
     ));
 
     // 2-column grid: normal | glass
-    let mut grid = gpui::div().flex().flex_col().gap(px(10.0));
+    let mut grid = gpui::div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::layout::space_10()));
 
     // group by (family, appearance) preserving order
     let mut seen: Vec<(String, Appearance)> = Vec::new();
@@ -1563,7 +1569,10 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
             .iter()
             .find(|d| d.family == family && d.appearance == appearance && d.glass)
             .copied();
-        let mut row = gpui::div().flex().gap(px(8.0)).w_full();
+        let mut row = gpui::div()
+            .flex()
+            .gap(px(theme::layout::space_8()))
+            .w_full();
         if let Some(def) = normal {
             row = row.child(theme_card(app, theme, def, cx));
         } else {
@@ -1645,7 +1654,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
          the level is remembered across restarts.",
         stack::row()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(theme::layout::space_6()))
             .child(small_button(
                 theme,
                 SharedString::from("font-zoom-out"),
@@ -1655,7 +1664,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
             ))
             .child(
                 gpui::div()
-                    .min_w(px(120.0))
+                    .min_w(px(theme::layout::WIDTH_120))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .child(zoom_label),
@@ -1687,7 +1696,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
             setting.description,
             stack::row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(small_button(
                     theme,
                     SharedString::from(format!("{}-down", setting.id)),
@@ -1702,7 +1711,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                 ))
                 .child(
                     gpui::div()
-                        .min_w(px(120.0))
+                        .min_w(px(theme::layout::WIDTH_120))
                         .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text)
                         .child(setting.format(value)),
@@ -1733,8 +1742,8 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
     }
     rows.push(
         stack::row()
-            .px(px(16.0))
-            .py(px(12.0))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_12()))
             .child(small_button(
                 theme,
                 SharedString::from("fonts-reset"),
@@ -1779,21 +1788,21 @@ fn font_slot_row(
 
     let mut col = stack::column()
         .relative()
-        .gap(px(6.0))
-        .px(px(16.0))
-        .py(px(14.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_14()))
         .when(row_highlighted(slot.label()), |col| col.bg(theme.selection))
         .child(row_anchor(slot.label()))
         .child(
             stack::row()
                 .items_start()
-                .gap(px(16.0))
+                .gap(px(theme::layout::space_16()))
                 .child(
                     stack::row()
                         .flex_1()
                         .min_w_0()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(px(theme::layout::space_10()))
                         .child(row_icon_tile(theme, slot.label()))
                         .child(
                             gpui::div()
@@ -1806,9 +1815,9 @@ fn font_slot_row(
                 .child(
                     gpui::div()
                         .id(SharedString::from(format!("font-picker-{}", slot.id())))
-                        .min_w(px(200.0))
-                        .px(px(12.0))
-                        .py(px(7.0))
+                        .min_w(px(theme::layout::WIDTH_200))
+                        .px(px(theme::layout::space_12()))
+                        .py(px(theme::layout::space_7()))
                         .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface_raised)
                         .border_1()
@@ -1868,8 +1877,8 @@ fn font_preview(
     };
     let size = fonts.effective_size(slot).min(30.0);
     gpui::div()
-        .px(px(12.0))
-        .py(px(8.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_8()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_card)
         .border_1()
@@ -1898,7 +1907,7 @@ fn font_picker_list(
     let current = fonts.family(slot).map(str::to_string);
     let hover = theme.element_hover;
 
-    let mut list = stack::column().gap(px(2.0));
+    let mut list = stack::column().gap(px(theme::layout::space_2()));
     // System default first: clearing the slot is a choice too.
     list = list.child(font_picker_row(
         theme,
@@ -1929,8 +1938,8 @@ fn font_picker_list(
     if shown.is_empty() {
         list = list.child(
             gpui::div()
-                .px(px(8.0))
-                .py(px(6.0))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_6()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(format!("No font family matches \u{201c}{query}\u{201d}.")),
@@ -1938,8 +1947,8 @@ fn font_picker_list(
     }
 
     stack::column()
-        .gap(px(6.0))
-        .p(px(8.0))
+        .gap(px(theme::layout::space_6()))
+        .p(px(theme::layout::space_8()))
         .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(theme.border)
@@ -1958,7 +1967,7 @@ fn font_picker_list(
         .child(
             gpui::div()
                 .id(SharedString::from(format!("font-list-{}", slot.id())))
-                .max_h(px(240.0))
+                .max_h(px(theme::layout::HEIGHT_240))
                 .overflow_y_scroll()
                 .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                 .child(list),
@@ -1994,9 +2003,9 @@ fn font_picker_row(
         )))
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .px(px(8.0))
-        .py(px(6.0))
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(6.0)))
         .bg(if active {
             theme.element_active
@@ -2028,7 +2037,7 @@ fn font_picker_row(
 
 fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let catalog = app.style_catalog();
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
     col = col
         .child(group_header(
             theme,
@@ -2080,7 +2089,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
             )],
         ));
     }
-    col = col.child(gpui::div().h(px(8.0)));
+    col = col.child(gpui::div().h(px(theme::layout::HEIGHT_8)));
     if catalog.themes.is_empty() {
         col = col.child(group_card(
             theme,
@@ -2125,8 +2134,8 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
         };
         let swatch = |color: gpui::Hsla| {
             gpui::div()
-                .w(px(22.0))
-                .h(px(22.0))
+                .w(px(theme::layout::WIDTH_22))
+                .h(px(theme::layout::HEIGHT_22))
                 .rounded(px(theme::corner::radius(6.0)))
                 .bg(color)
                 .border_1()
@@ -2180,11 +2189,11 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
         col = col.child(
             stack::row()
                 .items_center()
-                .gap(px(10.0))
-                .py(px(10.0))
-                .px(px(16.0))
-                .mb(px(8.0))
-                .rounded(px(12.0))
+                .gap(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_10()))
+                .px(px(theme::layout::space_16()))
+                .mb(px(theme::layout::space_8()))
+                .rounded(px(theme::layout::RADIUS_12))
                 .border_1()
                 .border_color(if active {
                     theme.accent
@@ -2239,7 +2248,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
 
 fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let catalog = app.style_catalog();
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
     col = col
         .child(group_header(
             theme,
@@ -2263,7 +2272,7 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             theme,
             "Style tweaks apply immediately; anything unsupported is listed.",
         ))
-        .child(gpui::div().h(px(8.0)));
+        .child(gpui::div().h(px(theme::layout::HEIGHT_8)));
     if catalog.snippets.is_empty() {
         col = col.child(group_card(
             theme,
@@ -2313,11 +2322,11 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
         col = col.child(
             stack::row()
                 .items_center()
-                .gap(px(10.0))
-                .py(px(10.0))
-                .px(px(16.0))
-                .mb(px(8.0))
-                .rounded(px(12.0))
+                .gap(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_10()))
+                .px(px(theme::layout::space_16()))
+                .mb(px(theme::layout::space_8()))
+                .rounded(px(theme::layout::RADIUS_12))
                 .bg(theme.surface_card)
                 .border_1()
                 .border_color(if enabled {
@@ -2373,7 +2382,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             app.theme_name()
         ),
     };
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
     col = col.child(group_header(
         theme,
         "Custom theme",
@@ -2388,7 +2397,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             theme,
             [
                 gpui::div()
-                    .w(px(240.0))
+                    .w(px(theme::layout::WIDTH_240))
                     .child(app.theme_name_field())
                     .into_any_element(),
                 action_button(
@@ -2418,7 +2427,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             ],
         )],
     ));
-    col = col.child(gpui::div().h(px(8.0)));
+    col = col.child(gpui::div().h(px(theme::layout::HEIGHT_8)));
 
     // Saved themes: load / delete.
     for saved in app.saved_themes() {
@@ -2440,8 +2449,8 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
                 .and_then(themes::parse_hex)
                 .unwrap_or(fallback);
             gpui::div()
-                .w(px(16.0))
-                .h(px(16.0))
+                .w(px(theme::layout::WIDTH_16))
+                .h(px(theme::layout::HEIGHT_16))
                 .rounded(px(theme::corner::radius(4.0)))
                 .bg(color)
                 .border_1()
@@ -2450,11 +2459,11 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
         col = col.child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
-                .py(px(10.0))
-                .px(px(16.0))
-                .mb(px(8.0))
-                .rounded(px(12.0))
+                .gap(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_10()))
+                .px(px(theme::layout::space_16()))
+                .mb(px(theme::layout::space_8()))
+                .rounded(px(theme::layout::RADIUS_12))
                 .bg(theme.surface_card)
                 .border_1()
                 .border_color(if active {
@@ -2512,19 +2521,19 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
         || app.active_custom_theme().is_some()
         || app.theme_open_slot().is_some()
         || disclosure_open(app, "theme-fine-tune");
-    let mut fine = stack::column().w_full().gap(px(0.0));
+    let mut fine = stack::column().w_full().gap(px(theme::layout::space_0()));
 
     // Brand base-colour presets (theme::BASE_COLORS).
     let mut presets = stack::row()
         .w_full()
         .items_center()
         .flex_wrap()
-        .gap(px(6.0))
-        .px(px(16.0))
-        .py(px(12.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_12()))
         .child(
             gpui::div()
-                .w(px(180.0))
+                .w(px(theme::layout::WIDTH_180))
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text)
                 .child("Base colour"),
@@ -2674,7 +2683,7 @@ fn theme_slider(
     let slider = theme
         .slider(fraction.clamp(0.0, 1.0))
         .id(slider_id.clone())
-        .w(px(220.0))
+        .w(px(theme::layout::WIDTH_220))
         .on_drag(SliderDrag(slider_id), |_, _, _, cx| cx.new(|_| gpui::Empty))
         .on_drag_move(cx.listener(
             move |this, event: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
@@ -2686,15 +2695,15 @@ fn theme_slider(
         ));
     stack::row()
         .w_full()
-        .min_h(px(52.0))
+        .min_h(px(theme::layout::HEIGHT_52))
         .items_center()
         .flex_wrap()
-        .gap(px(12.0))
-        .px(px(16.0))
-        .py(px(10.0))
+        .gap(px(theme::layout::space_12()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_10()))
         .child(
             gpui::div()
-                .w(px(180.0))
+                .w(px(theme::layout::WIDTH_180))
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text)
                 .child(label),
@@ -2728,18 +2737,18 @@ fn color_row(
         });
     let open = app.theme_open_slot() == Some(slot);
     let hover = theme.element_hover;
-    let mut col = stack::column().gap(px(6.0)).child(
+    let mut col = stack::column().gap(px(theme::layout::space_6())).child(
         stack::row()
             .w_full()
-            .min_h(px(52.0))
+            .min_h(px(theme::layout::HEIGHT_52))
             .items_center()
             .flex_wrap()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .py(px(10.0))
+            .gap(px(theme::layout::space_12()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_10()))
             .child(
                 gpui::div()
-                    .w(px(180.0))
+                    .w(px(theme::layout::WIDTH_180))
                     .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text)
                     .child(slot.label()),
@@ -2747,8 +2756,8 @@ fn color_row(
             .child(
                 gpui::div()
                     .id(SharedString::from(format!("theme-color-{}", slot.id())))
-                    .w(px(44.0))
-                    .h(px(24.0))
+                    .w(px(theme::layout::WIDTH_44))
+                    .h(px(theme::layout::HEIGHT_24))
                     .rounded(px(theme::corner::radius(6.0)))
                     .bg(effective)
                     .border_1()
@@ -2782,8 +2791,8 @@ fn color_row(
     if open {
         col = col.child(
             gpui::div()
-                .w(px(320.0))
-                .p(px(12.0))
+                .w(px(theme::layout::WIDTH_320))
+                .p(px(theme::layout::space_12()))
                 .rounded(px(theme::corner::radius(10.0)))
                 .border_1()
                 .border_color(theme.border_faint)
@@ -2804,8 +2813,8 @@ fn small_button(
     let hover = theme.element_hover;
     gpui::div()
         .id(id)
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(if active {
             theme.accent
@@ -2860,11 +2869,11 @@ fn theme_card(
     // color swatches
     let swatches = gpui::div()
         .flex()
-        .gap(px(4.0))
+        .gap(px(theme::layout::space_4()))
         .child(
             gpui::div()
-                .w(px(18.0))
-                .h(px(18.0))
+                .w(px(theme::layout::WIDTH_18))
+                .h(px(theme::layout::HEIGHT_18))
                 .rounded(px(theme::corner::radius(4.0)))
                 .bg(preview.bg)
                 .border_1()
@@ -2872,8 +2881,8 @@ fn theme_card(
         )
         .child(
             gpui::div()
-                .w(px(18.0))
-                .h(px(18.0))
+                .w(px(theme::layout::WIDTH_18))
+                .h(px(theme::layout::HEIGHT_18))
                 .rounded(px(theme::corner::radius(4.0)))
                 .bg(preview.sidebar_bg())
                 .border_1()
@@ -2881,8 +2890,8 @@ fn theme_card(
         )
         .child(
             gpui::div()
-                .w(px(18.0))
-                .h(px(18.0))
+                .w(px(theme::layout::WIDTH_18))
+                .h(px(theme::layout::HEIGHT_18))
                 .rounded(px(theme::corner::radius(4.0)))
                 .bg(preview.accent)
                 .border_1()
@@ -2890,8 +2899,8 @@ fn theme_card(
         )
         .child(
             gpui::div()
-                .w(px(18.0))
-                .h(px(18.0))
+                .w(px(theme::layout::WIDTH_18))
+                .h(px(theme::layout::HEIGHT_18))
                 .rounded(px(theme::corner::radius(4.0)))
                 .bg(preview.text)
                 .border_1()
@@ -2901,12 +2910,12 @@ fn theme_card(
     gpui::div()
         .id(SharedString::from(format!("settings-theme-{name}")))
         .flex_1()
-        .min_w(px(0.0))
+        .min_w(px(theme::layout::WIDTH_0))
         .flex()
         .items_center()
         .justify_between()
-        .h(px(52.0))
-        .px(px(12.0))
+        .h(px(theme::layout::HEIGHT_52))
+        .px(px(theme::layout::space_12()))
         .rounded(px(theme::corner::radius(10.0)))
         .bg(preview.sidebar_bg())
         .border_1()
@@ -2923,7 +2932,7 @@ fn theme_card(
             gpui::div()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(theme::layout::space_2()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_BODY)
@@ -2947,7 +2956,7 @@ fn theme_card(
 /// what you pick is what the geometry says, not a circular stand-in.
 fn corner_curve_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let current = app.settings().corner_curve;
-    let mut row = stack::row().gap(px(6.0));
+    let mut row = stack::row().gap(px(theme::layout::space_6()));
     for curve in theme::CornerCurve::ALL {
         let active = curve == current;
         let hover = theme.element_hover;
@@ -2997,17 +3006,17 @@ fn corner_curve_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 }
             },
         )
-        .w(px(28.0))
-        .h(px(28.0));
+        .w(px(theme::layout::WIDTH_28))
+        .h(px(theme::layout::HEIGHT_28));
         row = row.child(
             gpui::div()
                 .id(SharedString::from(format!("corner-curve-{}", curve.id())))
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(2.0))
-                .px(px(8.0))
-                .py(px(6.0))
+                .gap(px(theme::layout::space_2()))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_6()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -3167,7 +3176,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         ),
     );
     let mut col = stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_section(
             theme,
             i18n::t(locale, "general.language"),
@@ -3328,8 +3337,8 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     if app.recent_vaults().is_empty() {
         vault_rows.push(
             gpui::div()
-                .px(px(16.0))
-                .py(px(14.0))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_14()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No recent vaults yet.")
@@ -3506,9 +3515,9 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                     "Colour scheme of the published site. Auto follows each reader's system preference. Click to cycle.",
                     gpui::div()
                         .id("publish-theme-setting")
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded(px(8.0))
+                        .px(px(theme::layout::space_12()))
+                        .py(px(theme::layout::space_6()))
+                        .rounded(px(theme::layout::RADIUS_8))
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.surface_raised)
@@ -3525,9 +3534,9 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                     "Which notes Publish includes by default. Notes with publish: false are always excluded. Click to cycle.",
                     gpui::div()
                         .id("publish-scope-setting")
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded(px(8.0))
+                        .px(px(theme::layout::space_12()))
+                        .py(px(theme::layout::space_6()))
+                        .rounded(px(theme::layout::RADIUS_8))
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.surface_raised)
@@ -3620,7 +3629,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
 fn git_settings_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let git_enabled = app.settings().git_integration_enabled;
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_section(
             theme,
             "Git integration",
@@ -3768,7 +3777,7 @@ fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             .collect(),
     );
     stack::row()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .flex_wrap()
         .child(on_off)
         .child(intervals)
@@ -3814,9 +3823,9 @@ fn vault_row(
         )))
         .w_full()
         .items_center()
-        .gap(px(12.0))
-        .py(px(12.0))
-        .px(px(16.0))
+        .gap(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_12()))
+        .px(px(theme::layout::space_16()))
         .child(
             // Folder, not the Lucide vault glyph: at 16px its
             // corner bolts read as a missing-image X box on Linux.
@@ -3828,7 +3837,7 @@ fn vault_row(
             stack::column()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.0))
+                .gap(px(theme::layout::space_2()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_BODY)
@@ -3846,8 +3855,8 @@ fn vault_row(
         )
         .child(
             gpui::div()
-                .px(px(10.0))
-                .py(px(5.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .border_1()
@@ -3867,8 +3876,8 @@ fn vault_row(
                     "recent-vault-remove-{}",
                     path.display()
                 )))
-                .px(px(6.0))
-                .py(px(5.0))
+                .px(px(theme::layout::space_6()))
+                .py(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
@@ -3908,8 +3917,8 @@ fn action_button(
         .id(id.into())
         .role(gpui::Role::Button)
         .aria_label(label)
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_raised)
         .border_1()
@@ -3976,7 +3985,7 @@ fn tab_width_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
 fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let settings = app.settings();
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_section(
             theme,
             "Editor",
@@ -4232,7 +4241,7 @@ fn links_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
             .collect(),
     );
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_section(
             theme,
             "Links",
@@ -4313,7 +4322,7 @@ fn writing_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
         |format: &str, fallback: &str| crate::writing::format_insert(now, format, fallback);
     let settings = app.settings();
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_section(
             theme,
             "Writing",
@@ -4325,7 +4334,7 @@ fn writing_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
                     "Word count goal",
                     "Default goal for every note, shown as progress in the status bar. Empty or 0 turns it off.",
                     gpui::div()
-                        .w(px(120.0))
+                        .w(px(theme::layout::WIDTH_120))
                         .child(app.word_goal_field())
                         .into_any_element(),
                 ),
@@ -4337,7 +4346,7 @@ fn writing_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
                         preview(&settings.date_format, crate::writing::DEFAULT_DATE_FORMAT)
                     ),
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.date_format_field())
                         .into_any_element(),
                 ),
@@ -4349,7 +4358,7 @@ fn writing_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
                         preview(&settings.time_format, crate::writing::DEFAULT_TIME_FORMAT)
                     ),
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.time_format_field())
                         .into_any_element(),
                 ),
@@ -4364,7 +4373,7 @@ fn writing_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
                         )
                     ),
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.datetime_format_field())
                         .into_any_element(),
                 ),
@@ -4411,7 +4420,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
             })
             .collect(),
     );
-    let mut col = stack::column().gap(px(0.0)).child(group_section(
+    let mut col = stack::column().gap(px(theme::layout::space_0())).child(group_section(
         theme,
         "Spellcheck",
         Some(Scope::Global),
@@ -4449,8 +4458,8 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
             theme,
             [
                 gpui::div()
-                    .px(px(16.0))
-                    .py(px(14.0))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_14()))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child("No ignored words yet. Right-click a misspelled word and choose Ignore to add one.")
@@ -4461,15 +4470,18 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
         // Bounded display; the full list still applies.
         const SHOWN: usize = 50;
         let hover = theme.element_hover;
-        let mut chips = gpui::div().flex().flex_wrap().gap(px(6.0));
+        let mut chips = gpui::div()
+            .flex()
+            .flex_wrap()
+            .gap(px(theme::layout::space_6()));
         for word in ignored.iter().take(SHOWN) {
             let remove = word.clone();
             chips = chips.child(
                 stack::row()
                     .items_center()
-                    .gap(px(6.0))
-                    .px(px(10.0))
-                    .py(px(4.0))
+                    .gap(px(theme::layout::space_6()))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_4()))
                     .rounded(px(theme::corner::radius(8.0)))
                     .bg(theme.surface_raised)
                     .border_1()
@@ -4499,8 +4511,8 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
         col = col.child(group_card(
             theme,
             [gpui::div()
-                .px(px(16.0))
-                .py(px(14.0))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_14()))
                 .child(chips)
                 .into_any_element()],
         ));
@@ -4554,7 +4566,7 @@ fn updates_tab(
     let show_changelog = settings.show_changelog;
 
     let mut column = stack::column()
-        .gap(px(6.0))
+        .gap(px(theme::layout::space_6()))
         .child(group_header(theme, "Updates", Some(Scope::Global), None))
         .child(info_row(
             theme,
@@ -4611,7 +4623,7 @@ fn updates_tab(
         "Release notes for the pending update, or the changelog bundled with this build.",
         stack::row()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(action_button(
                 theme,
                 "updates-toggle-whats-new",
@@ -4633,10 +4645,10 @@ fn updates_tab(
         } else {
             let panel = stack::column()
                 .id("updates-notes-panel")
-                .max_h(px(320.0))
+                .max_h(px(theme::layout::HEIGHT_320))
                 .overflow_y_scroll()
-                .p(px(12.0))
-                .rounded(px(10.0))
+                .p(px(theme::layout::space_12()))
+                .rounded(px(theme::layout::RADIUS_10))
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -4698,7 +4710,7 @@ fn updates_tab(
                 "Custom update URL",
                 &hint,
                 gpui::div()
-                    .w(px(340.0))
+                    .w(px(theme::layout::WIDTH_340))
                     .child(app.update_custom_url_field())
                     .into_any_element(),
             ))
@@ -4708,7 +4720,7 @@ fn updates_tab(
                 "Serve the same static manifest format as update.json (docs/release.md). Test fetches and parses it without installing anything. Reset returns to GitHub and clears the custom URL.",
                 stack::row()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(action_button(
                         theme,
                         "updates-test-connection",
@@ -4778,7 +4790,7 @@ fn about_tab(
     let update_status = app.update_status_text();
     let show_changelog = app.settings().show_changelog;
     let mut column = stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_header(theme, t("about.app"), None, None))
         .child(group_card(theme, [
         info_row(
@@ -4898,7 +4910,7 @@ fn about_tab(
             "Open the log folder, or copy a summary to paste into a bug report. No note names or contents.",
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(action_button(
                     theme,
                     "about-open-log-folder",
@@ -4928,11 +4940,11 @@ fn about_tab(
             "Per-vault state: tabs, bookmarks, files & links behaviour, plugin decisions. Travels with the vault folder.",
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     gpui::div()
-                        .px(px(10.0))
-                        .py(px(6.0))
+                        .px(px(theme::layout::space_10()))
+                        .py(px(theme::layout::space_6()))
                         .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface_raised)
                         .border_1()
@@ -4971,11 +4983,11 @@ fn changelog_section(
     // releases), same renderer + sanitiser as What's new.
     stack::column()
         .id("changelog-panel")
-        .max_h(px(420.0))
+        .max_h(px(theme::layout::HEIGHT_420))
         .overflow_y_scroll()
-        .py(px(8.0))
-        .px(px(14.0))
-        .rounded(px(10.0))
+        .py(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_14()))
+        .rounded(px(theme::layout::RADIUS_10))
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
@@ -5043,7 +5055,7 @@ fn data_safety_section(app: &NotesApp, theme: &Theme) -> AnyElement {
         ));
     }
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_header(
             theme,
             i18n::t(app.settings().locale, "about.data_safety"),
@@ -5074,22 +5086,26 @@ pub(crate) fn group_header(
 ) -> AnyElement {
     let mut col = stack::column()
         .w_full()
-        .gap(px(4.0))
-        .pt(px(28.0))
-        .pb(px(10.0));
-    let mut title_row = stack::row().w_full().items_center().gap(px(8.0)).child(
-        gpui::div()
-            .text_size(crate::ui_tokens::TEXT_HEADLINE)
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(theme.text)
-            .child(title.to_string()),
-    );
+        .gap(px(theme::layout::space_4()))
+        .pt(px(theme::layout::space_28()))
+        .pb(px(theme::layout::space_10()));
+    let mut title_row = stack::row()
+        .w_full()
+        .items_center()
+        .gap(px(theme::layout::space_8()))
+        .child(
+            gpui::div()
+                .text_size(crate::ui_tokens::TEXT_HEADLINE)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(title.to_string()),
+        );
     if let Some(scope) = scope {
         title_row = title_row.child(
             gpui::div()
-                .px(px(7.0))
-                .py(px(2.0))
-                .rounded(px(999.0))
+                .px(px(theme::layout::space_7()))
+                .py(px(theme::layout::space_2()))
+                .rounded(px(theme::layout::RADIUS_PILL))
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -5127,8 +5143,8 @@ impl Scope {
 pub(crate) fn group_card(theme: &Theme, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     let mut card = stack::column()
         .w_full()
-        .gap(px(0.0))
-        .rounded(px(12.0))
+        .gap(px(theme::layout::space_0()))
+        .rounded(px(theme::layout::RADIUS_12))
         .bg(theme.surface_card)
         .border_1()
         .border_color(theme.border_faint)
@@ -5137,8 +5153,8 @@ pub(crate) fn group_card(theme: &Theme, rows: impl IntoIterator<Item = AnyElemen
         if index > 0 {
             card = card.child(
                 gpui::div()
-                    .ml(px(16.0))
-                    .h(px(1.0))
+                    .ml(px(theme::layout::space_16()))
+                    .h(px(theme::layout::HEIGHT_1))
                     .bg(theme.border_faint)
                     .flex_none(),
             );
@@ -5158,7 +5174,7 @@ pub(crate) fn group_section(
 ) -> AnyElement {
     stack::column()
         .w_full()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_header(theme, title, scope, description))
         .child(group_card(theme, rows))
         .into_any_element()
@@ -5169,8 +5185,8 @@ pub(crate) fn group_section(
 pub(crate) fn group_footnote(theme: &Theme, text: &str) -> AnyElement {
     gpui::div()
         .w_full()
-        .px(px(16.0))
-        .pt(px(8.0))
+        .px(px(theme::layout::space_16()))
+        .pt(px(theme::layout::space_8()))
         .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_muted)
         .child(text.to_string())
@@ -5195,11 +5211,11 @@ pub(crate) fn disclosure_row(
         .relative()
         .id(id)
         .w_full()
-        .min_h(px(52.0))
+        .min_h(px(theme::layout::HEIGHT_52))
         .items_center()
-        .gap(px(12.0))
-        .px(px(16.0))
-        .py(px(12.0))
+        .gap(px(theme::layout::space_12()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_12()))
         .when(highlighted, |row| row.bg(theme.selection))
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
@@ -5210,7 +5226,7 @@ pub(crate) fn disclosure_row(
                 .flex_1()
                 .min_w_0()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(theme::layout::space_10()))
                 .child(row_icon_tile(theme, title))
                 .child(
                     gpui::div()
@@ -5249,9 +5265,9 @@ pub(crate) fn group_actions_row(
         .w_full()
         .items_center()
         .flex_wrap()
-        .gap(px(8.0))
-        .px(px(16.0))
-        .py(px(12.0));
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_12()));
     for child in children {
         row = row.child(child);
     }
@@ -5263,8 +5279,8 @@ pub(crate) fn group_actions_row(
 pub(crate) fn group_text_row(theme: &Theme, text: impl Into<SharedString>) -> AnyElement {
     gpui::div()
         .w_full()
-        .px(px(16.0))
-        .py(px(12.0))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_12()))
         .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_muted)
         .child(text.into())
@@ -5275,10 +5291,10 @@ pub(crate) fn group_text_row(theme: &Theme, text: impl Into<SharedString>) -> An
 /// in, instead of a row of separate chips.
 pub(crate) fn segmented(theme: &Theme, segments: Vec<AnyElement>) -> AnyElement {
     let mut track = stack::row()
-        .gap(px(2.0))
+        .gap(px(theme::layout::space_2()))
         .flex_wrap()
-        .p(px(3.0))
-        .rounded(px(10.0))
+        .p(px(theme::layout::space_3()))
+        .rounded(px(theme::layout::RADIUS_10))
         .bg(theme.surface)
         .border_1()
         .border_color(theme.border_faint);
@@ -5308,9 +5324,9 @@ pub(crate) fn segment(
         .id(id.into())
         .role(gpui::Role::Button)
         .aria_label(label.clone())
-        .px(px(12.0))
-        .py(px(5.0))
-        .rounded(px(7.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_5()))
+        .rounded(px(theme::layout::RADIUS_7))
         .bg(bg)
         .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
         .font_weight(if active {
@@ -5395,9 +5411,10 @@ fn row_anchor(title: &str) -> AnyElement {
             if ANCHOR_PENDING.with(|cell| cell.get()) {
                 ANCHOR_SCROLL.with(|cell| {
                     if let Some(handle) = cell.borrow().as_ref() {
-                        let target =
-                            handle.offset().y - (bounds.top() - handle.bounds().top() - px(72.0));
-                        let clamped = target.clamp(-handle.max_offset().y, px(0.0));
+                        let target = handle.offset().y
+                            - (bounds.top() - handle.bounds().top() - px(theme::layout::LENGTH_72));
+                        let clamped =
+                            target.clamp(-handle.max_offset().y, px(theme::layout::LENGTH_0));
                         handle.set_offset(gpui::point(handle.offset().x, clamped));
                     }
                 });
@@ -5422,9 +5439,9 @@ pub(crate) fn help_icon(theme: &Theme, id: String, description: &str) -> AnyElem
     gpui::div()
         .id(SharedString::from(format!("setting-help-{id}")))
         .flex_none()
-        .w(px(18.0))
-        .h(px(18.0))
-        .rounded(px(999.0))
+        .w(px(theme::layout::WIDTH_18))
+        .h(px(theme::layout::HEIGHT_18))
+        .rounded(px(theme::layout::RADIUS_PILL))
         .border_1()
         .border_color(theme.border_faint)
         .text_size(crate::ui_tokens::TEXT_CAPTION)
@@ -5665,8 +5682,8 @@ fn row_icon(title: &str) -> &'static [u8] {
 fn row_icon_tile(theme: &Theme, title: &str) -> AnyElement {
     gpui::div()
         .flex_none()
-        .w(px(30.0))
-        .h(px(30.0))
+        .w(px(theme::layout::WIDTH_30))
+        .h(px(theme::layout::HEIGHT_30))
         .rounded(px(theme::corner::radius(9.0)))
         .bg(theme.surface_raised)
         .border_1()
@@ -5695,20 +5712,20 @@ pub(crate) fn setting_row(
     stack::row()
         .relative()
         .w_full()
-        .min_h(px(52.0))
+        .min_h(px(theme::layout::HEIGHT_52))
         .items_center()
         .flex_wrap()
-        .gap(px(24.0))
-        .px(px(16.0))
-        .py(px(12.0))
+        .gap(px(theme::layout::space_24()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_12()))
         .when(highlighted, |row| row.bg(theme.selection))
         .child(row_anchor(title))
         .child(
             stack::row()
                 .flex_1()
-                .min_w(px(220.0))
+                .min_w(px(theme::layout::WIDTH_220))
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(theme::layout::space_10()))
                 .child(row_icon_tile(theme, title))
                 .child(
                     gpui::div()
@@ -5729,8 +5746,8 @@ fn info_row(theme: &Theme, title: &str, description: &str, value: &str) -> AnyEl
         title,
         description,
         gpui::div()
-            .px(px(10.0))
-            .py(px(6.0))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_6()))
             .rounded(px(theme::corner::radius(8.0)))
             .bg(theme.surface_raised)
             .border_1()
@@ -5750,7 +5767,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
 
     let template_count = app.template_list().len();
     let mut col = stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_section(
             theme,
             "Templates",
@@ -5762,7 +5779,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                     "Templates folder",
                     "Folder holding template notes, relative to the vault root. Insert one from the ribbon or the editor menu.",
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.templates_field())
                         .into_any_element(),
                 ),
@@ -5839,7 +5856,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                         "Where these notes live, relative to the vault root. Empty is the root."
                     },
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.periodic_field(period, PeriodField::Folder))
                         .into_any_element(),
                 ),
@@ -5851,7 +5868,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                         period.default_format()
                     ),
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.periodic_field(period, PeriodField::Format))
                         .into_any_element(),
                 ),
@@ -5860,7 +5877,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                     "Template",
                     "Template for new notes of this period. (none) starts from a plain heading.",
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.periodic_template_combobox(period))
                         .into_any_element(),
                 ),
@@ -5902,7 +5919,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     let settings = app.plugin_settings();
     let entries = app.plugin_entries();
     let busy = app.plugin_registry_busy();
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
 
     col = col
         .child(group_section(
@@ -5955,7 +5972,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                     cx.listener(|this, _, _, cx| this.refresh_plugin_registry(cx)),
                 ),
                 gpui::div()
-                    .w(px(260.0))
+                    .w(px(theme::layout::WIDTH_260))
                     .child(app.plugin_search_field())
                     .into_any_element(),
             ],
@@ -5975,7 +5992,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             "Registry index URL",
             "A JSON index of plugins. MindVault ships no default registry yet; point this at one you trust.",
             gpui::div()
-                .w(px(300.0))
+                .w(px(theme::layout::WIDTH_300))
                 .child(app.plugin_registry_url_field())
                 .into_any_element(),
         ));
@@ -6024,8 +6041,8 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             stack::column()
                 .w_full()
-                .gap(px(8.0))
-                .pt(px(8.0))
+                .gap(px(theme::layout::space_8()))
+                .pt(px(theme::layout::space_8()))
                 .children(registry_cards),
         );
     }
@@ -6072,7 +6089,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                     theme,
                     [
                         gpui::div()
-                            .w(px(380.0))
+                            .w(px(theme::layout::WIDTH_380))
                             .child(app.plugin_install_url_field())
                             .into_any_element(),
                         action_button_tip(
@@ -6102,12 +6119,15 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         )]));
     } else {
         col = col.child(
-            stack::column().w_full().gap(px(8.0)).children(
-                entries
-                    .iter()
-                    .map(|entry| plugin_card(app, theme, entry, cx))
-                    .collect::<Vec<_>>(),
-            ),
+            stack::column()
+                .w_full()
+                .gap(px(theme::layout::space_8()))
+                .children(
+                    entries
+                        .iter()
+                        .map(|entry| plugin_card(app, theme, entry, cx))
+                        .collect::<Vec<_>>(),
+                ),
         );
     }
 
@@ -6146,8 +6166,8 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         secret_rows.push(
             gpui::div()
                 .w_full()
-                .px(px(16.0))
-                .py(px(12.0))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_12()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(status_color)
                 .child(status_text)
@@ -6199,8 +6219,8 @@ fn action_button_tip(
         .id(id.into())
         .role(gpui::Role::Button)
         .aria_label(label)
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_raised)
         .border_1()
@@ -6228,13 +6248,16 @@ fn capability_chips(
 ) -> AnyElement {
     if permissions.is_empty() {
         return gpui::div()
-            .py(px(2.0))
+            .py(px(theme::layout::space_2()))
             .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_faint)
             .child("Declares no permissions.")
             .into_any_element();
     }
-    let mut row = stack::row().gap(px(6.0)).py(px(3.0)).flex_wrap();
+    let mut row = stack::row()
+        .gap(px(theme::layout::space_6()))
+        .py(px(theme::layout::space_3()))
+        .flex_wrap();
     for permission in permissions {
         let is_granted = enabled && granted.contains(permission);
         let tip = permission.description();
@@ -6245,8 +6268,8 @@ fn capability_chips(
                     permission.as_str(),
                     if is_granted { "granted" } else { "off" }
                 )))
-                .px(px(8.0))
-                .py(px(3.0))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_3()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(if is_granted {
                     theme.accent
@@ -6293,10 +6316,10 @@ fn registry_card(
     let author = entry.author.clone().unwrap_or_default();
     let mut card = stack::column()
         .w_full()
-        .gap(px(2.0))
-        .py(px(12.0))
-        .px(px(16.0))
-        .rounded(px(12.0))
+        .gap(px(theme::layout::space_2()))
+        .py(px(theme::layout::space_12()))
+        .px(px(theme::layout::space_16()))
+        .rounded(px(theme::layout::RADIUS_12))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_card)
@@ -6304,12 +6327,12 @@ fn registry_card(
             stack::row()
                 .w_full()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(theme::layout::space_10()))
                 .child(
                     stack::column()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(2.0))
+                        .gap(px(theme::layout::space_2()))
                         .child(
                             gpui::div()
                                 .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -6335,8 +6358,8 @@ fn registry_card(
                 )
                 .child(if installed_version.is_some() && !update {
                     gpui::div()
-                        .px(px(8.0))
-                        .py(px(4.0))
+                        .px(px(theme::layout::space_8()))
+                        .py(px(theme::layout::space_4()))
                         .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface_raised)
                         .border_1()
@@ -6367,7 +6390,7 @@ fn registry_card(
     if !entry.description.is_empty() {
         card = card.child(
             gpui::div()
-                .py(px(2.0))
+                .py(px(theme::layout::space_2()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(entry.description.clone()),
@@ -6417,10 +6440,10 @@ fn plugin_card(
 
     let mut card = stack::column()
         .w_full()
-        .gap(px(2.0))
-        .py(px(12.0))
-        .px(px(16.0))
-        .rounded(px(12.0))
+        .gap(px(theme::layout::space_2()))
+        .py(px(theme::layout::space_12()))
+        .px(px(theme::layout::space_16()))
+        .rounded(px(theme::layout::RADIUS_12))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_card);
@@ -6429,12 +6452,12 @@ fn plugin_card(
     let mut header = stack::row()
         .w_full()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .child(
             stack::column()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.0))
+                .gap(px(theme::layout::space_2()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -6459,8 +6482,8 @@ fn plugin_card(
         )
         .child(
             gpui::div()
-                .px(px(8.0))
-                .py(px(4.0))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .border_1()
@@ -6483,7 +6506,7 @@ fn plugin_card(
     if !description.is_empty() {
         card = card.child(
             gpui::div()
-                .py(px(2.0))
+                .py(px(theme::layout::space_2()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(description),
@@ -6496,7 +6519,7 @@ fn plugin_card(
     {
         card = card.child(
             gpui::div()
-                .py(px(2.0))
+                .py(px(theme::layout::space_2()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.warning)
                 .child(
@@ -6523,7 +6546,7 @@ fn plugin_card(
             .map(|entry| entry.version);
         card = card.child(
             gpui::div()
-                .py(px(2.0))
+                .py(px(theme::layout::space_2()))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(match &update_available {
@@ -6542,8 +6565,8 @@ fn plugin_card(
         let update_id = plugin_id.clone();
         let uninstall_id = plugin_id.clone();
         let mut actions = stack::row()
-            .gap(px(8.0))
-            .py(px(4.0))
+            .gap(px(theme::layout::space_8()))
+            .py(px(theme::layout::space_4()))
             .flex_wrap()
             .child(action_button_tip(
                 theme,
@@ -6596,7 +6619,10 @@ fn plugin_card(
                     )
                 }
                 SettingKind::Text => match app.plugin_setting_field(&def.plugin_id, &def.key) {
-                    Some(field) => gpui::div().w(px(220.0)).child(field).into_any_element(),
+                    Some(field) => gpui::div()
+                        .w(px(theme::layout::WIDTH_220))
+                        .child(field)
+                        .into_any_element(),
                     None => gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_faint)
@@ -6620,7 +6646,7 @@ fn plugin_card(
         if manifest.permissions.is_empty() {
             card = card.child(
                 gpui::div()
-                    .py(px(2.0))
+                    .py(px(theme::layout::space_2()))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child("Declares no permissions."),
@@ -6650,7 +6676,7 @@ fn plugin_card(
         } else {
             card = card.child(
                 gpui::div()
-                    .py(px(2.0))
+                    .py(px(theme::layout::space_2()))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(
@@ -6681,7 +6707,7 @@ fn plugin_card(
         if !registered.is_empty() {
             card = card.child(
                 gpui::div()
-                    .py(px(2.0))
+                    .py(px(theme::layout::space_2()))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child(registered.join("  ·  ")),
@@ -6692,9 +6718,9 @@ fn plugin_card(
     // Recent log lines (console.* and host errors).
     if !entry.log.is_empty() {
         let mut log = stack::column()
-            .gap(px(1.0))
-            .py(px(4.0))
-            .px(px(8.0))
+            .gap(px(theme::layout::space_1()))
+            .py(px(theme::layout::space_4()))
+            .px(px(theme::layout::space_8()))
             .rounded(px(theme::corner::radius(8.0)))
             .bg(theme.surface_raised);
         for line in entry.log.iter().rev().take(6).rev() {
@@ -6723,7 +6749,7 @@ fn plugin_card(
 fn files_links_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let settings = app.settings();
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_section(
             theme,
             "New files",
@@ -6770,7 +6796,7 @@ fn files_links_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
                     "New notes folder",
                     "Folder for the \u{201c}specified folder\u{201d} choice above, relative to the vault root. Created on first use.",
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.new_notes_folder_field())
                         .into_any_element(),
                 ),
@@ -6779,7 +6805,7 @@ fn files_links_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
                     "Attachments folder",
                     "Where pasted and dropped images are stored, relative to the vault root. Empty means the vault root.",
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.attachments_field())
                         .into_any_element(),
                 ),
@@ -6788,7 +6814,7 @@ fn files_links_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
                     "Drawings folder",
                     "Where new drawings (.excalidraw.md files) are created, relative to the vault root. Empty means the vault root.",
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.drawings_field())
                         .into_any_element(),
                 ),
@@ -6866,7 +6892,7 @@ fn files_links_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
                     "Excluded files",
                     "Comma-separated patterns, e.g. \u{201c}archive, *.tmp, drafts/**\u{201d}. Matches are hidden and left out of search.",
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(app.excluded_field())
                         .into_any_element(),
                 ),
@@ -6926,7 +6952,7 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
     let settings = app.settings();
     let threshold = settings.canvas_zoom_threshold;
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_section(
             theme,
             "Canvas",
@@ -6937,7 +6963,7 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 "Default location for new canvas files",
                 "Folder where new canvases are created, relative to the vault root. Empty means the vault root.",
                 gpui::div()
-                    .w(px(220.0))
+                    .w(px(theme::layout::WIDTH_220))
                     .child(app.canvas_folder_field())
                     .into_any_element(),
             )],
@@ -6981,7 +7007,7 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                     "Below this zoom, note cards show only their name. 0% never hides content.",
                     stack::row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(theme::layout::space_6()))
                         .child(small_button(
                             theme,
                             SharedString::from("canvas-threshold-down"),
@@ -6993,7 +7019,7 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                         ))
                         .child(
                             gpui::div()
-                                .min_w(px(48.0))
+                                .min_w(px(theme::layout::WIDTH_48))
                                 .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text)
                                 .child(format!("{threshold}%")),
@@ -7049,7 +7075,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
     // settings page.
     let order = crate::builtin_plugins::sanitize_order(&app.settings().plugin_order);
     let col = stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_header(
             theme,
             "Core plugins",
@@ -7065,9 +7091,9 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 [gpui::div()
                     .id("core-plugin-order-reset")
                     .flex_none()
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .rounded(px(8.0))
+                    .px(px(theme::layout::space_12()))
+                    .py(px(theme::layout::space_6()))
+                    .rounded(px(theme::layout::RADIUS_8))
                     .bg(theme.surface_raised)
                     .border_1()
                     .border_color(theme.border_faint)
@@ -7089,7 +7115,9 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
         let enabled = app.core_plugin_enabled(plugin.id);
         let id = plugin.id;
         let movable_at = order.iter().position(|kept| kept == id);
-        let mut controls = stack::row().items_center().gap(px(4.0));
+        let mut controls = stack::row()
+            .items_center()
+            .gap(px(theme::layout::space_4()));
         if let Some(at) = movable_at {
             for (delta, glyph, label) in [
                 (-1_isize, glyph::ChevronUp, "Move up"),
@@ -7105,8 +7133,8 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                         .flex()
                         .items_center()
                         .justify_center()
-                        .size(px(24.0))
-                        .rounded(px(6.0))
+                        .size(px(theme::layout::SIZE_24))
+                        .rounded(px(theme::layout::RADIUS_6))
                         .opacity(if disabled { 0.3 } else { 1.0 })
                         .hover(|s| s.bg(theme.element_hover))
                         .cursor_pointer()
@@ -7128,8 +7156,8 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(28.0))
-                .rounded(px(8.0))
+                .size(px(theme::layout::SIZE_28))
+                .rounded(px(theme::layout::RADIUS_8))
                 .hover(|s| s.bg(theme.element_hover))
                 .cursor_pointer()
                 .tooltip(move |window, cx| {
@@ -7147,9 +7175,9 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
         if plugin.essential {
             controls = controls.child(
                 gpui::div()
-                    .px(px(8.0))
-                    .py(px(3.0))
-                    .rounded(px(6.0))
+                    .px(px(theme::layout::space_8()))
+                    .py(px(theme::layout::space_3()))
+                    .rounded(px(theme::layout::RADIUS_6))
                     .bg(theme.surface_raised)
                     .text_size(crate::ui_tokens::TEXT_CAPTION)
                     .text_color(theme.text_muted)
@@ -7171,7 +7199,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(24.0))
+                .size(px(theme::layout::SIZE_24))
                 .cursor_pointer()
                 .tooltip(move |window, cx| {
                     ui::tooltip::Tooltip::text("Drag to reorder", window, cx)
@@ -7185,14 +7213,16 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .handle(id, grip)
                 .into_any_element()
         } else {
-            gpui::div().w(px(24.0)).into_any_element()
+            gpui::div()
+                .w(px(theme::layout::WIDTH_24))
+                .into_any_element()
         };
         let row = stack::row()
             .w_full()
             .items_start()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .py(px(12.0))
+            .gap(px(theme::layout::space_12()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_12()))
             // Movable rows sit in one drag region, so they carry
             // their own separator; essential/module rows get the
             // group card's inset hairlines instead.
@@ -7212,8 +7242,8 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             .child(
                 stack::column()
                     .flex_1()
-                    .min_w(px(220.0))
-                    .gap(px(3.0))
+                    .min_w(px(theme::layout::WIDTH_220))
+                    .gap(px(theme::layout::space_3()))
                     .child(
                         gpui::div()
                             .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -7286,13 +7316,13 @@ fn core_plugin_page(
     let enabled = app.core_plugin_enabled(id);
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut col = stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(
             gpui::div()
                 .id("core-plugin-back")
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .cursor_pointer()
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
@@ -7317,9 +7347,9 @@ fn core_plugin_page(
             "Enabled",
             "Always on, so Settings, Help and the vault switcher can never lock you out.",
             gpui::div()
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded(px(6.0))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_3()))
+                .rounded(px(theme::layout::RADIUS_6))
                 .bg(theme.surface_raised)
                 .text_size(crate::ui_tokens::TEXT_CAPTION)
                 .text_color(theme.text_muted)
@@ -7398,7 +7428,7 @@ fn core_plugin_page(
                 "Drawings folder",
                 "Folder inside the vault where new drawings (Excalidraw-compatible .excalidraw.md files) are created, relative to the vault root. Leave empty to create them at the vault root.",
                 gpui::div()
-                    .w(px(220.0))
+                    .w(px(theme::layout::WIDTH_220))
                     .child(app.drawings_field())
                     .into_any_element(),
             )]));
@@ -7415,9 +7445,9 @@ fn core_plugin_page(
                     "Rebind the palette and every other command.",
                     gpui::div()
                         .id("core-plugin-command-palette-tab")
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded(px(8.0))
+                        .px(px(theme::layout::space_12()))
+                        .py(px(theme::layout::space_6()))
+                        .rounded(px(theme::layout::RADIUS_8))
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(theme.border_faint)

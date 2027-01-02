@@ -157,7 +157,7 @@ pub fn thumb(
     offset: Pixels,
     min: Pixels,
 ) -> Option<Range<Pixels>> {
-    if viewport <= px(0.0) || max_offset <= px(0.0) {
+    if viewport <= px(theme::layout::LENGTH_0) || max_offset <= px(theme::layout::LENGTH_0) {
         return None;
     }
     let content = viewport + max_offset;
@@ -166,7 +166,7 @@ pub fn thumb(
         return None;
     }
     // Negative going down, and never past either end — a wheel can overshoot.
-    let travelled = offset.clamp(-max_offset, px(0.0)).abs();
+    let travelled = offset.clamp(-max_offset, px(theme::layout::LENGTH_0)).abs();
     let start = (travelled / max_offset) * (viewport - size);
     Some(start..start + size)
 }
@@ -191,8 +191,8 @@ pub(crate) fn thumb_in_track(
 /// scrollable range so a drag past either end simply stops.
 pub fn offset_for_thumb(top: Pixels, viewport: Pixels, max_offset: Pixels, size: Pixels) -> Pixels {
     let travel = viewport - size;
-    if travel <= px(0.0) || max_offset <= px(0.0) {
-        return px(0.0);
+    if travel <= px(theme::layout::LENGTH_0) || max_offset <= px(theme::layout::LENGTH_0) {
+        return px(theme::layout::LENGTH_0);
     }
     -(max_offset * (top / travel).clamp(0.0, 1.0))
 }
@@ -266,7 +266,9 @@ impl ScrollbarState {
 
         let settle = canvas(
             move |bounds, window, _| {
-                if (bounds.size.height + 2. * BAR_INSET + end_inset - viewport).abs() > px(0.5) {
+                if (bounds.size.height + 2. * BAR_INSET + end_inset - viewport).abs()
+                    > px(theme::layout::LENGTH_0_5)
+                {
                     window.request_animation_frame();
                 }
             },
@@ -331,7 +333,7 @@ impl ScrollbarState {
         // again later and it would answer "wherever the pointer is now",
         // which is a thumb that never moves.
         let grab = self.grab.get().unwrap_or_else(|| {
-            let grab = (pointer - range.start).clamp(px(0.0), size);
+            let grab = (pointer - range.start).clamp(px(theme::layout::LENGTH_0), size);
             self.grab.set(Some(grab));
             grab
         });
@@ -537,7 +539,9 @@ pub(super) fn transient_placed(
     // fade restarts under a fresh animation id. The half-pixel slack keeps a
     // sub-pixel layout jitter from re-showing a settled bar.
     let mut cell = state.cell.get();
-    if (handle.offset().y - cell.0).abs() > px(0.5) || (max_offset - cell.1).abs() > px(0.5) {
+    if (handle.offset().y - cell.0).abs() > px(theme::layout::LENGTH_0_5)
+        || (max_offset - cell.1).abs() > px(theme::layout::LENGTH_0_5)
+    {
         cell.0 = handle.offset().y;
         cell.1 = max_offset;
         cell.2 += 1;

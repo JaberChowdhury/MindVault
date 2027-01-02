@@ -231,7 +231,9 @@ fn horizontal(
     };
     let size = range.end - range.start;
     let mut held = state.get();
-    if (held.offset - handle.offset().x).abs() > px(0.5) || (held.max - max).abs() > px(0.5) {
+    if (held.offset - handle.offset().x).abs() > px(theme::layout::LENGTH_0_5)
+        || (held.max - max).abs() > px(theme::layout::LENGTH_0_5)
+    {
         held.offset = handle.offset().x;
         held.max = max;
         held.generation += 1;

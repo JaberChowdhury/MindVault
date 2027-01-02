@@ -324,8 +324,8 @@ impl Menubar {
 /// One title on the strip. Lit while its own menu is down.
 pub fn menubar_title(theme: &Theme, label: impl Into<SharedString>, open: bool) -> gpui::Div {
     let title = div()
-        .px(px(8.0))
-        .py(px(3.0))
+        .px(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_3()))
         .rounded(px(Theme::control_radius()))
         .text_style(TextStyle::Body)
         .cursor_pointer()
@@ -344,7 +344,11 @@ pub fn menubar_title(theme: &Theme, label: impl Into<SharedString>, open: bool) 
 
 /// The strip the titles sit on.
 pub fn menubar() -> gpui::Div {
-    div().flex().flex_row().items_center().gap(px(2.0))
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme::layout::space_2()))
 }
 
 impl Focusable for Menubar {

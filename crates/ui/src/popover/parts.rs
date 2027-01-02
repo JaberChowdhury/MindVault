@@ -19,7 +19,7 @@ pub fn menu_row(theme: &Theme, active: bool, fade: Option<Fade>) -> gpui::Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .px(px(MENU_ROW_INSET))
         .py(px(MENU_ROW_PAD_Y))
         // Concentric with the card it sits in rather than a radius of its own:
@@ -61,9 +61,9 @@ pub fn menu_row(theme: &Theme, active: bool, fade: Option<Fade>) -> gpui::Div {
 pub fn menu_heading(theme: &Theme, label: impl Into<SharedString>) -> gpui::Div {
     let label = label.into();
     div()
-        .px(px(8.0))
-        .pb(px(4.0))
-        .pt(px(6.0))
+        .px(px(theme::layout::space_8()))
+        .pb(px(theme::layout::space_4()))
+        .pt(px(theme::layout::space_6()))
         .text_style(TextStyle::Caption2)
         .text_color(theme.text_muted.opacity(0.6))
         .child(tracked_upper(&label))
@@ -72,8 +72,8 @@ pub fn menu_heading(theme: &Theme, label: impl Into<SharedString>) -> gpui::Div 
 /// A line of plain text in a menu — see [`crate::menu::Item::Note`].
 pub fn menu_note(theme: &Theme, text: impl Into<SharedString>) -> gpui::Div {
     div()
-        .px(px(8.0))
-        .py(px(2.0))
+        .px(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_2()))
         .text_style(TextStyle::Caption)
         .text_color(theme.text_muted)
         .child(text.into())
@@ -100,9 +100,9 @@ pub fn divider(theme: &Theme) -> gpui::Div {
     // Full-bleed: negative margins cancel the card's p-1 inset so the hairline
     // runs border to border (user request).
     div()
-        .h(px(1.0))
-        .mx(px(-4.0))
-        .my(px(4.0))
+        .h(px(theme::layout::HEIGHT_1))
+        .mx(px(-theme::layout::space_4()))
+        .my(px(theme::layout::space_4()))
         .bg(theme.border_faint)
 }
 
@@ -122,14 +122,14 @@ pub fn band() -> gpui::Hsla {
 /// "esc").
 pub fn key_cap(_theme: &Theme) -> gpui::Div {
     div()
-        .h(px(22.0))
-        .px(px(5.0))
+        .h(px(theme::layout::HEIGHT_22))
+        .px(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(5.0)))
         .flex()
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(4.0))
+        .gap(px(theme::layout::space_4()))
         .bg(ink(0.05))
 }
 
@@ -152,7 +152,7 @@ pub fn key_hint_text(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(5.0))
+        .gap(px(theme::layout::space_5()))
         .child(
             key_cap(theme)
                 .text_style(TextStyle::Subheadline)
@@ -167,8 +167,8 @@ pub fn key_hint_text(
 pub fn kbd_hint(theme: &Theme, label: impl Into<SharedString>) -> gpui::Div {
     div()
         .flex_none()
-        .px(px(5.0))
-        .py(px(1.0))
+        .px(px(theme::layout::space_5()))
+        .py(px(theme::layout::space_1()))
         .rounded(px(theme::corner::radius(5.0)))
         .bg(ink(0.05))
         .text_style(TextStyle::Caption)
@@ -188,7 +188,7 @@ pub fn search_line(theme: &Theme, input: AnyElement) -> gpui::Div {
     stack::row()
         .mx(px(-MENU_PAD))
         .px(px(MENU_PAD + MENU_ROW_INSET))
-        .py(px(7.0))
+        .py(px(theme::layout::space_7()))
         .mb(px(MENU_PAD))
         .border_b_1()
         .border_color(theme.border_faint)
@@ -209,8 +209,8 @@ pub fn search_line(theme: &Theme, input: AnyElement) -> gpui::Div {
 /// border-white/[0.1] bg-popover/95 p-5 shadow-2xl` — popover tone ≈ #101010.
 pub fn dialog_card(theme: &Theme) -> gpui::Div {
     div()
-        .w(px(360.0))
-        .p(px(20.0))
+        .w(px(theme::layout::WIDTH_360))
+        .p(px(theme::layout::space_20()))
         .rounded(px(theme::corner::radius(DIALOG_RADIUS)))
         .bg(theme.surface_dialog)
         .border_1()
@@ -234,7 +234,7 @@ pub fn dialog(
 ) -> gpui::Div {
     dialog_card(theme)
         .min_h_0()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .child(div().flex_none().child(title))
         .child(
             crate::scroll::scrolls(
@@ -258,7 +258,7 @@ pub fn dialog_title(theme: &Theme, title: impl Into<SharedString>) -> gpui::Div 
 pub fn dialog_body(theme: &Theme, copy: impl Into<SharedString>) -> gpui::Div {
     div()
         .text_style(TextStyle::Body)
-        .line_height(px(19.0))
+        .line_height(px(theme::layout::TEXT_19))
         .text_color(theme.text_muted)
         .child(copy.into())
 }
@@ -278,12 +278,12 @@ pub fn redacted_rows(
     div()
         .flex()
         .flex_col()
-        .gap(px(6.0))
-        .py(px(4.0))
+        .gap(px(theme::layout::space_6()))
+        .py(px(theme::layout::space_4()))
         .children((0..count).map(move |i| {
             let phase = motion::staggered_phase(delta, i, 0.08);
             div()
-                .h(px(28.0))
+                .h(px(theme::layout::HEIGHT_28))
                 .rounded(px(Theme::control_radius()))
                 .bg(wash)
                 .opacity(0.35 + 0.4 * motion::pulse_wave(phase))

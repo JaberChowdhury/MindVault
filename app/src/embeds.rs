@@ -548,11 +548,11 @@ fn note_element(
     div()
         .flex()
         .flex_col()
-        .gap(px(6.0))
-        .border_l(px(2.0))
+        .gap(px(theme::layout::space_6()))
+        .border_l(px(theme::layout::BORDER_2))
         .border_color(theme.accent)
-        .pl(px(12.0))
-        .py(px(4.0))
+        .pl(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_4()))
         .child(header(host, target, block, theme, label))
         .child(body)
         .children((truncated || blocks_cut).then(|| {
@@ -589,7 +589,7 @@ fn header(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .cursor(CursorStyle::PointingHand)
         .text_size(crate::ui_tokens::TEXT_SMALL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -648,7 +648,7 @@ fn attachment_element(
             return div()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(px(theme::layout::space_4()))
                 .child(
                     div()
                         .id(gpui::ElementId::Name(
@@ -743,7 +743,7 @@ fn attachment_element(
     div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(theme::layout::space_4()))
         .child(
             div()
                 .id(gpui::ElementId::Name(
@@ -848,14 +848,14 @@ fn placeholder(
         ))
         .flex()
         .flex_col()
-        .gap(px(2.0))
+        .gap(px(theme::layout::space_2()))
         .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_dashed()
         .border_color(theme.border_strong)
         .bg(theme.surface_card)
-        .px(px(12.0))
-        .py(px(10.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_10()))
         .cursor(CursorStyle::PointingHand)
         .hover(|el| el.bg(theme.element_hover))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1031,9 +1031,9 @@ fn note_preview(
             window,
             cx,
         )
-        .max_h(px(360.0))
-        .px(px(14.0))
-        .py(px(10.0))
+        .max_h(px(theme::layout::HEIGHT_360))
+        .px(px(theme::layout::space_14()))
+        .py(px(theme::layout::space_10()))
         .child(body)
         .into_any_element(),
         truncation,
@@ -1055,8 +1055,8 @@ fn preview_message(
         target,
         title,
         div()
-            .px(px(14.0))
-            .py(px(10.0))
+            .px(px(theme::layout::space_14()))
+            .py(px(theme::layout::space_10()))
             .text_color(theme.text_muted)
             .child(message)
             .into_any_element(),
@@ -1079,7 +1079,7 @@ fn preview_card(
     let host = host.clone();
     let target = target.clone();
     ui::popover::popover_card_flush(theme)
-        .w(px(440.0))
+        .w(px(theme::layout::WIDTH_440))
         .flex()
         .flex_col()
         .child(
@@ -1090,9 +1090,9 @@ fn preview_card(
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
-                .px(px(14.0))
-                .py(px(10.0))
+                .gap(px(theme::layout::space_8()))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_10()))
                 .border_b_1()
                 .border_color(theme.border_faint)
                 .cursor(CursorStyle::PointingHand)
@@ -1123,8 +1123,8 @@ fn preview_card(
         .child(body)
         .child(
             div()
-                .px(px(14.0))
-                .py(px(8.0))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_8()))
                 .border_t_1()
                 .border_color(theme.border_faint)
                 .text_size(crate::ui_tokens::TEXT_LABEL)

@@ -2496,7 +2496,7 @@ pub(crate) fn render_prompt(
 
     let mut card = gpui::div()
         .id("template-prompt-card")
-        .w(px(520.0))
+        .w(px(theme::layout::WIDTH_520))
         // Compact windows: never wider/taller than the window.
         .max_w_full()
         .max_h_full()
@@ -2505,16 +2505,16 @@ pub(crate) fn render_prompt(
         .border_color(theme.border)
         .bg(theme.modal_bg())
         .shadow(theme::hig::Elevation::Dialog.shadows())
-        .p(px(20.0))
+        .p(px(theme::layout::space_20()))
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     ui::icons::icon(glyph::Sparkles)
                         .size(crate::ui_tokens::icon_16())
@@ -2531,8 +2531,8 @@ pub(crate) fn render_prompt(
                 .child(
                     gpui::div()
                         .id("template-prompt-close")
-                        .px(px(6.0))
-                        .py(px(4.0))
+                        .px(px(theme::layout::space_6()))
+                        .py(px(theme::layout::space_4()))
                         .rounded(px(theme::corner::radius(6.0)))
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover))
@@ -2554,11 +2554,11 @@ pub(crate) fn render_prompt(
 
     if is_suggester {
         let options = pending.filtered_options(cx);
-        let mut list = stack::column().gap(px(4.0));
+        let mut list = stack::column().gap(px(theme::layout::space_4()));
         if options.is_empty() {
             list = list.child(
                 gpui::div()
-                    .py(px(12.0))
+                    .py(px(theme::layout::space_12()))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child("No options match the filter."),
@@ -2584,7 +2584,7 @@ pub(crate) fn render_prompt(
         }
         card = card.child(
             scroll::pane("template-prompt-options", Axes::Vertical)
-                .max_h(px(260.0))
+                .max_h(px(theme::layout::HEIGHT_260))
                 .child(list),
         );
     }
@@ -2593,7 +2593,7 @@ pub(crate) fn render_prompt(
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(gpui::div().flex_1())
                 .child(prompt_button(
                     theme,

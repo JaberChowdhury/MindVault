@@ -108,3 +108,36 @@ by tests), existing config files load unchanged (new fields
 serde-default), full tests + clippy, screenshot matrix
 (settings tabs + ? tooltip, line height 1.5 vs 1.9, search
 jump, inline title rest/editing, vault dropdown, dark+light).
+
+## Layout-literal migration (2027-01-02, `muse/central-config`)
+
+The `px(N)` bulk (remaining cluster 1 above, plus radius/font
+clusters 2/4) is migrated. Counter: `script/layout-literals.py`
+(scope `app/src` + painting crates, excluding token definitions,
+vendored Bezel, `crates/icons` which has no theme dependency,
+test modules and examples). Before: 2,795 literals (spacing
+1,928, width 284, length 245, height 177, radius 92, size 34,
+font 25, border 10). After: 0 literals, 2,795 token uses.
+
+Tokens live in `crates/theme/src/layout.rs` (`theme::layout`),
+category rungs with the value in the name (`SPACE_8`,
+`RADIUS_6`, `TEXT_12_5`, `HEIGHT_28`, `WIDTH_240`, `SIZE_14`,
+`BORDER_1`, `LENGTH_320`, `RADIUS_PILL`), exact values of the
+literals they replaced — default density paints bit-identical
+layout (before/after headless screenshots dark+light).
+Radius rungs deliberately do not route through the corner-curve
+transform: those sites never did, and doing so would change the
+default look; curve-following corners use `Theme::*_radius()`.
+
+New registry citizen: **Interface density** (80–125%, default
+100%, `fonts.layout_density`, serde-default so old configs load
+unchanged). Chrome spacing (`app`, `crates/ui`) reads
+`theme::layout::space_*()`, which multiplies the rung by the
+density, stamped wherever fonts apply — Settings stepper is
+live, no restart. Document rendering uses the `SPACE_*`
+constants so note layout never moves with chrome density.
+
+Still literal, deliberately: token definition files themselves
+(`crates/theme`, `app/src/ui_tokens.rs`), `crates/icons` (1 site,
+no theme dependency), test modules, and non-`px()` geometry
+(fractions, ratios, physics/easing constants).

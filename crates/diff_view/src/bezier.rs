@@ -31,14 +31,14 @@ pub fn connector_gutter(
             window.paint_quad(fill(
                 Bounds {
                     origin: point(px(x0), px(y0)),
-                    size: size(px(1.0), px(h)),
+                    size: size(px(theme::layout::LENGTH_1), px(h)),
                 },
                 border,
             ));
             window.paint_quad(fill(
                 Bounds {
                     origin: point(px(x1 - 1.0), px(y0)),
-                    size: size(px(1.0), px(h)),
+                    size: size(px(theme::layout::LENGTH_1), px(h)),
                 },
                 border,
             ));
@@ -68,7 +68,7 @@ pub fn connector_gutter(
                 }
 
                 for (ay, by) in [(ly0, ry0), (ly1, ry1)] {
-                    let mut edge = PathBuilder::stroke(px(1.0));
+                    let mut edge = PathBuilder::stroke(px(theme::layout::LENGTH_1));
                     edge.move_to(point(px(x0), px(ay)));
                     edge.cubic_bezier_to(
                         point(px(x1), px(by)),

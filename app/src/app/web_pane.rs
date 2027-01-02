@@ -529,9 +529,9 @@ impl NotesApp {
         let ready = matches!(pane.state, WebState::Ready { .. });
         let external = current.clone();
         let toolbar = shell::bar()
-            .h(px(40.0))
-            .gap(px(2.0))
-            .px(px(6.0))
+            .h(px(theme::layout::HEIGHT_40))
+            .gap(px(theme::layout::space_2()))
+            .px(px(theme::layout::space_6()))
             .child(
                 shell::icon(theme, self.painter, "web-back", glyph::ArrowLeft, false)
                     .id("web-back")
@@ -627,7 +627,7 @@ impl NotesApp {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(shell::text(
                     TextStyle::Callout,
                     theme.text_muted,
@@ -640,7 +640,7 @@ impl NotesApp {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .gap(px(10.0))
+                    .gap(px(theme::layout::space_10()))
                     .child(theme.empty_state(
                         glyph::Globe,
                         "Could not read this page",
@@ -677,16 +677,16 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut column = stack::column()
-            .max_w(px(760.0))
+            .max_w(px(theme::layout::WIDTH_760))
             .mx_auto()
             .w_full()
-            .px(px(28.0))
-            .py(px(24.0))
-            .gap(px(12.0));
+            .px(px(theme::layout::space_28()))
+            .py(px(theme::layout::space_24()))
+            .gap(px(theme::layout::space_12()));
         column = column.child(
             gpui::div()
                 .text_size(crate::ui_tokens::TEXT_DISPLAY)
-                .line_height(px(34.0))
+                .line_height(px(theme::layout::TEXT_34))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme.text)
                 .child(article.title.clone()),
@@ -724,7 +724,7 @@ impl NotesApp {
         }
         column = column.child(
             gpui::div()
-                .pt(px(12.0))
+                .pt(px(theme::layout::space_12()))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(format!("Source: {final_url}")),
@@ -752,7 +752,7 @@ impl NotesApp {
                     _ => (15.0, 21.0),
                 };
                 gpui::div()
-                    .pt(px(8.0))
+                    .pt(px(theme::layout::space_8()))
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(self.web_spans(theme, ix, spans, size, leading, cx))
                     .into_any_element()
@@ -763,19 +763,19 @@ impl NotesApp {
             Block::Quote { spans } => gpui::div()
                 .border_l_2()
                 .border_color(theme.accent)
-                .pl(px(14.0))
+                .pl(px(theme::layout::space_14()))
                 .text_color(theme.text_muted)
                 .child(self.web_spans(theme, ix, spans, 15.0, 24.0, cx))
                 .into_any_element(),
             Block::ListItem { ordered, spans } => stack::row()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .items_start()
                 .child(
                     gpui::div()
                         .flex_none()
-                        .w(px(18.0))
+                        .w(px(theme::layout::WIDTH_18))
                         .text_size(crate::ui_tokens::TEXT_HEADLINE)
-                        .line_height(px(24.0))
+                        .line_height(px(theme::layout::TEXT_24))
                         .text_color(theme.text_muted)
                         .child(if *ordered { "1." } else { "•" }),
                 )
@@ -791,15 +791,15 @@ impl NotesApp {
                 .bg(theme.surface_card)
                 .border_1()
                 .border_color(theme.border)
-                .p(px(12.0))
+                .p(px(theme::layout::space_12()))
                 .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
-                .line_height(px(18.0))
+                .line_height(px(theme::layout::TEXT_18))
                 .text_color(theme.text)
                 .child(text.clone())
                 .into_any_element(),
             Block::Image { src, alt } => web_image(src, alt),
             Block::Rule => gpui::div()
-                .h(px(1.0))
+                .h(px(theme::layout::HEIGHT_1))
                 .w_full()
                 .bg(theme.border)
                 .into_any_element(),
@@ -835,7 +835,7 @@ impl NotesApp {
                             color: Some(theme.accent),
                             underline: Some(gpui::UnderlineStyle {
                                 color: Some(theme.accent),
-                                thickness: px(1.0),
+                                thickness: px(theme::layout::LENGTH_1),
                                 wavy: false,
                             }),
                             ..Default::default()
@@ -913,12 +913,12 @@ fn web_image(src: &str, alt: &str) -> AnyElement {
         .justify_center()
         .child(
             gpui::img(SharedString::from(src.to_string()))
-                .max_w(px(704.0))
+                .max_w(px(theme::layout::WIDTH_704))
                 .object_fit(gpui::ObjectFit::Contain)
                 .with_fallback(move || {
                     gpui::div()
-                        .px(px(10.0))
-                        .py(px(6.0))
+                        .px(px(theme::layout::space_10()))
+                        .py(px(theme::layout::space_6()))
                         .text_size(crate::ui_tokens::TEXT_LABEL)
                         .child(format!("[image: {fallback}]"))
                         .into_any_element()

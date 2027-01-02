@@ -240,7 +240,7 @@ impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
         // viewport, so only record the follow once the strip has a width;
         // until then every render retries.
         let width = scroll.bounds().size.width;
-        if width > px(0.0)
+        if width > px(theme::layout::LENGTH_0)
             && let Some(active) = &self.active
             && followed.borrow().as_ref() != Some(&(active.clone(), width))
             && let Some(at) = self.tabs.iter().position(|(id, _)| id == active)
@@ -345,9 +345,9 @@ impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
                                     // Past the tab's own 1px border, to the
                                     // middle of the gap.
                                     .left(px(-(1.0 + GAP / 2.0) - 0.5))
-                                    .top(px(5.0))
-                                    .bottom(px(5.0))
-                                    .w(px(1.0))
+                                    .top(px(theme::layout::space_5()))
+                                    .bottom(px(theme::layout::space_5()))
+                                    .w(px(theme::layout::WIDTH_1))
                                     .bg(theme.border),
                             )
                         }),

@@ -299,9 +299,9 @@ impl RowPaint {
             for rect in range_rects(layout, range, 0.0, 0.0, TextAlign::Left) {
                 window.paint_quad(quad(
                     rect,
-                    px(2.0),
+                    px(theme::layout::LENGTH_2),
                     color,
-                    px(0.0),
+                    px(theme::layout::LENGTH_0),
                     gpui::transparent_black(),
                     BorderStyle::default(),
                 ));
@@ -326,7 +326,7 @@ impl RowPaint {
                 layout.line_layouts().iter().map(|line| &**line),
                 layout.bounds().origin,
                 layout.line_height(),
-                px(2.0),
+                px(theme::layout::LENGTH_2),
                 &ui::input::overdraw::overdraws(runs, self.page, &layers),
                 window,
             );

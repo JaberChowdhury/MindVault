@@ -620,8 +620,8 @@ impl NotesApp {
         // paging in thousands of commits stays flat. Rows are a
         // fixed height (summary ellipsised) as uniform_list needs.
         let header = gpui::div()
-            .px(px(16.0))
-            .py(px(8.0))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_8()))
             .text_size(crate::ui_tokens::TEXT_LABEL)
             .text_color(if state.loading {
                 theme.accent
@@ -633,7 +633,7 @@ impl NotesApp {
         let list = ui::list::virtual_list(
             "vh-commits",
             state.commits.len(),
-            px(64.0),
+            px(theme::layout::LENGTH_64),
             &state.commit_scroll,
             move |range, _window, cx| {
                 let Some(view) = view.upgrade() else {
@@ -657,12 +657,12 @@ impl NotesApp {
                                         commit.short_hash, commit.summary
                                     ))
                                     .aria_selected(selected)
-                                    .mx(px(8.0))
-                                    .my(px(2.0))
-                                    .h(px(60.0))
+                                    .mx(px(theme::layout::space_8()))
+                                    .my(px(theme::layout::space_2()))
+                                    .h(px(theme::layout::HEIGHT_60))
                                     .rounded(px(theme::corner::radius(8.0)))
-                                    .px(px(10.0))
-                                    .py(px(8.0))
+                                    .px(px(theme::layout::space_10()))
+                                    .py(px(theme::layout::space_8()))
                                     .cursor_pointer()
                                     .border_1()
                                     .border_color(if selected {
@@ -676,15 +676,15 @@ impl NotesApp {
                                         this.select_version_history_commit(i, cx)
                                     }))
                                     .flex()
-                                    .gap(px(10.0))
+                                    .gap(px(theme::layout::space_10()))
                                     .child(
                                         stack::column()
                                             .items_center()
-                                            .pt(px(4.0))
+                                            .pt(px(theme::layout::space_4()))
                                             .child(
                                                 gpui::div()
-                                                    .w(px(9.0))
-                                                    .h(px(9.0))
+                                                    .w(px(theme::layout::WIDTH_9))
+                                                    .h(px(theme::layout::HEIGHT_9))
                                                     .rounded_full()
                                                     .bg(if selected {
                                                         theme.accent
@@ -694,7 +694,7 @@ impl NotesApp {
                                             )
                                             .child(
                                                 gpui::div()
-                                                    .w(px(2.0))
+                                                    .w(px(theme::layout::WIDTH_2))
                                                     .flex_1()
                                                     .bg(theme.border_faint),
                                             ),
@@ -703,7 +703,7 @@ impl NotesApp {
                                         stack::column()
                                             .flex_1()
                                             .min_w_0()
-                                            .gap(px(3.0))
+                                            .gap(px(theme::layout::space_3()))
                                             .child(
                                                 gpui::div()
                                                     .text_color(theme.text)
@@ -717,7 +717,7 @@ impl NotesApp {
                                             .child(
                                                 gpui::div()
                                                     .flex()
-                                                    .gap(px(8.0))
+                                                    .gap(px(theme::layout::space_8()))
                                                     .text_color(theme.text_muted)
                                                     .text_size(crate::ui_tokens::TEXT_LABEL)
                                                     .whitespace_nowrap()
@@ -740,8 +740,8 @@ impl NotesApp {
             let not_repo = state.is_repo == Some(false);
             column = column.child(
                 gpui::div()
-                    .px(px(16.0))
-                    .py(px(6.0))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_6()))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(if not_repo {
@@ -754,21 +754,24 @@ impl NotesApp {
                 // CTA, not just an explanation (scenario audit): init
                 // here, history re-scans on success.
                 column = column.child(
-                    gpui::div().px(px(16.0)).py(px(6.0)).child(
-                        self.tab_press(
-                            theme,
-                            "vh-init-repo",
-                            theme
-                                .button(
-                                    "Initialise repository",
-                                    ui::widgets::ButtonStyle::Prominent,
-                                    None,
-                                )
-                                .id("vh-init-repo"),
-                            cx,
-                            |this, _window, cx| this.git_init_repo(cx),
+                    gpui::div()
+                        .px(px(theme::layout::space_16()))
+                        .py(px(theme::layout::space_6()))
+                        .child(
+                            self.tab_press(
+                                theme,
+                                "vh-init-repo",
+                                theme
+                                    .button(
+                                        "Initialise repository",
+                                        ui::widgets::ButtonStyle::Prominent,
+                                        None,
+                                    )
+                                    .id("vh-init-repo"),
+                                cx,
+                                |this, _window, cx| this.git_init_repo(cx),
+                            ),
                         ),
-                    ),
                 );
             }
         }
@@ -778,11 +781,11 @@ impl NotesApp {
         {
             column = column.child(
                 gpui::div()
-                    .px(px(16.0))
-                    .py(px(10.0))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_10()))
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(theme::layout::space_10()))
                     .child(
                         gpui::div()
                             .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -921,9 +924,9 @@ impl NotesApp {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(10.0))
-            .px(px(20.0))
-            .py(px(14.0))
+            .gap(px(theme::layout::space_10()))
+            .px(px(theme::layout::space_20()))
+            .py(px(theme::layout::space_14()))
             .border_b_1()
             .border_color(theme.border_faint)
             .bg(theme.content_bg())
@@ -942,11 +945,11 @@ impl NotesApp {
                 stack::column()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.0))
+                    .gap(px(theme::layout::space_2()))
                     .child(
                         stack::row()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(theme::layout::space_10()))
                             .child(
                                 gpui::div()
                                     .text_color(theme.text)
@@ -1006,7 +1009,7 @@ impl NotesApp {
                 gpui::div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(theme::layout::space_6()))
                     .child(pane_chip(HistoryPane::Diff, cx))
                     .child(pane_chip(HistoryPane::Preview, cx))
                     .child(pane_chip(HistoryPane::TimeMachine, cx))
@@ -1020,7 +1023,7 @@ impl NotesApp {
                     gpui::div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(theme::layout::space_6()))
                         .child(mode_btn("Split", DiffViewMode::Split, theme, cx))
                         .child(mode_btn("Unified", DiffViewMode::Unified, theme, cx)),
                 )
@@ -1066,8 +1069,8 @@ impl NotesApp {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .px(px(14.0))
-                            .py(px(8.0))
+                            .px(px(theme::layout::space_14()))
+                            .py(px(theme::layout::space_8()))
                             .border_b_1()
                             .border_color(theme.border_faint)
                             .bg(theme.sidebar_bg())
@@ -1113,9 +1116,9 @@ impl NotesApp {
         if show_commits {
             body = body.child(
                 gpui::div()
-                    .w(px(340.0))
-                    .min_w(px(240.0))
-                    .max_w(px(420.0))
+                    .w(px(theme::layout::WIDTH_340))
+                    .min_w(px(theme::layout::WIDTH_240))
+                    .max_w(px(theme::layout::WIDTH_420))
                     .h_full()
                     .min_h_0()
                     .border_r_1()
@@ -1159,16 +1162,16 @@ impl NotesApp {
     ) -> AnyElement {
         let body: AnyElement = if state.preview_loading && state.preview.is_none() {
             gpui::div()
-                .px(px(24.0))
-                .py(px(20.0))
+                .px(px(theme::layout::space_24()))
+                .py(px(theme::layout::space_20()))
                 .text_color(theme.text_muted)
                 .child("Loading this version\u{2026}")
                 .into_any_element()
         } else if let Some(text) = &state.preview {
             let doc = markdown::parse(text);
             gpui::div()
-                .px(px(32.0))
-                .py(px(24.0))
+                .px(px(theme::layout::space_32()))
+                .py(px(theme::layout::space_24()))
                 .child(markdown::render_with(
                     &doc,
                     markdown::Editing {
@@ -1183,8 +1186,8 @@ impl NotesApp {
                 .into_any_element()
         } else {
             gpui::div()
-                .px(px(24.0))
-                .py(px(20.0))
+                .px(px(theme::layout::space_24()))
+                .py(px(theme::layout::space_20()))
                 .text_color(theme.text_muted)
                 .child("Select a commit to preview the note as it was.")
                 .into_any_element()
@@ -1197,7 +1200,12 @@ impl NotesApp {
             .child(
                 scroll::pane("vh-preview-scroll", Axes::Vertical)
                     .size_full()
-                    .child(gpui::div().max_w(px(820.0)).mx_auto().child(body)),
+                    .child(
+                        gpui::div()
+                            .max_w(px(theme::layout::WIDTH_820))
+                            .mx_auto()
+                            .child(body),
+                    ),
             )
             .into_any_element()
     }
@@ -1246,8 +1254,8 @@ impl NotesApp {
                 .id(id)
                 .role(gpui::Role::Button)
                 .aria_label(label)
-                .px(px(10.0))
-                .py(px(5.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(6.0)))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .cursor_pointer()
@@ -1278,14 +1286,16 @@ impl NotesApp {
         };
         let total_lines = preview_text.lines().count();
         let shown_lines = total_lines.min(3000);
-        let mut lines = stack::column().px(px(14.0)).py(px(10.0));
+        let mut lines = stack::column()
+            .px(px(theme::layout::space_14()))
+            .py(px(theme::layout::space_10()));
         for (index, line) in preview_text.lines().take(shown_lines).enumerate() {
             lines = lines.child(
                 stack::row()
-                    .gap(px(12.0))
+                    .gap(px(theme::layout::space_12()))
                     .child(
                         gpui::div()
-                            .w(px(44.0))
+                            .w(px(theme::layout::WIDTH_44))
                             .flex_none()
                             .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_faint)
@@ -1308,7 +1318,7 @@ impl NotesApp {
         if total_lines > shown_lines {
             lines = lines.child(
                 gpui::div()
-                    .pt(px(8.0))
+                    .pt(px(theme::layout::space_8()))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(format!(
@@ -1326,16 +1336,16 @@ impl NotesApp {
                     .size_full()
                     .child(
                         stack::column()
-                            .gap(px(8.0))
-                            .px(px(14.0))
-                            .py(px(10.0))
+                            .gap(px(theme::layout::space_8()))
+                            .px(px(theme::layout::space_14()))
+                            .py(px(theme::layout::space_10()))
                             .border_b_1()
                             .border_color(theme.border_faint)
                             .bg(theme.sidebar_bg())
                             .child(
                                 stack::row()
                                     .items_center()
-                                    .gap(px(10.0))
+                                    .gap(px(theme::layout::space_10()))
                                     .child(
                                         gpui::div()
                                             .flex_1()
@@ -1349,8 +1359,8 @@ impl NotesApp {
                                     .child(
                                         gpui::div()
                                             .flex_none()
-                                            .px(px(8.0))
-                                            .py(px(3.0))
+                                            .px(px(theme::layout::space_8()))
+                                            .py(px(theme::layout::space_3()))
                                             .rounded(px(theme::corner::radius(6.0)))
                                             .bg(theme.surface_raised)
                                             .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -1361,7 +1371,7 @@ impl NotesApp {
                             .child(
                                 stack::row()
                                     .items_center()
-                                    .gap(px(10.0))
+                                    .gap(px(theme::layout::space_10()))
                                     .child(step_btn("vh-tm-older", "\u{2190} Older", 1))
                                     .child(
                                         gpui::div()
@@ -1401,7 +1411,7 @@ impl NotesApp {
         if state.blame_loading {
             return gpui::div()
                 .flex_1()
-                .p(px(16.0))
+                .p(px(theme::layout::space_16()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("Running git blame\u{2026}")
@@ -1410,7 +1420,7 @@ impl NotesApp {
         if let Some(error) = &state.blame_error {
             return gpui::div()
                 .flex_1()
-                .p(px(16.0))
+                .p(px(theme::layout::space_16()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone())
@@ -1419,7 +1429,7 @@ impl NotesApp {
         if state.blame.is_empty() {
             return gpui::div()
                 .flex_1()
-                .p(px(16.0))
+                .p(px(theme::layout::space_16()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
@@ -1431,7 +1441,7 @@ impl NotesApp {
         let list = ui::list::virtual_list(
             "vh-blame",
             state.blame.len(),
-            px(24.0),
+            px(theme::layout::LENGTH_24),
             &state.blame_scroll,
             move |range, _window, cx| {
                 let Some(view) = view.upgrade() else {
@@ -1470,9 +1480,9 @@ impl NotesApp {
                                         line.line_no, line.author, line.summary
                                     ))
                                     .items_center()
-                                    .gap(px(12.0))
-                                    .px(px(14.0))
-                                    .h(px(24.0))
+                                    .gap(px(theme::layout::space_12()))
+                                    .px(px(theme::layout::space_14()))
+                                    .h(px(theme::layout::HEIGHT_24))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(theme.element_hover))
                                     .tooltip({
@@ -1491,7 +1501,7 @@ impl NotesApp {
                                     }))
                                     .child(
                                         gpui::div()
-                                            .w(px(250.0))
+                                            .w(px(theme::layout::WIDTH_250))
                                             .flex_none()
                                             .truncate()
                                             .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -1504,7 +1514,7 @@ impl NotesApp {
                                     )
                                     .child(
                                         gpui::div()
-                                            .w(px(44.0))
+                                            .w(px(theme::layout::WIDTH_44))
                                             .flex_none()
                                             .text_size(crate::ui_tokens::TEXT_LABEL)
                                             .text_color(theme.text_faint)
@@ -1537,8 +1547,8 @@ impl NotesApp {
             .min_h_0()
             .child(
                 gpui::div()
-                    .px(px(14.0))
-                    .py(px(8.0))
+                    .px(px(theme::layout::space_14()))
+                    .py(px(theme::layout::space_8()))
                     .border_b_1()
                     .border_color(theme.border_faint)
                     .bg(theme.sidebar_bg())
@@ -1709,8 +1719,8 @@ impl NotesApp {
             let theme = theme.clone();
             gpui::div()
                 .id(id)
-                .px(gpui::px(10.0))
-                .py(gpui::px(5.0))
+                .px(gpui::px(theme::layout::LENGTH_10))
+                .py(gpui::px(theme::layout::LENGTH_5))
                 .rounded(gpui::px(theme::corner::radius(8.0)))
                 .hover(|s| s.bg(theme.element_hover))
                 .cursor_pointer()
@@ -1730,9 +1740,9 @@ impl NotesApp {
         // Background segmented control: Theme / Transparent / White / Dark.
         let mut background_control = stack::row()
             .items_center()
-            .gap(gpui::px(2.0))
-            .p(gpui::px(2.0))
-            .rounded(gpui::px(9.0))
+            .gap(gpui::px(theme::layout::LENGTH_2))
+            .p(gpui::px(theme::layout::LENGTH_2))
+            .rounded(gpui::px(theme::layout::LENGTH_9))
             .bg(theme.surface_overlay);
         for mode in DiagramBackground::ALL {
             let selected = mode == background;
@@ -1743,9 +1753,9 @@ impl NotesApp {
                         "mermaid-viewer-bg",
                         mode as usize,
                     ))
-                    .px(gpui::px(9.0))
-                    .py(gpui::px(4.0))
-                    .rounded(gpui::px(7.0))
+                    .px(gpui::px(theme::layout::LENGTH_9))
+                    .py(gpui::px(theme::layout::LENGTH_4))
+                    .rounded(gpui::px(theme::layout::LENGTH_7))
                     .cursor_pointer()
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(if selected {
@@ -1773,7 +1783,7 @@ impl NotesApp {
             .flex()
             .items_center()
             .justify_center()
-            .p(gpui::px(24.0))
+            .p(gpui::px(theme::layout::LENGTH_24))
             .bg(theme.scrim())
             .occlude()
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
@@ -1816,9 +1826,9 @@ impl NotesApp {
                                         ),
                                         size: gpui::size(gpui::px(cell), gpui::px(cell)),
                                     },
-                                    gpui::px(0.0),
+                                    gpui::px(theme::layout::LENGTH_0),
                                     if (row + col) % 2 == 0 { a } else { b },
-                                    gpui::px(0.0),
+                                    gpui::px(theme::layout::LENGTH_0),
                                     gpui::transparent_black(),
                                     gpui::BorderStyle::default(),
                                 ));
@@ -1845,8 +1855,8 @@ impl NotesApp {
 
         let card = gpui::div()
             .id("mermaid-viewer-card")
-            .max_w(gpui::px(1500.0))
-            .max_h(gpui::px(940.0))
+            .max_w(gpui::px(theme::layout::LENGTH_1500))
+            .max_h(gpui::px(theme::layout::LENGTH_940))
             .w_full()
             .h_full()
             .rounded(gpui::px(theme::corner::radius(14.0)))
@@ -1866,8 +1876,8 @@ impl NotesApp {
                         stack::row()
                             .items_center()
                             .justify_between()
-                            .px(gpui::px(16.0))
-                            .py(gpui::px(10.0))
+                            .px(gpui::px(theme::layout::LENGTH_16))
+                            .py(gpui::px(theme::layout::LENGTH_10))
                             .border_b_1()
                             .border_color(theme.border)
                             .child(
@@ -1880,7 +1890,7 @@ impl NotesApp {
                             .child(
                                 stack::row()
                                     .items_center()
-                                    .gap(gpui::px(4.0))
+                                    .gap(gpui::px(theme::layout::LENGTH_4))
                                     .child(background_control)
                                     .child(
                                         button("mermaid-viewer-zoom-out", "−")
@@ -1888,7 +1898,7 @@ impl NotesApp {
                                     )
                                     .child(
                                         gpui::div()
-                                            .min_w(gpui::px(52.0))
+                                            .min_w(gpui::px(theme::layout::LENGTH_52))
                                             .text_center()
                                             .text_size(crate::ui_tokens::TEXT_SMALL)
                                             .text_color(theme.text_muted)
@@ -1990,7 +2000,8 @@ impl NotesApp {
                             .on_scroll(cx.listener(
                                 move |this, event: &gpui::ScrollEvent, _, cx| {
                                     cx.stop_propagation();
-                                    let delta = event.delta.pixel_delta(gpui::px(16.0));
+                                    let delta =
+                                        event.delta.pixel_delta(gpui::px(theme::layout::LENGTH_16));
                                     let y: f32 = delta.y.into();
                                     if y.abs() > 0.0 {
                                         let factor = if y > 0.0 { 1.08 } else { 1.0 / 1.08 };

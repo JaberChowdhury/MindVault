@@ -400,8 +400,8 @@ impl Calendar {
         let grid = month_grid(month, Weekday::Monday);
 
         popover::popover_card(theme)
-            .p(px(8.0))
-            .gap(px(6.0))
+            .p(px(theme::layout::space_8()))
+            .gap(px(theme::layout::space_6()))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|calendar, _, _, cx| {
@@ -474,7 +474,7 @@ const CELL: f32 = 30.0;
 /// A month arrow in the card's header.
 fn month_step(theme: &Theme, icon: impl Into<Icon>) -> gpui::Div {
     div()
-        .size(px(24.0))
+        .size(px(theme::layout::SIZE_24))
         .rounded(px(Theme::control_radius()))
         .flex()
         .items_center()

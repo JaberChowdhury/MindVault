@@ -319,7 +319,7 @@ pub(crate) fn render(
         })
         .count();
 
-    let mut rows = stack::column().gap(px(2.0));
+    let mut rows = stack::column().gap(px(theme::layout::space_2()));
     // Cap the rendered checklist; selection state itself is unbounded.
     for (rel, title, flag) in notes.iter().take(200) {
         let ticked = state.selected.contains(rel);
@@ -329,9 +329,9 @@ pub(crate) fn render(
                 .id(SharedString::from(format!("publish-note-{rel}")))
                 .w_full()
                 .items_center()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .py(px(4.0))
+                .gap(px(theme::layout::space_8()))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .cursor_pointer()
                 .hover(|style| style.bg(theme.element_hover))
@@ -380,8 +380,8 @@ pub(crate) fn render(
         |label: String, id: SharedString, listener: fn(&mut NotesApp, &mut Context<NotesApp>)| {
             gpui::div()
                 .id(id)
-                .px(px(10.0))
-                .py(px(4.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(999.0)))
                 .border_1()
                 .border_color(theme.border)
@@ -395,11 +395,11 @@ pub(crate) fn render(
         };
 
     let mut body = stack::column()
-        .p(px(24.0))
-        .gap(px(12.0))
+        .p(px(theme::layout::space_24()))
+        .gap(px(theme::layout::space_12()))
         .child(
             stack::row()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .items_center()
                 .child(chip(
                     format!("Scope: {}", scope.label()),
@@ -444,7 +444,7 @@ pub(crate) fn render(
         .child(rows)
         .child(
             stack::row()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(chip(
                     "Publish to folder…".to_string(),
                     "publish-run".into(),
@@ -484,7 +484,7 @@ pub(crate) fn render(
     let close = modal::close_button(theme, app.painter(), "publish-close", "Close (Esc)")
         .on_click(cx.listener(|this, _, _, cx| this.close_publish_dialog(cx)));
     let card = modal::card(theme)
-        .w(px(680.0))
+        .w(px(theme::layout::WIDTH_680))
         // Compact windows: never wider/taller than the window.
         .max_w_full()
         .max_h_full()

@@ -66,7 +66,10 @@ pub fn frame_options(style: WindowFrameStyle, title: &str) -> FrameOptions {
             window_decorations: linux_like.then_some(WindowDecorations::Client),
             titlebar: Some(TitlebarOptions {
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(9.0), px(9.0))),
+                traffic_light_position: Some(point(
+                    px(theme::layout::LENGTH_9),
+                    px(theme::layout::LENGTH_9),
+                )),
                 ..Default::default()
             }),
             client_frame: linux_like,
@@ -158,7 +161,14 @@ pub fn open(app: Entity<NotesApp>, cx: &mut App) {
     let frame = frame_options(style, "Settings");
     let client_frame = frame.client_frame;
     // Same 1080x760 as the settings modal card (HIG pass).
-    let bounds = Bounds::centered(None, size(px(1080.0), px(760.0)), cx);
+    let bounds = Bounds::centered(
+        None,
+        size(
+            px(theme::layout::LENGTH_1080),
+            px(theme::layout::LENGTH_760),
+        ),
+        cx,
+    );
     cx.open_window(
         WindowOptions {
             // Same launcher identity as the main window so the
@@ -168,7 +178,10 @@ pub fn open(app: Entity<NotesApp>, cx: &mut App) {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // Below this the nav is an icon rail and the content
             // still has a usable measure (see settings render).
-            window_min_size: Some(size(px(560.0), px(420.0))),
+            window_min_size: Some(size(
+                px(theme::layout::LENGTH_560),
+                px(theme::layout::LENGTH_420),
+            )),
             window_decorations: frame.window_decorations,
             titlebar: frame.titlebar,
             window_background: window_background(client_frame, cx),

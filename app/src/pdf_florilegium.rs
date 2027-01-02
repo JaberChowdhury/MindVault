@@ -690,23 +690,27 @@ fn toggle_row(
     let hover = theme.element_hover;
     stack::row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             gpui::div()
                 .id(SharedString::from(format!("fl-toggle-{id}")))
-                .w(px(38.0))
-                .h(px(22.0))
-                .rounded(px(999.0))
+                .w(px(theme::layout::WIDTH_38))
+                .h(px(theme::layout::HEIGHT_22))
+                .rounded(px(theme::layout::RADIUS_PILL))
                 .bg(if on { theme.accent } else { theme.border })
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .child(
                     gpui::div()
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .mt(px(3.0))
-                        .ml(if on { px(19.0) } else { px(3.0) })
-                        .rounded(px(999.0))
+                        .w(px(theme::layout::WIDTH_16))
+                        .h(px(theme::layout::HEIGHT_16))
+                        .mt(px(theme::layout::space_3()))
+                        .ml(if on {
+                            px(theme::layout::LENGTH_19)
+                        } else {
+                            px(theme::layout::LENGTH_3)
+                        })
+                        .rounded(px(theme::layout::RADIUS_PILL))
                         .bg(gpui::white()),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -739,8 +743,8 @@ fn chip_row(
     };
     gpui::div()
         .id(SharedString::from(id))
-        .px(px(9.0))
-        .py(px(4.0))
+        .px(px(theme::layout::space_9()))
+        .py(px(theme::layout::space_4()))
         .rounded(px(theme::corner::radius(7.0)))
         .bg(bg)
         .border_1()
@@ -790,10 +794,10 @@ fn slider_row(
         }));
     stack::row()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .child(
             gpui::div()
-                .w(px(92.0))
+                .w(px(theme::layout::WIDTH_92))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(label.to_string()),
@@ -801,7 +805,7 @@ fn slider_row(
         .child(slider)
         .child(
             gpui::div()
-                .w(px(52.0))
+                .w(px(theme::layout::WIDTH_52))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(format(value)),
@@ -933,9 +937,9 @@ fn preview_sized(settings: &FlorilegiumSettings, theme: &Theme, w: f32, h: f32) 
                                     px(2.2 * sy),
                                 ),
                             },
-                            px(1.0),
+                            px(theme::layout::LENGTH_1),
                             gpui::rgba(0x9aa3b255),
-                            px(0.0),
+                            px(theme::layout::LENGTH_0),
                             gpui::transparent_black(),
                             gpui::BorderStyle::default(),
                         ));
@@ -973,8 +977,8 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         gpui::div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .p(px(16.0))
+            .gap(px(theme::layout::space_8()))
+            .p(px(theme::layout::space_16()))
             .rounded(px(theme::corner::radius(10.0)))
             .bg(theme.card_glass_bg())
             .border_1()
@@ -996,7 +1000,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
 
     // Preset cards: real mini preview + what it changes. Clicking
     // one also turns florilegium on.
-    let mut presets = gpui::div().flex().flex_wrap().gap(px(8.0));
+    let mut presets = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_8()));
     for (name, desc) in FlorilegiumSettings::PRESETS {
         let active = settings.matches_preset(name);
         let mut preset_settings = FlorilegiumSettings::preset(name);
@@ -1006,10 +1013,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             stack::row()
                 .id(SharedString::from(format!("fl-preset-{name}")))
                 .flex_1()
-                .min_w(px(200.0))
+                .min_w(px(theme::layout::WIDTH_200))
                 .items_center()
-                .gap(px(10.0))
-                .p(px(8.0))
+                .gap(px(theme::layout::space_10()))
+                .p(px(theme::layout::space_8()))
                 .rounded(px(theme::corner::radius(9.0)))
                 .bg(if active {
                     theme.card_selected_bg()
@@ -1022,8 +1029,8 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
                 .child(preview_sized(&preset_settings, theme, 44.0, 62.0))
                 .child(
                     stack::column()
-                        .gap(px(2.0))
-                        .min_w(px(0.0))
+                        .gap(px(theme::layout::space_2()))
+                        .min_w(px(theme::layout::WIDTH_0))
                         .child(
                             gpui::div()
                                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -1050,7 +1057,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         );
     }
 
-    let mut themes = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut themes = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for t in FlTheme::ALL {
         themes = themes.child(chip_row(
             theme,
@@ -1062,7 +1072,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         ));
     }
 
-    let mut inks = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut inks = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for (name, hex) in INKS {
         let paint = Paint::from_hex(hex).unwrap_or(Paint::rgb(0.1, 0.2, 0.6));
         let active = settings.ink_hex.eq_ignore_ascii_case(hex);
@@ -1070,9 +1083,9 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         inks = inks.child(
             gpui::div()
                 .id(SharedString::from(format!("fl-ink-{name}")))
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded(px(999.0))
+                .w(px(theme::layout::WIDTH_26))
+                .h(px(theme::layout::HEIGHT_26))
+                .rounded(px(theme::layout::RADIUS_PILL))
                 .bg(gpui::rgb(
                     ((paint.r * 255.0) as u32) << 16
                         | ((paint.g * 255.0) as u32) << 8
@@ -1092,18 +1105,18 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
     let seed = settings.seed;
     let seed_row = stack::row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             gpui::div()
-                .w(px(92.0))
+                .w(px(theme::layout::WIDTH_92))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("Seed"),
         )
         .child(
             gpui::div()
-                .px(px(10.0))
-                .py(px(5.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(7.0)))
                 .bg(theme.input_bg)
                 .border_1()
@@ -1143,9 +1156,9 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         ));
 
     let mut controls = stack::column()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .flex_1()
-        .min_w(px(0.0))
+        .min_w(px(theme::layout::WIDTH_0))
         .child(
             card("Florilegium margin")
                 .child(toggle_row(
@@ -1265,12 +1278,12 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
     }
 
     stack::row()
-        .gap(px(16.0))
+        .gap(px(theme::layout::space_16()))
         .items_start()
         .child(controls)
         .child(
             stack::column()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_LABEL)

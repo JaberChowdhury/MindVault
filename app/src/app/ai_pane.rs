@@ -353,7 +353,7 @@ impl NotesApp {
                 gpui::div()
                     .id(id)
                     .flex_1()
-                    .py(px(4.0))
+                    .py(px(theme::layout::space_4()))
                     .rounded(px(theme::corner::radius(6.0)))
                     .text_center()
                     .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -369,11 +369,11 @@ impl NotesApp {
             };
         let tabs = stack::row()
             .flex_none()
-            .gap(px(2.0))
-            .mx(px(10.0))
-            .mt(px(8.0))
-            .mb(px(6.0))
-            .p(px(2.0))
+            .gap(px(theme::layout::space_2()))
+            .mx(px(theme::layout::space_10()))
+            .mt(px(theme::layout::space_8()))
+            .mb(px(theme::layout::space_6()))
+            .p(px(theme::layout::space_2()))
             .rounded(px(theme::corner::radius(8.0)))
             .bg(theme.surface_raised)
             .child(segment("ai-tab-semantic", "Semantic", AiTab::Semantic, cx))
@@ -397,8 +397,8 @@ impl NotesApp {
         let query = self.semantic_query.read(cx).content().to_string();
         let field = stack::column()
             .flex_none()
-            .px(px(10.0))
-            .pb(px(6.0))
+            .px(px(theme::layout::space_10()))
+            .pb(px(theme::layout::space_6()))
             .child(self.semantic_query.clone());
         if query.trim().is_empty() {
             // Empty query: related notes for the active note, so the
@@ -460,7 +460,10 @@ impl NotesApp {
         hits: Vec<crate::semantic::SemanticHit>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut list = stack::column().gap(px(1.0)).px(px(6.0)).pb(px(6.0));
+        let mut list = stack::column()
+            .gap(px(theme::layout::space_1()))
+            .px(px(theme::layout::space_6()))
+            .pb(px(theme::layout::space_6()));
         for (row, hit) in hits.into_iter().enumerate() {
             let note = self.note_index_for_path(&hit.path);
             let folder = hit
@@ -472,13 +475,13 @@ impl NotesApp {
             let mut item = shell::item(theme, ("semantic", row))
                 .flex_col()
                 .items_start()
-                .gap(px(2.0))
-                .px(px(8.0))
-                .py(px(6.0))
+                .gap(px(theme::layout::space_2()))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_6()))
                 .child(
                     stack::row()
                         .w_full()
-                        .gap(px(6.0))
+                        .gap(px(theme::layout::space_6()))
                         .items_center()
                         .min_w_0()
                         .child(
@@ -512,11 +515,16 @@ impl NotesApp {
                     },
                 ));
             if !hit.snippet.is_empty() {
-                item = item.child(gpui::div().w_full().pl(px(19.0)).child(shell::text(
-                    TextStyle::Caption,
-                    theme.text_muted,
-                    hit.snippet,
-                )));
+                item = item.child(
+                    gpui::div()
+                        .w_full()
+                        .pl(px(theme::layout::space_19()))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_muted,
+                            hit.snippet,
+                        )),
+                );
             }
             if let Some(note) = note {
                 item = item.on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)));
@@ -559,7 +567,10 @@ impl NotesApp {
                 .into_any_element();
         }
 
-        let mut transcript = stack::column().gap(px(8.0)).px(px(10.0)).py(px(8.0));
+        let mut transcript = stack::column()
+            .gap(px(theme::layout::space_8()))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_8()));
         if self.ai_panel.messages.is_empty() {
             transcript = transcript.child(shell::hint(
                 theme,
@@ -573,7 +584,7 @@ impl NotesApp {
             let mine = message.role == "user";
             transcript = transcript.child(
                 stack::column()
-                    .gap(px(2.0))
+                    .gap(px(theme::layout::space_2()))
                     .child(shell::text(
                         TextStyle::Caption2,
                         theme.text_faint,
@@ -619,9 +630,9 @@ impl NotesApp {
                 stack::row()
                     .flex_none()
                     .items_center()
-                    .gap(px(4.0))
-                    .px(px(10.0))
-                    .py(px(8.0))
+                    .gap(px(theme::layout::space_4()))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_8()))
                     .child(
                         stack::column()
                             .flex_1()
@@ -696,7 +707,10 @@ impl NotesApp {
             );
             return col.into_any_element();
         }
-        let mut list = stack::column().gap(px(1.0)).px(px(6.0)).pb(px(6.0));
+        let mut list = stack::column()
+            .gap(px(theme::layout::space_1()))
+            .px(px(theme::layout::space_6()))
+            .pb(px(theme::layout::space_6()));
         for (row, suggestion) in suggestions.into_iter().enumerate() {
             let pct = (suggestion.score * 100.0).round() as i32;
             let accept_tag = suggestion.tag.clone();
@@ -706,14 +720,14 @@ impl NotesApp {
                 shell::item(theme, ("tag-suggestion", row))
                     .flex_col()
                     .items_start()
-                    .gap(px(2.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
+                    .gap(px(theme::layout::space_2()))
+                    .px(px(theme::layout::space_8()))
+                    .py(px(theme::layout::space_6()))
                     .child(
                         stack::row()
                             .w_full()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(px(theme::layout::space_6()))
                             .child(
                                 gpui::div()
                                     .flex_1()
@@ -817,13 +831,13 @@ pub(crate) fn render_ai_settings(
             theme,
             "Endpoint",
             "OpenAI-compatible base URL for your provider or local model server.",
-            stack::column().w(px(320.0)).child(app.ai_endpoint_field.clone()).into_any_element(),
+            stack::column().w(px(theme::layout::WIDTH_320)).child(app.ai_endpoint_field.clone()).into_any_element(),
         ),
                 crate::settings::setting_row(
             theme,
             "Model",
             "Model name as your endpoint knows it.",
-            stack::column().w(px(320.0)).child(app.ai_model_field.clone()).into_any_element(),
+            stack::column().w(px(theme::layout::WIDTH_320)).child(app.ai_model_field.clone()).into_any_element(),
         ),
                 crate::settings::setting_row(
             theme,
@@ -831,8 +845,8 @@ pub(crate) fn render_ai_settings(
             "Stored in the OS keychain only, and never shown back. Saving replaces any previous key.",
             stack::row()
                 .items_center()
-                .gap(px(6.0))
-                .child(stack::column().w(px(220.0)).child(app.ai_key_field.clone()))
+                .gap(px(theme::layout::space_6()))
+                .child(stack::column().w(px(theme::layout::WIDTH_220)).child(app.ai_key_field.clone()))
                 .child(
                     theme
                         .button("Save key", ButtonStyle::Secondary, None)
@@ -856,7 +870,7 @@ pub(crate) fn render_ai_settings(
         ]);
     }
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(crate::settings::group_header(
             theme,
             "Semantic search",
@@ -891,8 +905,8 @@ fn toggle(
 ) -> AnyElement {
     gpui::div()
         .id(id)
-        .w(px(40.0))
-        .h(px(22.0))
+        .w(px(theme::layout::WIDTH_40))
+        .h(px(theme::layout::HEIGHT_22))
         .rounded(px(theme::corner::radius(11.0)))
         .bg(if enabled {
             theme.accent
@@ -906,10 +920,14 @@ fn toggle(
         .on_click(on_click)
         .child(
             gpui::div()
-                .w(px(16.0))
-                .h(px(16.0))
-                .mt(px(2.0))
-                .ml(if enabled { px(20.0) } else { px(2.0) })
+                .w(px(theme::layout::WIDTH_16))
+                .h(px(theme::layout::HEIGHT_16))
+                .mt(px(theme::layout::space_2()))
+                .ml(if enabled {
+                    px(theme::layout::LENGTH_20)
+                } else {
+                    px(theme::layout::LENGTH_2)
+                })
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.text),
         )

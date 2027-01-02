@@ -1113,7 +1113,7 @@ impl NotesApp {
             return;
         };
         cx.stop_propagation();
-        let delta = event.delta.pixel_delta(px(16.0));
+        let delta = event.delta.pixel_delta(px(theme::layout::LENGTH_16));
         let y: f32 = delta.y.into();
         if y == 0.0 {
             return;

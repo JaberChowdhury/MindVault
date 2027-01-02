@@ -319,7 +319,7 @@ pub(super) fn flatten_with_math(
         };
         let underline = UnderlineStyle {
             color: Some(theme.text_muted),
-            thickness: px(1.0),
+            thickness: px(theme::layout::LENGTH_1),
             wavy: false,
         };
 
@@ -474,7 +474,7 @@ pub(super) fn flatten_with_math(
                 underline: ((link.is_some() && !footnote) || custom.underline || underline_mark)
                     .then_some(underline),
                 strikethrough: strike.then_some(StrikethroughStyle {
-                    thickness: px(1.0),
+                    thickness: px(theme::layout::LENGTH_1),
                     color: Some(theme.text_muted),
                 }),
             });
@@ -689,7 +689,7 @@ pub(super) fn with_underlines(
             {
                 piece.underline = Some(UnderlineStyle {
                     color: Some(*color),
-                    thickness: px(1.0),
+                    thickness: px(theme::layout::LENGTH_1),
                     wavy: *wavy,
                 });
             }
@@ -863,7 +863,7 @@ pub(super) fn painted_text(
                 caret_layout.line_layouts().iter().map(|line| &**line),
                 caret_layout.bounds().origin,
                 caret_layout.line_height(),
-                px(2.0),
+                px(theme::layout::LENGTH_2),
                 &overdraws,
                 window,
             );
@@ -926,7 +926,7 @@ pub(super) fn painted_text(
                         rect,
                         px(rows.radius),
                         color,
-                        px(0.0),
+                        px(theme::layout::LENGTH_0),
                         gpui::transparent_black(),
                         BorderStyle::default(),
                     ));
@@ -938,7 +938,8 @@ pub(super) fn painted_text(
                 };
                 let side = slot.size.width.min(px(size));
                 let icon = Bounds::new(
-                    slot.origin + point(px(0.0), (slot.size.height - side) / 2.0),
+                    slot.origin
+                        + point(px(theme::layout::LENGTH_0), (slot.size.height - side) / 2.0),
                     gpui::size(side, side),
                 );
                 let radius = gpui::Corners::all(side / 4.0);
@@ -969,7 +970,7 @@ pub(super) fn painted_text(
                     icon,
                     side / 4.0,
                     icon_wash,
-                    px(0.0),
+                    px(theme::layout::LENGTH_0),
                     gpui::transparent_black(),
                     BorderStyle::default(),
                 ));
@@ -1029,13 +1030,16 @@ pub(super) fn painted_text(
 /// IME composition, wavy for a misspelling, in the last two
 /// pixels of the line box where gpui puts its own.
 fn paint_underline(rect: Bounds<Pixels>, color: Hsla, wavy: bool, window: &mut Window) {
-    let y = rect.bottom() - px(2.0);
+    let y = rect.bottom() - px(theme::layout::LENGTH_2);
     if !wavy {
         window.paint_quad(quad(
-            Bounds::new(point(rect.left(), y), size(rect.size.width, px(1.0))),
-            px(0.0),
+            Bounds::new(
+                point(rect.left(), y),
+                size(rect.size.width, px(theme::layout::LENGTH_1)),
+            ),
+            px(theme::layout::LENGTH_0),
             color,
-            px(0.0),
+            px(theme::layout::LENGTH_0),
             gpui::transparent_black(),
             BorderStyle::default(),
         ));
@@ -1044,15 +1048,22 @@ fn paint_underline(rect: Bounds<Pixels>, color: Hsla, wavy: bool, window: &mut W
     let mut x = rect.left();
     let mut up = false;
     while x < rect.right() {
-        let width = (rect.right() - x).min(px(3.0));
+        let width = (rect.right() - x).min(px(theme::layout::LENGTH_3));
         window.paint_quad(quad(
             Bounds::new(
-                point(x, if up { y - px(1.0) } else { y }),
-                size(width, px(1.0)),
+                point(
+                    x,
+                    if up {
+                        y - px(theme::layout::LENGTH_1)
+                    } else {
+                        y
+                    },
+                ),
+                size(width, px(theme::layout::LENGTH_1)),
             ),
-            px(0.0),
+            px(theme::layout::LENGTH_0),
             color,
-            px(0.0),
+            px(theme::layout::LENGTH_0),
             gpui::transparent_black(),
             BorderStyle::default(),
         ));
@@ -1069,7 +1080,7 @@ fn paint_underline(rect: Bounds<Pixels>, color: Hsla, wavy: bool, window: &mut W
 pub(super) fn caret_quad(head: Point<Pixels>, size: f32, line_height: Pixels) -> Bounds<Pixels> {
     let inset = (line_height - px(size)) / 2.0;
     Bounds::new(
-        head + point(px(0.0), inset),
+        head + point(px(theme::layout::LENGTH_0), inset),
         gpui::size(px(CARET_WIDTH), px(size)),
     )
 }
@@ -1144,7 +1155,7 @@ impl Row {
     /// it by the same arithmetic.
     fn align_offset(&self, align: TextAlign, box_width: Pixels) -> Pixels {
         match align {
-            TextAlign::Left => px(0.0),
+            TextAlign::Left => px(theme::layout::LENGTH_0),
             TextAlign::Center => (box_width - self.width) / 2.0,
             TextAlign::Right => box_width - self.width,
         }
@@ -1182,8 +1193,8 @@ pub(super) fn line_rows(line: &gpui::WrappedLineLayout) -> Vec<Row> {
     };
     let mut rows: Vec<Row> = vec![Row {
         cells: Vec::new(),
-        start_x: px(0.0),
-        width: px(0.0),
+        start_x: px(theme::layout::LENGTH_0),
+        width: px(theme::layout::LENGTH_0),
     }];
     let mut glyphs = shaped
         .runs
@@ -1204,7 +1215,7 @@ pub(super) fn line_rows(line: &gpui::WrappedLineLayout) -> Vec<Row> {
             rows.push(Row {
                 cells: Vec::new(),
                 start_x: glyph.position.x,
-                width: px(0.0),
+                width: px(theme::layout::LENGTH_0),
             });
         }
         let next_x = glyphs
@@ -1215,7 +1226,7 @@ pub(super) fn line_rows(line: &gpui::WrappedLineLayout) -> Vec<Row> {
                 index: glyph.index,
                 end: cluster_end(glyph.index),
                 x: glyph.position.x,
-                width: (next_x - glyph.position.x).max(px(0.0)),
+                width: (next_x - glyph.position.x).max(px(theme::layout::LENGTH_0)),
                 rtl: false,
             });
         }
@@ -1292,8 +1303,8 @@ pub(super) fn caret_position(
             // An empty line: the caret hangs from the aligned edge.
             let empty = Row {
                 cells: Vec::new(),
-                start_x: px(0.0),
-                width: px(0.0),
+                start_x: px(theme::layout::LENGTH_0),
+                width: px(theme::layout::LENGTH_0),
             };
             return Some(point(
                 bounds.origin.x + empty.align_offset(align, bounds.size.width),
@@ -1339,7 +1350,7 @@ pub(super) fn paint_caret(
                 return;
             };
             let width = match paint.shape {
-                ui::input::CaretShape::Bar => px(0.0),
+                ui::input::CaretShape::Bar => px(theme::layout::LENGTH_0),
                 _ => caret_advance(layout, offset).unwrap_or_else(|| {
                     ui::input::caret::zero_width(paint.face, px(paint.size), window)
                 }),
@@ -1429,7 +1440,7 @@ pub(super) fn range_rects(
                         let left = row.cell_left(cell, align, bounds.size.width);
                         let right = left + cell.width;
                         match &mut run {
-                            Some((_, held)) if left <= *held + px(0.5) => {
+                            Some((_, held)) if left <= *held + px(theme::layout::LENGTH_0_5) => {
                                 *held = (*held).max(right);
                             }
                             _ => {
@@ -1467,7 +1478,7 @@ pub(super) fn caret_advance(layout: &TextLayout, offset: usize) -> Option<Pixels
                 .flat_map(|row| row.cells.iter())
                 .find(|cell| cell.index <= at && at < cell.end)
                 .map(|cell| cell.width)
-                .filter(|width| *width > px(0.0));
+                .filter(|width| *width > px(theme::layout::LENGTH_0));
         }
         start = end + 1;
     }
@@ -1511,7 +1522,7 @@ pub(super) fn row_index_at(row: &Row, x: Pixels, align: TextAlign, box_width: Pi
         .cells
         .iter()
         .copied()
-        .filter(|cell| cell.width > px(0.0))
+        .filter(|cell| cell.width > px(theme::layout::LENGTH_0))
         .collect();
     let (Some(first), Some(last)) = (cells.first(), cells.last()) else {
         return row.range().start;

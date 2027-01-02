@@ -105,7 +105,7 @@ pub fn underlined(runs: Vec<TextRun>, marked: &Range<usize>) -> Vec<TextRun> {
                 len: stop - start,
                 underline: mark.then(|| UnderlineStyle {
                     color: Some(run.color),
-                    thickness: px(1.0),
+                    thickness: px(theme::layout::LENGTH_1),
                     wavy: false,
                 }),
                 ..run.clone()

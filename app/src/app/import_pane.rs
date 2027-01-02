@@ -431,8 +431,8 @@ fn chip(
     let hover = theme.element_hover;
     gpui::div()
         .id(SharedString::from(id))
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(999.0)))
         .border_1()
         .border_color(if active { theme.accent } else { theme.border })
@@ -460,7 +460,7 @@ fn overlay_card(
         .id(id)
         .w(px(width))
         .h(px(height))
-        .max_w(px(1500.0))
+        .max_w(px(theme::layout::WIDTH_1500))
         .rounded(px(theme::corner::radius(14.0)))
         .border_1()
         .border_color(theme.border_strong)
@@ -488,7 +488,7 @@ fn overlay_backdrop(
         .flex()
         .items_center()
         .justify_center()
-        .p(px(24.0))
+        .p(px(theme::layout::space_24()))
         .bg(theme.scrim())
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .on_mouse_down(
@@ -510,16 +510,16 @@ fn header_row(
     let hover = theme.element_hover;
     stack::row()
         .items_start()
-        .gap(px(8.0))
-        .px(px(16.0))
-        .py(px(12.0))
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_12()))
         .border_b_1()
         .border_color(theme.border)
         .child(
             stack::column()
                 .flex_1()
                 .min_w_0()
-                .gap(px(1.0))
+                .gap(px(theme::layout::space_1()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_HEADLINE)
@@ -537,8 +537,8 @@ fn header_row(
         .child(
             gpui::div()
                 .id(close_id)
-                .px(px(6.0))
-                .py(px(4.0))
+                .px(px(theme::layout::space_6()))
+                .py(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(6.0)))
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
@@ -576,7 +576,7 @@ impl NotesApp {
             .map(|p| (p.0.load(Ordering::Relaxed), p.1.load(Ordering::Relaxed)));
 
         // Source-kind chips: Auto + every importer.
-        let mut kind_chips = stack::row().flex_wrap().gap(px(6.0));
+        let mut kind_chips = stack::row().flex_wrap().gap(px(theme::layout::space_6()));
         kind_chips = kind_chips.child(chip(
             theme,
             "import-kind-auto".to_string(),
@@ -598,7 +598,7 @@ impl NotesApp {
             .map(|kind| kind.hint().to_string())
             .unwrap_or_else(|| "MindVault detects the source app from the export".to_string());
 
-        let mut policy_chips = stack::row().gap(px(6.0));
+        let mut policy_chips = stack::row().gap(px(theme::layout::space_6()));
         for policy in [ConflictPolicy::Rename, ConflictPolicy::Skip] {
             policy_chips = policy_chips.child(chip(
                 theme,
@@ -610,7 +610,7 @@ impl NotesApp {
         }
 
         // Preview / report body.
-        let mut body = stack::column().gap(px(4.0));
+        let mut body = stack::column().gap(px(theme::layout::space_4()));
         if let Some(error) = &wizard.error {
             body = body.child(
                 gpui::div()
@@ -737,9 +737,9 @@ impl NotesApp {
                 stack::column()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(10.0))
-                    .px(px(16.0))
-                    .py(px(12.0))
+                    .gap(px(theme::layout::space_10()))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_12()))
                     .child(kind_chips)
                     .child(
                         gpui::div()
@@ -750,7 +750,7 @@ impl NotesApp {
                     .child(
                         stack::row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(theme::layout::space_8()))
                             .child(
                                 gpui::div()
                                     .flex_1()
@@ -775,14 +775,18 @@ impl NotesApp {
                     .child(
                         stack::row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(theme::layout::space_8()))
                             .child(
                                 gpui::div()
                                     .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.text_muted)
                                     .child("Destination folder"),
                             )
-                            .child(gpui::div().w(px(220.0)).child(wizard.dest_field.clone()))
+                            .child(
+                                gpui::div()
+                                    .w(px(theme::layout::WIDTH_220))
+                                    .child(wizard.dest_field.clone()),
+                            )
                             .child(
                                 gpui::div()
                                     .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -805,7 +809,7 @@ impl NotesApp {
                         };
                         col.child(
                             gpui::div()
-                                .h(px(6.0))
+                                .h(px(theme::layout::HEIGHT_6))
                                 .rounded(px(theme::corner::radius(3.0)))
                                 .bg(theme.element_hover)
                                 .child(
@@ -820,7 +824,7 @@ impl NotesApp {
                     .child(
                         stack::row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(theme::layout::space_8()))
                             .child(gpui::div().flex_1())
                             .child(pane_button(
                                 theme,
@@ -994,15 +998,15 @@ impl NotesApp {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .gap(px(0.0));
+            .gap(px(theme::layout::space_0()));
         main = main
             .child(
                 stack::column()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .gap(px(8.0))
-                    .p(px(12.0))
+                    .gap(px(theme::layout::space_8()))
+                    .p(px(theme::layout::space_12()))
                     .child(
                         gpui::div()
                             .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -1026,11 +1030,13 @@ impl NotesApp {
                     .border_color(theme.border)
                     .overflow_hidden()
                     .bg(theme.bg)
-                    .p(px(12.0))
+                    .p(px(theme::layout::space_12()))
                     .child(preview),
             );
         if gallery_open {
-            let mut gallery = stack::column().gap(px(2.0)).p(px(8.0));
+            let mut gallery = stack::column()
+                .gap(px(theme::layout::space_2()))
+                .p(px(theme::layout::space_8()));
             gallery = gallery.child(
                 gpui::div()
                     .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -1043,8 +1049,8 @@ impl NotesApp {
                     gallery.child(
                         gpui::div()
                             .id(SharedString::from(format!("diagram-template-{index}")))
-                            .px(px(8.0))
-                            .py(px(6.0))
+                            .px(px(theme::layout::space_8()))
+                            .py(px(theme::layout::space_6()))
                             .rounded(px(theme::corner::radius(6.0)))
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
@@ -1058,7 +1064,7 @@ impl NotesApp {
             }
             main = main.child(
                 gpui::div()
-                    .w(px(220.0))
+                    .w(px(theme::layout::WIDTH_220))
                     .h_full()
                     .min_h_0()
                     .overflow_hidden()
@@ -1086,9 +1092,9 @@ impl NotesApp {
             .child(
                 stack::row()
                     .items_center()
-                    .gap(px(8.0))
-                    .px(px(16.0))
-                    .py(px(12.0))
+                    .gap(px(theme::layout::space_8()))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_12()))
                     .border_t_1()
                     .border_color(theme.border)
                     .child(pane_button(

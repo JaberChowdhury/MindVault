@@ -150,7 +150,7 @@ impl Render for HoverCard {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(theme::layout::space_10()))
                     .when_some(initials.clone(), |row, initials| {
                         row.child(theme.avatar(initials))
                     })
@@ -163,8 +163,8 @@ impl Render for HoverCard {
 
                 // Wider and airier than a tooltip: this holds prose, not a label.
                 popover::popover_card(theme)
-                    .w(px(280.0))
-                    .p(px(12.0))
+                    .w(px(theme::layout::WIDTH_280))
+                    .p(px(theme::layout::space_12()))
                     .flex()
                     .flex_col()
                     .gap(px(Theme::SPACE))
@@ -172,7 +172,7 @@ impl Render for HoverCard {
                     .child(
                         div()
                             .text_style(TextStyle::Callout)
-                            .line_height(px(18.0))
+                            .line_height(px(theme::layout::TEXT_18))
                             .text_color(theme.text_muted)
                             .child(body.clone()),
                     )

@@ -177,23 +177,27 @@ fn toggle(
     let hover = theme.element_hover;
     stack::row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             gpui::div()
                 .id(SharedString::from(format!("pdf-sec-toggle-{id}")))
-                .w(px(38.0))
-                .h(px(22.0))
-                .rounded(px(999.0))
+                .w(px(theme::layout::WIDTH_38))
+                .h(px(theme::layout::HEIGHT_22))
+                .rounded(px(theme::layout::RADIUS_PILL))
                 .bg(if on { theme.accent } else { theme.border })
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .child(
                     gpui::div()
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .mt(px(3.0))
-                        .ml(if on { px(19.0) } else { px(3.0) })
-                        .rounded(px(999.0))
+                        .w(px(theme::layout::WIDTH_16))
+                        .h(px(theme::layout::HEIGHT_16))
+                        .mt(px(theme::layout::space_3()))
+                        .ml(if on {
+                            px(theme::layout::LENGTH_19)
+                        } else {
+                            px(theme::layout::LENGTH_3)
+                        })
+                        .rounded(px(theme::layout::RADIUS_PILL))
                         .bg(gpui::white()),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -221,8 +225,8 @@ fn card(theme: &Theme, title: &str) -> gpui::Div {
     gpui::div()
         .flex()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(16.0))
+        .gap(px(theme::layout::space_10()))
+        .p(px(theme::layout::space_16()))
         .rounded(px(theme::corner::radius(10.0)))
         .bg(theme.card_glass_bg())
         .border_1()
@@ -248,20 +252,25 @@ fn password_row(
     let hover = theme.element_hover;
     stack::row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             gpui::div()
-                .w(px(130.0))
+                .w(px(theme::layout::WIDTH_130))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(label.to_string()),
         )
-        .child(gpui::div().flex_1().min_w(px(0.0)).child(field))
+        .child(
+            gpui::div()
+                .flex_1()
+                .min_w(px(theme::layout::WIDTH_0))
+                .child(field),
+        )
         .child(
             gpui::div()
                 .id(SharedString::from(format!("pdf-sec-show-{id}")))
-                .px(px(9.0))
-                .py(px(4.0))
+                .px(px(theme::layout::space_9()))
+                .py(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(7.0)))
                 .border_1()
                 .border_color(theme.border)
@@ -314,21 +323,28 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             cx,
         ));
         // Strength meter: 4 segments + label.
-        let mut meter = stack::row().items_center().gap(px(4.0)).child(
-            gpui::div()
-                .w(px(130.0))
-                .text_size(crate::ui_tokens::TEXT_LABEL)
-                .text_color(theme.text_muted)
-                .child("Strength"),
-        );
+        let mut meter = stack::row()
+            .items_center()
+            .gap(px(theme::layout::space_4()))
+            .child(
+                gpui::div()
+                    .w(px(theme::layout::WIDTH_130))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
+                    .text_color(theme.text_muted)
+                    .child("Strength"),
+            );
         for i in 0..4u8 {
-            meter = meter.child(gpui::div().w(px(36.0)).h(px(5.0)).rounded(px(999.0)).bg(
-                if i < score {
-                    theme.accent
-                } else {
-                    theme.border
-                },
-            ));
+            meter = meter.child(
+                gpui::div()
+                    .w(px(theme::layout::WIDTH_36))
+                    .h(px(theme::layout::HEIGHT_5))
+                    .rounded(px(theme::layout::RADIUS_PILL))
+                    .bg(if i < score {
+                        theme.accent
+                    } else {
+                        theme.border
+                    }),
+            );
         }
         meter = meter.child(
             gpui::div()
@@ -412,7 +428,7 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
     ));
 
     stack::column()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .child(lock)
         .child(perms)
         .into_any_element()

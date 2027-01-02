@@ -922,12 +922,12 @@ pub(crate) fn render_switcher(
         .saturating_sub(visible - 1)
         .min(rows.len().saturating_sub(visible));
 
-    let mut list = stack::column().gap(px(2.0));
+    let mut list = stack::column().gap(px(theme::layout::space_2()));
     if rows.is_empty() {
         list = list.child(
             gpui::div()
-                .px(px(10.0))
-                .py(px(8.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_8()))
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(if query.trim().is_empty() {
@@ -946,7 +946,7 @@ pub(crate) fn render_switcher(
     let header = stack::row()
         .w_full()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             gpui::div()
                 .flex_1()
@@ -974,17 +974,17 @@ pub(crate) fn render_switcher(
 
     let card = gpui::div()
         .id("quick-switcher-card")
-        .w(px(640.0))
+        .w(px(theme::layout::WIDTH_640))
         .max_w_full()
         .rounded(px(theme::corner::radius(12.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())
         .shadow(theme::hig::Elevation::Dialog.shadows())
-        .p(px(12.0))
+        .p(px(theme::layout::space_12()))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(header)
@@ -1006,7 +1006,7 @@ pub(crate) fn render_switcher(
         .flex()
         .flex_col()
         .items_center()
-        .pt(px(96.0))
+        .pt(px(theme::layout::space_96()))
         .bg(theme.scrim())
         .on_mouse_down(
             gpui::MouseButton::Left,
@@ -1073,9 +1073,9 @@ fn switcher_row(
         .id(gpui::SharedString::from(format!("switcher-row-{index}")))
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .px(px(10.0))
-        .py(px(7.0))
+        .gap(px(theme::layout::space_10()))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_7()))
         .rounded(px(theme::corner::radius(8.0)))
         .when(is_active, |row| row.bg(theme.element_hover))
         .cursor_pointer()
@@ -1117,8 +1117,8 @@ fn switcher_row(
             row.child(
                 gpui::div()
                     .flex_none()
-                    .px(px(6.0))
-                    .py(px(2.0))
+                    .px(px(theme::layout::space_6()))
+                    .py(px(theme::layout::space_2()))
                     .rounded(px(theme::corner::radius(4.0)))
                     .bg(theme.surface_raised)
                     .border_1()
