@@ -859,8 +859,12 @@ pub struct NotesApp {
     readable_line_length: bool,
     /// Toast/snackbar queue (replaces status-bar notice text).
     toasts: crate::toast::ToastQueue,
-    toast_hovered: Option<u64>,
-    toast_timer_armed: bool,
+    /// Retry closures behind toast action buttons, by token.
+    toast_actions: HashMap<u64, toast::ToastRetry>,
+    next_toast_action: u64,
+    /// Generation of the armed toast wake-up timer; each arm
+    /// supersedes the previous one.
+    toast_timer_gen: u64,
     help_open: bool,
     git_status: crate::git::GitStatusMap,
     /// Bumped per refresh request; a background load landing with a
@@ -2018,8 +2022,9 @@ impl NotesApp {
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
             toasts: crate::toast::ToastQueue::default(),
-            toast_hovered: None,
-            toast_timer_armed: false,
+            toast_actions: HashMap::new(),
+            next_toast_action: 0,
+            toast_timer_gen: 0,
             help_open: false,
             git_status: crate::git::GitStatusMap::default(),
             git_status_generation: 0,
@@ -2523,7 +2528,8 @@ impl NotesApp {
         if std::env::var_os("SHOT_VAULT_SWITCHER").is_some() {
             this.vault_switcher_open = true;
         }
-        // SHOT_TOAST=export|error|stack: seeded toast cards.
+        // SHOT_TOAST=export|error|stack|gaps: seeded toast cards
+        // (gaps = progress + error/Retry + success stack).
         if let Ok(mode) = std::env::var("SHOT_TOAST") {
             match mode.as_str() {
                 "error" => this.show_error(
@@ -2531,6 +2537,7 @@ impl NotesApp {
                     &"Permission denied writing to Downloads (os error 13)",
                     cx,
                 ),
+                "gaps" => this.seed_toast_shot(cx),
                 "stack" => {
                     this.show_notice("Vault synced", cx);
                     this.show_notice(

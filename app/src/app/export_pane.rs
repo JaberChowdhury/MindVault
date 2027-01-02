@@ -254,6 +254,7 @@ impl NotesApp {
             multiple: false,
             prompt: Some("Export site to folder".into()),
         });
+        let notes = std::sync::Arc::new(notes);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
                 return;
@@ -261,32 +262,92 @@ impl NotesApp {
             let Some(out_dir) = paths.into_iter().next() else {
                 return;
             };
-            let result = export::export_site(&notes, &vault_name, &out_dir, &opts);
-            this.update(cx, |this, cx| match result {
-                Ok(report) => {
-                    let mut message = format!(
-                        "Site exported: {} pages to {}",
-                        report.pages,
-                        out_dir.display()
-                    );
-                    if report.assets_copied > 0 {
-                        message.push_str(&format!(", {} images copied", report.assets_copied));
+            this.update(cx, |this, cx| {
+                this.run_site_export(notes, vault_name, out_dir, opts, skipped, open_after, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Run the site export on a background executor with a progress
+    /// toast; failure offers Retry with the same notes/folder, so
+    /// fixing the cause (permissions, disk) and clicking Retry
+    /// re-exports without re-picking anything.
+    #[allow(clippy::too_many_arguments)]
+    fn run_site_export(
+        &mut self,
+        notes: std::sync::Arc<Vec<SiteNote>>,
+        vault_name: String,
+        out_dir: PathBuf,
+        opts: HtmlOptions,
+        skipped: usize,
+        open_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.progress_toast(
+            "export-site",
+            "Exporting site…",
+            Some(format!("{} pages", notes.len())),
+            None,
+            cx,
+        );
+        let bg_notes = notes.clone();
+        let bg_name = vault_name.clone();
+        let bg_dir = out_dir.clone();
+        let bg_opts = opts.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    export::export_site(&bg_notes, &bg_name, &bg_dir, &bg_opts)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.finish_progress_toast("export-site", cx);
+                match result {
+                    Ok(report) => {
+                        let mut message = format!(
+                            "Site exported: {} pages to {}",
+                            report.pages,
+                            out_dir.display()
+                        );
+                        if report.assets_copied > 0 {
+                            message.push_str(&format!(", {} images copied", report.assets_copied));
+                        }
+                        if report.unresolved_links > 0 {
+                            message.push_str(&format!(
+                                ", {} unresolved links left as text",
+                                report.unresolved_links
+                            ));
+                        }
+                        if skipped > 0 {
+                            message.push_str(&format!(", {skipped} unsaved notes skipped"));
+                        }
+                        this.export_done(message, cx);
+                        if open_after {
+                            cx.open_with_system(&out_dir.join("index.html"));
+                        }
                     }
-                    if report.unresolved_links > 0 {
-                        message.push_str(&format!(
-                            ", {} unresolved links left as text",
-                            report.unresolved_links
-                        ));
-                    }
-                    if skipped > 0 {
-                        message.push_str(&format!(", {skipped} unsaved notes skipped"));
-                    }
-                    this.export_done(message, cx);
-                    if open_after {
-                        cx.open_with_system(&out_dir.join("index.html"));
+                    Err(message) => {
+                        this.export_dialog.error = Some(message.clone());
+                        this.show_error_retry(
+                            "Site export failed",
+                            &message,
+                            move |this, cx| {
+                                this.run_site_export(
+                                    notes.clone(),
+                                    vault_name.clone(),
+                                    out_dir.clone(),
+                                    opts.clone(),
+                                    skipped,
+                                    open_after,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        );
                     }
                 }
-                Err(message) => this.export_failed(message, cx),
             })
             .ok();
         })
@@ -387,8 +448,24 @@ impl NotesApp {
                         cx,
                     );
                 }
-                Ok(PrintOutcome::Failed(message)) => this.export_failed(message, cx),
-                Err(message) => this.export_failed(format!("Print failed: {message}"), cx),
+                Ok(PrintOutcome::Failed(message)) => {
+                    this.export_dialog.error = Some(message.clone());
+                    this.show_error_retry(
+                        "Print failed",
+                        &message,
+                        move |this, cx| this.print_active_note(note, cx),
+                        cx,
+                    );
+                }
+                Err(message) => {
+                    this.export_dialog.error = Some(message.clone());
+                    this.show_error_retry(
+                        "Print failed",
+                        &message,
+                        move |this, cx| this.print_active_note(note, cx),
+                        cx,
+                    );
+                }
             })
             .ok();
         })

@@ -487,6 +487,26 @@ pub fn enqueue(vault: &Path, url: &str, date: &str, now_unix: u64) -> Result<boo
     Ok(true)
 }
 
+/// Manual retry (the toast's Retry button): make every queued
+/// entry due now, ignoring backoff. Returns how many entries were
+/// waiting. Automatic retries keep their backoff schedule — only
+/// an explicit user action lands here.
+pub fn make_due(vault: &Path, now_unix: u64) -> usize {
+    let mut queue = load_queue(vault);
+    let waiting = queue
+        .entries
+        .iter()
+        .filter(|entry| entry.next_retry_unix > now_unix)
+        .count();
+    for entry in &mut queue.entries {
+        entry.next_retry_unix = entry.next_retry_unix.min(now_unix);
+    }
+    if waiting > 0 {
+        let _ = save_queue(vault, &queue);
+    }
+    waiting
+}
+
 pub fn backoff_secs(attempts: u32) -> u64 {
     BACKOFF_SECS
         .get(attempts.saturating_sub(1) as usize)
@@ -782,6 +802,10 @@ mod tests {
         assert!(queue.entries[0].note_path.is_some());
         // Not due yet: no second attempt.
         assert!(process_due(&vault, 20).is_empty());
+        // Manual retry (toast Retry button) bypasses the backoff.
+        assert_eq!(make_due(&vault, 20), 1);
+        assert_eq!(process_due(&vault, 20).len(), 1);
+        assert_eq!(load_queue(&vault).entries[0].attempts, 2);
         let _ = std::fs::remove_dir_all(&vault);
     }
 }

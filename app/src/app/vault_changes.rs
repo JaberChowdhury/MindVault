@@ -4225,22 +4225,21 @@ impl NotesApp {
         if is_error {
             crate::diagnostics::error("status bar", &message);
         }
-        self.toasts.push(crate::toast::Toast {
-            id: 0,
-            kind: if is_error {
-                crate::toast::ToastKind::Error
-            } else {
-                crate::toast::ToastKind::Success
-            },
-            title: crate::toast::parse_notice(&message).0,
-            detail: crate::toast::parse_notice(&message).1,
-            path: crate::toast::parse_notice(&message).2,
-            created_ms: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0),
-            progress: None,
-        });
+        let (title, detail, path) = crate::toast::parse_notice(&message);
+        let kind = if is_error {
+            crate::toast::ToastKind::Error
+        } else {
+            crate::toast::ToastKind::Success
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let mut toast = crate::toast::Toast::new(kind, title, now_ms);
+        toast.detail = detail;
+        toast.path = path;
+        self.toasts.push(toast);
+        self.prune_toast_actions();
     }
 
     /// Ask before deleting a note. Every delete entry point (explorer and
