@@ -460,6 +460,11 @@ pub const MENU_IN: MotionSpec = MotionSpec::new(140, EASE);
 pub const MENU_OUT: MotionSpec = MotionSpec::new(100, EASE);
 /// Dialog-in: 0.18s (scale 0.96→1 approximated).
 pub const DIALOG_IN: MotionSpec = MotionSpec::new(180, EASE);
+/// Toast-in: 0.24s expo-out slide from the right edge + fade.
+pub const TOAST_IN: MotionSpec = MotionSpec::new(240, EASE_OUT_EXPO);
+/// Toast-out: 0.16s slide back to the right edge + fade — quicker
+/// than the entrance, same convention as [`MENU_OUT`].
+pub const TOAST_OUT: MotionSpec = MotionSpec::new(160, EASE);
 /// Boot splash exit: 0.5s fade + 6px lift after a 0.15s hold.
 pub const SPLASH_OUT: MotionSpec = MotionSpec::new(500, EASE).with_delay(150);
 /// Sidebar / pane width+height transitions: 200ms ease-out.
@@ -550,6 +555,32 @@ where
 {
     element.with_animation(id, DIALOG_IN.animation(), |el, t| {
         el.relative().opacity(t).top(px(2.0 * (1.0 - t)))
+    })
+}
+
+/// Toast entrance over [`TOAST_IN`]: fade + slide in from the right
+/// edge (relative `left` inset, so siblings in the stack never move).
+/// Reduced motion is honored by gpui itself (see crate docs): the
+/// animation snaps to its end state and schedules no frames.
+pub fn toast_in<E>(id: impl Into<ElementId>, element: E) -> AnimationElement<E>
+where
+    E: Styled + IntoElement + 'static,
+{
+    element.with_animation(id, TOAST_IN.animation(), |el, t| {
+        el.relative().opacity(t).left(px(24.0 * (1.0 - t)))
+    })
+}
+
+/// Toast exit: the reverse of [`toast_in`] over [`TOAST_OUT`]. Like
+/// [`menu_out`], the eased progress `t` comes from the caller (the
+/// queue's wall-clock leaving instant) so a remount mid-exit cannot
+/// replay from full opacity; the wrapper only pumps frames.
+pub fn toast_out<E>(id: impl Into<ElementId>, t: f32, element: E) -> AnimationElement<E>
+where
+    E: Styled + IntoElement + 'static,
+{
+    element.with_animation(id, TOAST_OUT.animation(), move |el, _| {
+        el.relative().opacity(1.0 - t).left(px(24.0 * t))
     })
 }
 

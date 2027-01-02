@@ -392,12 +392,14 @@ impl NotesApp {
         }
         self.sync_panel.busy = Some("Git sync".to_string());
         self.sync_panel.status = SyncStatus::Syncing("git".to_string());
+        self.progress_toast("sync", "Syncing…", Some("Git".to_string()), None, cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move { crate::sync::git_sync_once(&vault) })
                 .await;
             this.update(cx, |this, cx| {
                 this.sync_panel.busy = None;
+                this.finish_progress_toast("sync", cx);
                 match result {
                     Ok(report) => {
                         this.sync_panel.conflicts = report.conflicts.clone();
@@ -416,7 +418,12 @@ impl NotesApp {
                     Err(error) => {
                         this.sync_panel.status = SyncStatus::Error(error.clone());
                         this.sync_panel.set_message(error.clone(), true);
-                        this.show_notice(error, cx);
+                        this.show_error_retry(
+                            "Git sync failed",
+                            &error,
+                            |this, cx| this.run_git_sync(cx),
+                            cx,
+                        );
                     }
                 }
                 this.refresh_git_status(cx);
@@ -572,6 +579,13 @@ impl NotesApp {
         self.sync_panel.busy = Some(label.to_string());
         if !dry_run {
             self.sync_panel.status = SyncStatus::Syncing(remote.kind.label().to_string());
+            self.progress_toast(
+                "sync",
+                "Syncing…",
+                Some(remote.kind.label().to_string()),
+                None,
+                cx,
+            );
         }
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -590,6 +604,7 @@ impl NotesApp {
                 .await;
             this.update(cx, |this, cx| {
                 this.sync_panel.busy = None;
+                this.finish_progress_toast("sync", cx);
                 match result {
                     Ok((plan, report, target)) => {
                         let summary = format!("{target}: {}", report.summary());
@@ -624,7 +639,12 @@ impl NotesApp {
                     Err(error) => {
                         this.sync_panel.status = SyncStatus::Error(error.clone());
                         this.sync_panel.set_message(error.clone(), true);
-                        this.show_notice(error, cx);
+                        this.show_error_retry(
+                            "Remote sync failed",
+                            &error,
+                            move |this, cx| this.run_remote_sync(dry_run, cx),
+                            cx,
+                        );
                     }
                 }
                 this.refresh_git_status(cx);

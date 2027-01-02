@@ -395,9 +395,15 @@ impl NotesApp {
                             this.updater.state = UpdateState::Idle;
                         }
                         // Auto checks fail silently (offline is
-                        // normal); a manual check says what happened.
+                        // normal); a manual check says what happened
+                        // and offers an immediate retry.
                         if manual {
-                            this.show_notice(error, cx);
+                            this.show_error_retry(
+                                "Update check failed",
+                                &error,
+                                |this, cx| this.check_for_updates(cx),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -478,6 +484,17 @@ impl NotesApp {
             update: Box::new(update.clone()),
             downloaded: 0,
         };
+        self.progress_toast(
+            "update-download",
+            "Downloading update…",
+            Some(format!(
+                "MindVault {} · {:.1} MB",
+                update.version,
+                update.asset.size as f64 / 1_000_000.0
+            )),
+            Some(0.0),
+            cx,
+        );
         cx.notify();
 
         // Progress: poll the staged archive's size while curl
@@ -497,9 +514,30 @@ impl NotesApp {
                             downloaded,
                         } if held.version == progress_update.version => {
                             *downloaded = bytes;
-                            if held.asset.size > 0 && bytes >= held.asset.size {
+                            let size = held.asset.size;
+                            let version = held.version.clone();
+                            if size > 0 && bytes >= size {
                                 let held = held.clone();
                                 this.updater.state = UpdateState::Installing { update: held };
+                                this.progress_toast(
+                                    "update-download",
+                                    "Installing update…",
+                                    Some(format!("MindVault {version}")),
+                                    None,
+                                    cx,
+                                );
+                            } else if size > 0 {
+                                this.progress_toast(
+                                    "update-download",
+                                    "Downloading update…",
+                                    Some(format!(
+                                        "MindVault {version} · {:.1} MB of {:.1} MB",
+                                        bytes as f64 / 1_000_000.0,
+                                        size as f64 / 1_000_000.0
+                                    )),
+                                    Some(bytes as f32 / size as f32),
+                                    cx,
+                                );
                             }
                             cx.notify();
                             true
@@ -530,6 +568,7 @@ impl NotesApp {
                 })
                 .await;
             this.update(cx, |this, cx| {
+                this.finish_progress_toast("update-download", cx);
                 match result {
                     Ok(InstallOutcome::Restart { exe }) => {
                         // Installed. Ask, don't restart (Zed-style):
@@ -559,9 +598,15 @@ impl NotesApp {
                     Err(message) => {
                         this.updater.pill_open = false;
                         this.updater.state = UpdateState::Failed {
-                            message,
+                            message: message.clone(),
                             update: Some(Box::new(update.clone())),
                         };
+                        this.show_error_retry(
+                            "Update download failed",
+                            &message,
+                            |this, cx| this.install_update(cx),
+                            cx,
+                        );
                     }
                 }
                 cx.notify();

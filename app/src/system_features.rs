@@ -605,6 +605,7 @@ impl NotesApp {
         }
         self.system.busy = true;
         self.system.message = Some("Backing up…".to_string());
+        self.progress_toast("backup", "Backing up…", None, None, cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -626,6 +627,7 @@ impl NotesApp {
                 .await;
             this.update(cx, |this, cx| {
                 this.system.busy = false;
+                this.finish_progress_toast("backup", cx);
                 match result {
                     Ok(report) => {
                         this.system.message = Some(format!(
@@ -644,7 +646,12 @@ impl NotesApp {
                     }
                     Err(error) => {
                         this.system.message = Some(error.clone());
-                        this.show_error("Backup failed", &error, cx);
+                        this.show_error_retry(
+                            "Backup failed",
+                            &error,
+                            |this, cx| this.run_backup_now(cx),
+                            cx,
+                        );
                     }
                 }
                 cx.notify();

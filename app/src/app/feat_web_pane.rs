@@ -342,8 +342,8 @@ impl NotesApp {
                 // Modal stays open showing fetch progress; a
                 // progress toast mirrors it if MD closes the modal.
                 self.feat_web_set(Some("Fetching link data…".into()), None, true, cx);
-                self.show_toast(
-                    crate::toast::ToastKind::Progress,
+                self.progress_toast(
+                    "link-fetch",
                     "Fetching link data…",
                     Some(url.clone()),
                     None,
@@ -378,7 +378,7 @@ impl NotesApp {
                 .await;
             let remaining = feat_links::load_queue(&vault).entries.len();
             this.update(cx, |this, cx| {
-                this.toasts.dismiss_progress("Fetching link data…");
+                this.finish_progress_toast("link-fetch", cx);
                 if this
                     .feat_web
                     .as_ref()
@@ -389,11 +389,32 @@ impl NotesApp {
                 for outcome in outcomes {
                     match outcome {
                         Ok(processed) if processed.fallback => {
-                            this.show_notice(
-                                format!(
-                                    "Link saved; fetch failed ({}), will retry automatically",
+                            // Retry bypasses the automatic backoff
+                            // (make_due) so the button visibly
+                            // re-fetches now, not in a minute.
+                            this.show_error_retry(
+                                "Link fetch failed",
+                                &format!(
+                                    "{} — the link was saved and will also retry automatically.",
                                     processed.error.as_deref().unwrap_or("network error")
                                 ),
+                                |this, cx| {
+                                    if let Some(vault) = this.vault_path.clone() {
+                                        let now = std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .map(|d| d.as_secs())
+                                            .unwrap_or(0);
+                                        feat_links::make_due(&vault, now);
+                                    }
+                                    this.progress_toast(
+                                        "link-fetch",
+                                        "Fetching link data…",
+                                        None,
+                                        None,
+                                        cx,
+                                    );
+                                    this.process_link_queue(cx);
+                                },
                                 cx,
                             );
                         }
@@ -406,7 +427,21 @@ impl NotesApp {
                                 cx,
                             );
                         }
-                        Err(message) => this.show_notice(message, cx),
+                        Err(message) => this.show_error_retry(
+                            "Link fetch failed",
+                            &message,
+                            |this, cx| {
+                                if let Some(vault) = this.vault_path.clone() {
+                                    let now = std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_secs())
+                                        .unwrap_or(0);
+                                    feat_links::make_due(&vault, now);
+                                }
+                                this.process_link_queue(cx);
+                            },
+                            cx,
+                        ),
                     }
                 }
                 cx.notify();
