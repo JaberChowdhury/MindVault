@@ -30,7 +30,28 @@ const links = [
   <link href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400&display=swap" rel="stylesheet" />
   <ClientRouter />
-  <script is:inline>document.documentElement.classList.add('js');try{const s=localStorage.getItem('mv-scheme');if(s)document.documentElement.dataset.scheme=s;document.documentElement.dataset.platform='macos';}catch{}</script>
+  <script is:inline>document.documentElement.classList.add('js');try{const s=localStorage.getItem('mv-scheme');if(s==='dark'||s==='light'){document.documentElement.dataset.scheme=s;document.documentElement.style.colorScheme=s;}document.documentElement.dataset.platform='macos';}catch{}</script>
+  <script is:inline>
+    /* ClientRouter swaps <html> attributes on navigation; carry the
+       persisted scheme into the incoming document before paint. */
+    if (!window.__mvSchemeBound) {
+      window.__mvSchemeBound = true;
+      const applyScheme = (doc) => {
+        try {
+          const s = localStorage.getItem('mv-scheme');
+          if (s === 'dark' || s === 'light') {
+            doc.documentElement.dataset.scheme = s;
+            doc.documentElement.style.colorScheme = s;
+          }
+          doc.documentElement.dataset.platform = 'macos';
+          doc.documentElement.dataset.theme = 'coral';
+        } catch {}
+      };
+      document.addEventListener('astro:before-swap', (e) => applyScheme(e.newDocument));
+      document.addEventListener('astro:after-swap', () => applyScheme(document));
+      document.addEventListener('astro:page-load', () => applyScheme(document));
+    }
+  </script>
   <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
   <meta name="theme-color" content="#fff3e0" />
 </head>
