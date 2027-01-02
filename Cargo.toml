@@ -93,7 +93,7 @@ tree-sitter-java = "0.23.5"
 tree-sitter-c-sharp = "0.23.1"
 tree-sitter-lua = "0.2.0"
 tree-sitter-ruby = "0.23.1"
-tree-sitter-php = "0.24.2"
+tree-sitter-php = "0.26.0"
 tree-sitter-html = "0.23"
 tree-sitter-css = "0.25"
 # Lucide. `bezel-icons` names 84 of its 1834 statics; the linker drops the rest.
