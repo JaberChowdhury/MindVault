@@ -2995,7 +2995,7 @@ dependencies = [
  "rten",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -3042,7 +3042,7 @@ name = "feat-voice"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tinyasr",
 ]
 
@@ -4822,7 +4822,7 @@ dependencies = [
  "rquickjs",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "spellbook",
  "svg2pdf",
  "toml 0.8.23",

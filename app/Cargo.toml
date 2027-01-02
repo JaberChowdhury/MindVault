@@ -108,7 +108,7 @@ rand = "0.9"
 # unembedded-font PDFs still paint offline.
 hayro = "0.10"
 # Auto-update checksum verification (see update.rs); already in the lockfile.
-sha2 = "0.10"
+sha2 = "0.11"
 # Local file log sink + opt-in crash log (see diagnostics.rs); already
 # in the workspace lockfile, no tracing-subscriber needed.
 tracing.workspace = true
