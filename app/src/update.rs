@@ -1339,7 +1339,6 @@ pub(crate) fn swap_binaries(
     Ok(done.into_iter().map(|(target, _)| target).collect())
 }
 
-
 /// Copy the archive's icons into the hicolor theme and rewrite the
 /// desktop entry, then refresh caches. Best-effort: a failure here
 /// must never fail an otherwise good binary update.
@@ -1367,7 +1366,9 @@ pub(crate) fn refresh_linux_icons(extracted: &Path, home: &Path) -> usize {
     let mut copied = 0;
     if let Some(svg) = find(extracted, "assets/icon/mindvault.svg", 3) {
         let dest = hicolor.join("scalable/apps/mindvault.svg");
-        if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        if dest
+            .parent()
+            .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
             && std::fs::copy(&svg, &dest).is_ok()
         {
             copied += 1;
@@ -1380,7 +1381,9 @@ pub(crate) fn refresh_linux_icons(extracted: &Path, home: &Path) -> usize {
             3,
         ) {
             let dest = hicolor.join(format!("{size}x{size}/apps/mindvault.png"));
-            if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+            if dest
+                .parent()
+                .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
                 && std::fs::copy(&png, &dest).is_ok()
             {
                 copied += 1;
@@ -2053,16 +2056,22 @@ mod tests {
         let home = base.join("home");
         std::fs::create_dir_all(extracted.join("assets/icon/png")).unwrap();
         std::fs::write(extracted.join("assets/icon/mindvault.svg"), b"<svg/>").unwrap();
-        std::fs::write(extracted.join("assets/icon/png/mindvault-512.png"), b"new icon").unwrap();
+        std::fs::write(
+            extracted.join("assets/icon/png/mindvault-512.png"),
+            b"new icon",
+        )
+        .unwrap();
         let stale = home.join(".local/share/icons/hicolor/512x512/apps");
         std::fs::create_dir_all(&stale).unwrap();
         std::fs::write(stale.join("mindvault.png"), b"old icon").unwrap();
         assert_eq!(refresh_linux_icons(&base.join("extracted"), &home), 2);
-        assert_eq!(std::fs::read(stale.join("mindvault.png")).unwrap(), b"new icon");
-        let desktop = std::fs::read_to_string(
-            home.join(".local/share/applications/mindvault.desktop"),
-        )
-        .unwrap();
+        assert_eq!(
+            std::fs::read(stale.join("mindvault.png")).unwrap(),
+            b"new icon"
+        );
+        let desktop =
+            std::fs::read_to_string(home.join(".local/share/applications/mindvault.desktop"))
+                .unwrap();
         assert!(desktop.contains("512x512/apps/mindvault.png"));
         assert!(desktop.contains("StartupWMClass=mindvault"));
         let _ = std::fs::remove_dir_all(&base);

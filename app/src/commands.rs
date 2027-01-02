@@ -3967,8 +3967,14 @@ pub(crate) fn bind_all(cx: &mut App, overrides: &Overrides) {
         if let Some(command) = command(id)
             && effective_chord(command, overrides) == default_chord(command)
             && let Some(chord) = default_chord(command)
-            && let Ok(binding) =
-                KeyBinding::load(&chord.gpui_chord(), (command.action)(), None, false, None, cx)
+            && let Ok(binding) = KeyBinding::load(
+                &chord.gpui_chord(),
+                (command.action)(),
+                None,
+                false,
+                None,
+                cx,
+            )
         {
             cx.bind_keys([binding]);
         }
