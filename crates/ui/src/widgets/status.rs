@@ -92,7 +92,7 @@ pub trait Status: ThemeExt {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(theme::layout::space_6()))
                     .when_some(meta, |cluster, meta| {
                         cluster.child(
                             div()
@@ -153,9 +153,9 @@ pub trait Status: ThemeExt {
         let red = theme.danger; // red-400
         let red_text = theme.danger_muted; // red-300
         div()
-            .mt(px(16.0))
-            .px(px(16.0))
-            .py(px(12.0))
+            .mt(px(theme::layout::space_16()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_12()))
             .rounded(px(Theme::surface_radius()))
             .border_1()
             .border_color(red.opacity(0.2))
@@ -167,7 +167,7 @@ pub trait Status: ThemeExt {
             .items_start()
             .gap(px(Theme::SPACE))
             .child(
-                div().flex_none().mt(px(2.0)).child(
+                div().flex_none().mt(px(theme::layout::space_2())).child(
                     crate::icons::icon(crate::icons::glyph::TriangleAlert)
                         .size(px(theme::icon_scale::size(16.0)))
                         .text_color(red_text.opacity(0.9)),
@@ -184,9 +184,9 @@ pub trait Status: ThemeExt {
         let amber = theme.warning; // amber-400
         let amber_text = theme.warning_muted; // amber-200
         div()
-            .mt(px(8.0))
-            .px(px(16.0))
-            .py(px(10.0))
+            .mt(px(theme::layout::space_8()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_10()))
             .rounded(px(Theme::surface_radius()))
             .border_1()
             .border_color(amber.opacity(0.2))
@@ -198,7 +198,7 @@ pub trait Status: ThemeExt {
             .items_start()
             .gap(px(Theme::SPACE))
             .child(
-                div().flex_none().mt(px(2.0)).child(
+                div().flex_none().mt(px(theme::layout::space_2())).child(
                     crate::icons::icon(crate::icons::glyph::TriangleAlert)
                         .size(px(theme::icon_scale::size(14.0)))
                         .text_color(amber_text.opacity(0.9)),
@@ -211,12 +211,12 @@ pub trait Status: ThemeExt {
     fn status_bar(&self) -> Div {
         let theme = self.theme();
         div()
-            .h(px(30.0))
+            .h(px(theme::layout::HEIGHT_30))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .px(px(8.0))
+            .gap(px(theme::layout::space_8()))
+            .px(px(theme::layout::space_8()))
             .border_t_1()
             .border_color(theme.border)
             .text_style(TextStyle::Caption)

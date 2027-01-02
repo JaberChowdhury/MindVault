@@ -780,7 +780,7 @@ fn message_line(app: &NotesApp, theme: &Theme) -> Option<AnyElement> {
 }
 
 fn capture_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
-    let mut col = stack::column().gap(px(12.0));
+    let mut col = stack::column().gap(px(theme::layout::space_12()));
     col = col.child(text(
         theme,
         "Append a timestamped entry to Inbox.md, then triage it into a note when ready. \
@@ -789,7 +789,7 @@ fn capture_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
         true,
     ));
     col = col.child(app.system.capture_text.clone());
-    col = col.child(stack::row().gap(px(8.0)).child(button(
+    col = col.child(stack::row().gap(px(theme::layout::space_8())).child(button(
         theme,
         "sys-capture-submit",
         "Capture to inbox",
@@ -814,7 +814,7 @@ fn capture_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             );
             col = col.child(
                 stack::row()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .items_center()
                     .child(
                         gpui::div()
@@ -867,7 +867,7 @@ fn voice_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
         )
     };
     let mut col = stack::column()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .child(text(
             theme,
             "Speak, and your words land in the note.",
@@ -875,7 +875,7 @@ fn voice_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
         ))
         .child(
             stack::row()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(button(
                     theme,
                     "sys-voice-lang-en",
@@ -931,7 +931,7 @@ fn voice_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
             .child(app.system.audio_path.clone())
             .child(
                 stack::row()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(button(
                         theme,
                         "sys-voice-transcribe",
@@ -987,7 +987,7 @@ fn backup_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         "Encryption: off (plain .zip)"
     };
     let mut col = stack::column()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .child(text(
             theme,
             "Zip of the whole vault (excluding .mindvault/cache and target/) with a SHA-256 manifest. \
@@ -1003,7 +1003,7 @@ fn backup_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(app.system.backup_dest.clone())
         .child(
             stack::row()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(gpui::div().flex_1().child(app.system.backup_retention.clone()))
                 .child(gpui::div().flex_1().child(app.system.backup_interval.clone())),
         )
@@ -1022,7 +1022,7 @@ fn backup_body(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     }
     col = col.child(
         stack::row()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(button(
                 theme,
                 "sys-backup-run",
@@ -1077,14 +1077,14 @@ pub(crate) fn render_modal(
         )
         .child(
             crate::modal::card(theme)
-                .w(px(640.0))
-                .max_h(px(760.0))
+                .w(px(theme::layout::WIDTH_640))
+                .max_h(px(theme::layout::HEIGHT_760))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(crate::modal::topbar(theme, title, close))
                 .child(
                     gpui::div()
                         .id("sys-modal-body")
-                        .p(px(20.0))
+                        .p(px(theme::layout::space_20()))
                         .overflow_y_scroll()
                         .child(body),
                 ),
@@ -1110,7 +1110,7 @@ pub(crate) fn settings_section(
             None,
             None,
             [gpui::div()
-                .p(px(16.0))
+                .p(px(theme::layout::space_16()))
                 .child(shell::hint(
                     theme,
                     "This feature is off. Turn it on above to use it.",
@@ -1133,6 +1133,9 @@ pub(crate) fn settings_section(
         },
         None,
         None,
-        [gpui::div().p(px(16.0)).child(body).into_any_element()],
+        [gpui::div()
+            .p(px(theme::layout::space_16()))
+            .child(body)
+            .into_any_element()],
     )
 }

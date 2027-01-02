@@ -295,7 +295,7 @@ impl IconPicker {
         if self.shown.is_empty() {
             return div()
                 .px(px(popover::MENU_ROW_INSET))
-                .py(px(8.0))
+                .py(px(theme::layout::space_8()))
                 .text_style(TextStyle::Body)
                 .text_color(theme.text_muted)
                 .child("No matches")

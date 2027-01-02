@@ -122,7 +122,9 @@ impl NotesApp {
         if self.toasts.is_empty() {
             return gpui::div().into_any_element();
         }
-        let mut stack = stack::column().gap(px(8.0)).w(px(360.0));
+        let mut stack = stack::column()
+            .gap(px(theme::layout::space_8()))
+            .w(px(theme::layout::WIDTH_360));
         for toast in self.toasts.toasts() {
             let (icon, color) = match toast.kind {
                 ToastKind::Success => (glyph::Check, theme.success),
@@ -132,9 +134,9 @@ impl NotesApp {
             let id = toast.id;
             let mut card = stack::column()
                 .id(("toast", id))
-                .gap(px(6.0))
-                .px(px(14.0))
-                .py(px(12.0))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_12()))
                 .rounded(px(theme::corner::radius(12.0)))
                 .bg(theme.modal_bg())
                 .border_1()
@@ -149,7 +151,7 @@ impl NotesApp {
                 .child(
                     stack::row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(theme::layout::space_8()))
                         .child(
                             ui::icons::icon(icon)
                                 .size(crate::ui_tokens::icon_14())
@@ -178,7 +180,7 @@ impl NotesApp {
             if let Some(detail) = &toast.detail {
                 card = card.child(
                     gpui::div()
-                        .pl(px(22.0))
+                        .pl(px(theme::layout::space_22()))
                         .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(detail.clone()),
@@ -188,22 +190,24 @@ impl NotesApp {
                 let frac = toast.progress.unwrap_or(0.35).clamp(0.0, 1.0);
                 card = card.child(
                     gpui::div()
-                        .ml(px(22.0))
-                        .h(px(4.0))
-                        .rounded(px(2.0))
+                        .ml(px(theme::layout::space_22()))
+                        .h(px(theme::layout::HEIGHT_4))
+                        .rounded(px(theme::layout::RADIUS_2))
                         .bg(theme.surface_card)
                         .child(
                             gpui::div()
                                 .h_full()
                                 .w(px(300.0 * frac))
-                                .rounded(px(2.0))
+                                .rounded(px(theme::layout::RADIUS_2))
                                 .bg(theme.accent),
                         ),
                 );
             }
             // Actions: file toasts get Open / Show in folder /
             // Copy path; errors get Copy details.
-            let mut actions = stack::row().gap(px(6.0)).pl(px(22.0));
+            let mut actions = stack::row()
+                .gap(px(theme::layout::space_6()))
+                .pl(px(theme::layout::space_22()));
             let mut has_actions = false;
             if let Some(path) = &toast.path {
                 has_actions = true;
@@ -272,8 +276,8 @@ impl NotesApp {
         }
         gpui::div()
             .absolute()
-            .bottom(px(40.0))
-            .right(px(16.0))
+            .bottom(px(theme::layout::space_40()))
+            .right(px(theme::layout::space_16()))
             .child(stack)
             .into_any_element()
     }

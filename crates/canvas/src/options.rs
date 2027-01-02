@@ -279,7 +279,7 @@ pub fn guides(frame: &Frame, caught: &[Guide], window: &mut Window, cx: &mut App
             Axis::X => (point(at, from), point(at, to)),
             Axis::Y => (point(from, at), point(to, at)),
         };
-        let mut path = PathBuilder::stroke(px(1.0));
+        let mut path = PathBuilder::stroke(px(theme::layout::LENGTH_1));
         path.move_to(pt(frame.screen(a)));
         path.line_to(pt(frame.screen(b)));
         if let Ok(path) = path.build() {

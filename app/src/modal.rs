@@ -61,9 +61,9 @@ pub fn topbar_with(
         .w_full()
         .h(px(TOPBAR_H))
         .items_center()
-        .gap(px(8.0))
-        .pl(px(16.0))
-        .pr(px(8.0))
+        .gap(px(theme::layout::space_8()))
+        .pl(px(theme::layout::space_16()))
+        .pr(px(theme::layout::space_8()))
         .bg(theme.sidebar_bg())
         .border_b_1()
         .border_color(theme.border_faint)
@@ -87,14 +87,14 @@ pub fn content_header(theme: &Theme, title: &str, description: &str) -> Div {
         .flex_none()
         .w_full()
         .items_start()
-        .px(px(28.0))
-        .pt(px(22.0))
-        .pb(px(16.0))
+        .px(px(theme::layout::space_28()))
+        .pt(px(theme::layout::space_22()))
+        .pb(px(theme::layout::space_16()))
         .border_b_1()
         .border_color(theme.border_faint)
         .child(
             stack::column()
-                .gap(px(4.0))
+                .gap(px(theme::layout::space_4()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_TITLE_LG)
@@ -114,7 +114,7 @@ pub fn content_header(theme: &Theme, title: &str, description: &str) -> Div {
 /// Opaque modal card shell: column, caller adds topbar + body.
 pub fn card(theme: &Theme) -> Div {
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .rounded(px(theme::corner::radius(RADIUS)))
         .border_1()
         .border_color(theme.border_strong)
@@ -138,7 +138,7 @@ pub fn backdrop(theme: &Theme, id: &'static str) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .p(px(24.0))
+        .p(px(theme::layout::space_24()))
         .bg(theme.scrim())
 }
 

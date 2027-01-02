@@ -140,7 +140,8 @@ impl Editor {
         }
         if let Some(scroll) = self.scroll.clone().filter(|_| step != 0.0) {
             let offset = scroll.offset();
-            let y = (offset.y - gpui::px(step)).clamp(-scroll.max_offset().y, gpui::px(0.0));
+            let y = (offset.y - gpui::px(step))
+                .clamp(-scroll.max_offset().y, gpui::px(theme::layout::LENGTH_0));
             scroll.set_offset(gpui::point(offset.x, y));
         }
         self.follow(at, cx);

@@ -70,7 +70,7 @@ impl Render for PendingKeys {
             popover::popover_card(theme)
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(px(theme::layout::space_4()))
                 .text_style(TextStyle::Callout)
                 .child(
                     div()
@@ -83,7 +83,7 @@ impl Render for PendingKeys {
                         .flex()
                         .flex_row()
                         .gap(px(Theme::SPACE))
-                        .child(div().min_w(px(48.0)).child(keys))
+                        .child(div().min_w(px(theme::layout::WIDTH_48)).child(keys))
                         .child(div().text_color(theme.text_muted).child(label))
                 }))
         })

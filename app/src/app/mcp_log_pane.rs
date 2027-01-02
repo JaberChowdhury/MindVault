@@ -160,7 +160,8 @@ impl NotesApp {
             pane.entries = mcp_log::read_tail(&vault, 500);
             if pane.auto_scroll {
                 let max = pane.scroll.max_offset();
-                pane.scroll.set_offset(gpui::point(px(0.0), -max.y));
+                pane.scroll
+                    .set_offset(gpui::point(px(theme::layout::LENGTH_0), -max.y));
             }
             cx.notify();
         }
@@ -222,9 +223,9 @@ impl NotesApp {
                 gpui::div()
                     .id(id)
                     .flex_none()
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .rounded(px(999.0))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_5()))
+                    .rounded(px(theme::layout::RADIUS_PILL))
                     .bg(bg)
                     .border_1()
                     .border_color(theme.border_faint)
@@ -239,9 +240,9 @@ impl NotesApp {
         let toolbar = stack::row()
             .flex_none()
             .items_center()
-            .gap(px(8.0))
-            .px(px(16.0))
-            .py(px(10.0))
+            .gap(px(theme::layout::space_8()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_10()))
             .border_b_1()
             .border_color(theme.border_faint)
             .child(gpui::div().flex_1().min_w_0().child(filter))
@@ -341,17 +342,19 @@ impl NotesApp {
                 }),
             ));
 
-        let mut rows = stack::column().gap(px(2.0)).p(px(8.0));
+        let mut rows = stack::column()
+            .gap(px(theme::layout::space_2()))
+            .p(px(theme::layout::space_8()));
         if visible.is_empty() {
             rows = rows.child(
                 stack::column()
                     .items_center()
-                    .gap(px(6.0))
-                    .py(px(48.0))
+                    .gap(px(theme::layout::space_6()))
+                    .py(px(theme::layout::space_48()))
                     .child(
                         theme
                             .icon(glyph::Plug)
-                            .size(px(28.0))
+                            .size(px(theme::layout::SIZE_28))
                             .text_color(theme.text_faint),
                     )
                     .child(
@@ -388,7 +391,7 @@ impl NotesApp {
                 .take(8)
                 .collect::<String>();
             let mut row = stack::column()
-                .rounded(px(8.0))
+                .rounded(px(theme::layout::RADIUS_8))
                 .border_1()
                 .border_color(theme.border_faint)
                 .bg(theme.surface_raised)
@@ -396,16 +399,16 @@ impl NotesApp {
                     stack::row()
                         .id(SharedString::from(format!("mcp-log-row-{index}")))
                         .items_center()
-                        .gap(px(10.0))
-                        .px(px(12.0))
-                        .py(px(8.0))
+                        .gap(px(theme::layout::space_10()))
+                        .px(px(theme::layout::space_12()))
+                        .py(px(theme::layout::space_8()))
                         .cursor_pointer()
                         .child(
                             gpui::div()
                                 .flex_none()
-                                .w(px(8.0))
-                                .h(px(8.0))
-                                .rounded(px(999.0))
+                                .w(px(theme::layout::WIDTH_8))
+                                .h(px(theme::layout::HEIGHT_8))
+                                .rounded(px(theme::layout::RADIUS_PILL))
                                 .bg(status_color),
                         )
                         .child(
@@ -427,9 +430,9 @@ impl NotesApp {
                             row.child(
                                 gpui::div()
                                     .flex_none()
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(999.0))
+                                    .px(px(theme::layout::space_6()))
+                                    .py(px(theme::layout::space_1()))
+                                    .rounded(px(theme::layout::RADIUS_PILL))
                                     .bg(theme.surface)
                                     .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.text_muted)
@@ -474,9 +477,9 @@ impl NotesApp {
             if is_expanded {
                 let detail = |label: &'static str, text: &str| {
                     stack::column()
-                        .gap(px(4.0))
-                        .px(px(12.0))
-                        .pb(px(10.0))
+                        .gap(px(theme::layout::space_4()))
+                        .px(px(theme::layout::space_12()))
+                        .pb(px(theme::layout::space_10()))
                         .child(
                             gpui::div()
                                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -486,8 +489,8 @@ impl NotesApp {
                         )
                         .child(
                             gpui::div()
-                                .p(px(10.0))
-                                .rounded(px(6.0))
+                                .p(px(theme::layout::space_10()))
+                                .rounded(px(theme::layout::RADIUS_6))
                                 .bg(theme.surface)
                                 .border_1()
                                 .border_color(theme.border_faint)
@@ -512,11 +515,11 @@ impl NotesApp {
         let close = crate::modal::close_button(theme, painter, "mcp-log-close", "Close (Esc)")
             .on_click(cx.listener(|this, _, _, cx| this.close_mcp_log(cx)));
         let card = crate::modal::card(theme)
-            .w(px(860.0))
+            .w(px(theme::layout::WIDTH_860))
             // Compact windows: never wider/taller than the window.
             .max_w_full()
             .max_h_full()
-            .h(px(640.0))
+            .h(px(theme::layout::HEIGHT_640))
             .child(crate::modal::topbar(
                 theme,
                 &format!("MCP log — {total} calls, {errors} errors"),

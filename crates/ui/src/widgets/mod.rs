@@ -87,7 +87,7 @@ pub fn axis_fraction(
         gpui::Axis::Horizontal => (pointer.x - bounds.left(), bounds.size.width),
         gpui::Axis::Vertical => (pointer.y - bounds.top(), bounds.size.height),
     };
-    if extent <= px(0.0) {
+    if extent <= px(theme::layout::LENGTH_0) {
         return min;
     }
     (offset / extent).clamp(min, 1.0 - min)
@@ -98,7 +98,7 @@ pub fn axis_fraction(
 pub fn status_dot(tone: gpui::Hsla) -> gpui::Div {
     div()
         .flex_none()
-        .size(px(6.0))
+        .size(px(theme::layout::SIZE_6))
         .rounded(px(theme::corner::radius(999.0)))
         .bg(tone)
 }

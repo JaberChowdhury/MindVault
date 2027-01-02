@@ -63,7 +63,7 @@ pub fn shape(
     if let Ok(path) = filled.build() {
         window.paint_path(path, fill);
     }
-    let mut outline = PathBuilder::stroke(px(1.0));
+    let mut outline = PathBuilder::stroke(px(theme::layout::LENGTH_1));
     trace(&mut outline, shape, bounds, radius);
     if shape == Shape::Cylinder {
         // The front of the top rim, which the closed outline leaves out.
@@ -160,7 +160,7 @@ pub fn end(
         End::Cross => {
             let at = point(tip.x + out.x * size, tip.y + out.y * size);
             let r = size / 2.0;
-            let mut path = PathBuilder::stroke(px(1.5));
+            let mut path = PathBuilder::stroke(px(theme::layout::LENGTH_1_5));
             for (dx, dy) in [(1.0, 1.0), (1.0, -1.0)] {
                 path.move_to(pt(point(at.x - dx * r, at.y - dy * r)));
                 path.line_to(pt(point(at.x + dx * r, at.y + dy * r)));

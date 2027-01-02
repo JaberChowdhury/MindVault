@@ -107,7 +107,8 @@ impl RenderOnce for Button {
             .border_1()
             .border_color(super::RING_SLOT)
             .when(self.label_hidden, |el| {
-                el.px(px(0.0)).w(px(self.size.height()))
+                el.px(px(theme::layout::space_0()))
+                    .w(px(self.size.height()))
             });
         let (mut frame, tint) = appearance(theme, frame, self.style, self.role, None, enabled);
         if enabled && self.style == ButtonStyle::Ghost {

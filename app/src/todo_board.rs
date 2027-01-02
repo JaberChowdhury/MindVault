@@ -221,10 +221,10 @@ type GhostCards = Rc<RefCell<HashMap<String, GhostCard>>>;
 /// slightly translucent so the drop target reads under it.
 fn ghost_card(theme: &Theme, snap: &GhostCard) -> gpui::Div {
     let accent = snap.color.as_deref().and_then(|hex| strong(theme, hex));
-    let mut body = stack::column().gap(px(5.0)).child(
+    let mut body = stack::column().gap(px(theme::layout::space_5())).child(
         div()
             .text_size(crate::ui_tokens::TEXT_SUBHEAD)
-            .line_height(px(18.0))
+            .line_height(px(theme::layout::TEXT_18))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.text)
             .child(snap.title.clone()),
@@ -238,7 +238,7 @@ fn ghost_card(theme: &Theme, snap: &GhostCard) -> gpui::Div {
         );
     }
     if !snap.chips.is_empty() {
-        let mut chips = stack::row().flex_wrap().gap(px(5.0));
+        let mut chips = stack::row().flex_wrap().gap(px(theme::layout::space_5()));
         for chip in &snap.chips {
             chips = chips.child(pill(theme, chip.clone(), None));
         }
@@ -251,19 +251,19 @@ fn ghost_card(theme: &Theme, snap: &GhostCard) -> gpui::Div {
         .border_1()
         .border_color(theme.border)
         .bg(card_bg(theme))
-        .px(px(12.0))
-        .py(px(10.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_10()))
         .shadow(theme::hig::Elevation::Dialog.shadows())
         .opacity(0.92)
         .when_some(accent, |el, color| {
             el.child(
                 div()
                     .absolute()
-                    .left(px(0.0))
-                    .top(px(10.0))
-                    .bottom(px(10.0))
-                    .w(px(3.0))
-                    .rounded(px(999.0))
+                    .left(px(theme::layout::space_0()))
+                    .top(px(theme::layout::space_10()))
+                    .bottom(px(theme::layout::space_10()))
+                    .w(px(theme::layout::WIDTH_3))
+                    .rounded(px(theme::layout::RADIUS_PILL))
                     .bg(color),
             )
         })
@@ -1473,9 +1473,9 @@ fn chip_icon(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(6.0))
-        .px(px(10.0))
-        .py(px(5.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(Theme::control_radius()))
         .border_1()
         .border_color(if active {
@@ -1561,8 +1561,8 @@ fn modal_button(
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(label.clone())
-        .px(px(14.0))
-        .py(px(7.0))
+        .px(px(theme::layout::space_14()))
+        .py(px(theme::layout::space_7()))
         .rounded(px(Theme::control_radius()))
         .border_1()
         .border_color(border)
@@ -1588,8 +1588,8 @@ fn menu_row(
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .w_full()
-        .px(px(8.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(Theme::control_radius()))
         .text_size(crate::ui_tokens::TEXT_SMALL)
         .cursor_pointer()
@@ -1600,12 +1600,12 @@ fn menu_row(
 
 fn menu_panel(theme: &Theme) -> gpui::Div {
     stack::column()
-        .gap(px(2.0))
+        .gap(px(theme::layout::space_2()))
         .rounded(px(Theme::panel_radius()))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_overlay)
-        .p(px(6.0))
+        .p(px(theme::layout::space_6()))
 }
 
 /// Card chip: monochrome theme wash by default (tags, future due
@@ -1625,8 +1625,8 @@ fn pill(theme: &Theme, label: String, tint: Option<gpui::Hsla>) -> AnyElement {
     };
     div()
         .flex_none()
-        .px(px(7.0))
-        .py(px(1.0))
+        .px(px(theme::layout::space_7()))
+        .py(px(theme::layout::space_1()))
         .rounded(px(Theme::control_radius()))
         .border_1()
         .border_color(border)
@@ -1653,8 +1653,8 @@ fn swatch(
         .role(gpui::Role::Button)
         .aria_label(label.to_string())
         .flex_none()
-        .size(px(22.0))
-        .rounded(px(999.0))
+        .size(px(theme::layout::SIZE_22))
+        .rounded(px(theme::layout::RADIUS_PILL))
         .border_2()
         .border_color(if selected {
             theme.accent
@@ -1734,7 +1734,7 @@ fn description_preview(
     );
     Some(
         stack::column()
-            .gap(px(2.0))
+            .gap(px(theme::layout::space_2()))
             .child(body)
             .when(truncated, |col| {
                 col.child(
@@ -1757,9 +1757,9 @@ fn strip_shell(theme: &Theme) -> gpui::Div {
         .flex_none()
         .flex_wrap()
         .items_center()
-        .gap(px(6.0))
-        .px(px(16.0))
-        .py(px(8.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_8()))
         .border_b_1()
         .border_color(theme.border_faint)
 }
@@ -1894,7 +1894,11 @@ fn views_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -> An
     }
     if pane.inline == Some(Inline::SaveView) {
         strip = strip
-            .child(div().w(px(180.0)).child(pane.field.clone()))
+            .child(
+                div()
+                    .w(px(theme::layout::WIDTH_180))
+                    .child(pane.field.clone()),
+            )
             .child(
                 chip_icon(
                     theme,
@@ -2024,7 +2028,11 @@ fn templates_strip(theme: &Theme, pane: &TodoPane, cx: &mut Context<NotesApp>) -
         Some(Inline::ImportPath(kind)) => {
             let kind = kind.clone();
             strip = strip
-                .child(div().w(px(320.0)).child(pane.field.clone()))
+                .child(
+                    div()
+                        .w(px(theme::layout::WIDTH_320))
+                        .child(pane.field.clone()),
+                )
                 .child(
                     chip(
                         theme,
@@ -2181,11 +2189,13 @@ fn render_calendar(
         };
         (chrono::NaiveDate::from_ymd_opt(ny, nm, 1).unwrap_or_default() - first).num_days() as u32
     };
-    let mut grid = stack::column().gap(px(6.0)).p(px(16.0));
+    let mut grid = stack::column()
+        .gap(px(theme::layout::space_6()))
+        .p(px(theme::layout::space_16()));
     grid = grid.child(
         stack::row()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(
                 chip(theme, "todo-cal-prev".into(), "‹".into(), false).on_click(cx.listener(
                     |this, _, _, cx| {
@@ -2216,12 +2226,12 @@ fn render_calendar(
     );
     let today = todo_format::today();
     // Weekday header (Monday-first, matching the grid below).
-    let mut header_row = stack::row().gap(px(6.0));
+    let mut header_row = stack::row().gap(px(theme::layout::space_6()));
     for name in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] {
         header_row = header_row.child(
             div()
                 .flex_1()
-                .px(px(6.0))
+                .px(px(theme::layout::space_6()))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_faint)
@@ -2235,11 +2245,11 @@ fn render_calendar(
     let cells = lead + days_in_month as i64;
     let weeks = (cells + 6) / 7;
     for week in 0..weeks {
-        let mut row = stack::row().gap(px(6.0));
+        let mut row = stack::row().gap(px(theme::layout::space_6()));
         for slot in 0..7 {
             let day_num = week * 7 + slot - lead + 1;
             if day_num < 1 || day_num > days_in_month as i64 {
-                row = row.child(div().flex_1().min_h(px(84.0)));
+                row = row.child(div().flex_1().min_h(px(theme::layout::HEIGHT_84)));
                 continue;
             }
             let day = day_num as u32;
@@ -2251,9 +2261,9 @@ fn render_calendar(
                 .unwrap_or_default();
             let mut cell = stack::column()
                 .flex_1()
-                .min_h(px(84.0))
-                .gap(px(3.0))
-                .p(px(6.0))
+                .min_h(px(theme::layout::HEIGHT_84))
+                .gap(px(theme::layout::space_3()))
+                .p(px(theme::layout::space_6()))
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
                 .border_color(if date == today {
@@ -2289,8 +2299,8 @@ fn render_calendar(
                     cell = cell.child(
                         div()
                             .id(SharedString::from(format!("todo-cal-{id}")))
-                            .px(px(5.0))
-                            .py(px(2.0))
+                            .px(px(theme::layout::space_5()))
+                            .py(px(theme::layout::space_2()))
                             .rounded(px(Theme::control_radius()))
                             .bg(theme.element_hover)
                             .text_size(crate::ui_tokens::TEXT_CAPTION_PLUS)
@@ -2317,7 +2327,9 @@ fn render_calendar(
 
 fn render_timeline(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>) -> AnyElement {
     let bars = todo_v2::timeline(board);
-    let mut list = stack::column().gap(px(6.0)).p(px(16.0));
+    let mut list = stack::column()
+        .gap(px(theme::layout::space_6()))
+        .p(px(theme::layout::space_16()));
     if bars.is_empty() {
         list = list.child(shell::text(
             TextStyle::Callout,
@@ -2353,10 +2365,10 @@ fn render_timeline(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>)
         list = list.child(
             stack::row()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(theme::layout::space_10()))
                 .child(
                     div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .flex_none()
                         .truncate()
                         .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -2366,8 +2378,8 @@ fn render_timeline(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>)
                 .child(
                     div()
                         .flex_1()
-                        .h(px(18.0))
-                        .rounded(px(999.0))
+                        .h(px(theme::layout::HEIGHT_18))
+                        .rounded(px(theme::layout::RADIUS_PILL))
                         .bg(theme.element_hover)
                         .child(
                             div()
@@ -2375,7 +2387,7 @@ fn render_timeline(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>)
                                 .ml(gpui::relative(offset.clamp(0.0, 0.95)))
                                 .w(gpui::relative(width.clamp(0.03, (1.0 - offset).max(0.03))))
                                 .h_full()
-                                .rounded(px(999.0))
+                                .rounded(px(theme::layout::RADIUS_PILL))
                                 .bg(color.opacity(0.75))
                                 .cursor_pointer()
                                 .tooltip({
@@ -2389,7 +2401,7 @@ fn render_timeline(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>)
                 )
                 .child(
                     div()
-                        .w(px(150.0))
+                        .w(px(theme::layout::WIDTH_150))
                         .flex_none()
                         .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_muted)
@@ -2405,7 +2417,9 @@ fn render_timeline(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>)
 }
 
 fn render_archive(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>) -> AnyElement {
-    let mut list = stack::column().gap(px(6.0)).p(px(16.0));
+    let mut list = stack::column()
+        .gap(px(theme::layout::space_6()))
+        .p(px(theme::layout::space_16()));
     let archived: Vec<&TodoCard> = board.cards.iter().filter(|c| c.archived).collect();
     if archived.is_empty() {
         list = list.child(shell::text(
@@ -2423,8 +2437,8 @@ fn render_archive(theme: &Theme, board: &TodoBoard, cx: &mut Context<NotesApp>) 
         list = list.child(
             stack::row()
                 .items_center()
-                .gap(px(10.0))
-                .p(px(10.0))
+                .gap(px(theme::layout::space_10()))
+                .p(px(theme::layout::space_10()))
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
                 .border_color(theme.border_faint)
@@ -2520,9 +2534,9 @@ pub(crate) fn render(
         .flex_none()
         .flex_wrap()
         .items_center()
-        .gap(px(8.0))
-        .px(px(16.0))
-        .py(px(10.0))
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_10()))
         .border_b_1()
         .border_color(theme.border_faint)
         .child(
@@ -2531,11 +2545,16 @@ pub(crate) fn render(
                 .text_color(theme.text_muted),
         );
     if pane.inline == Some(Inline::RenameBoard) {
-        header = header.child(div().w(px(260.0)).flex_none().child(pane.field.clone()));
+        header = header.child(
+            div()
+                .w(px(theme::layout::WIDTH_260))
+                .flex_none()
+                .child(pane.field.clone()),
+        );
     } else {
         header = header.child(
             stack::column()
-                .gap(px(0.0))
+                .gap(px(theme::layout::space_0()))
                 .child(
                     div()
                         .id("todo-board-title")
@@ -2564,7 +2583,12 @@ pub(crate) fn render(
     }
     header = header
         .child(shell::spacer())
-        .child(div().w(px(200.0)).flex_none().child(pane.filter.clone()))
+        .child(
+            div()
+                .w(px(theme::layout::WIDTH_200))
+                .flex_none()
+                .child(pane.filter.clone()),
+        )
         .child(
             chip_icon(
                 theme,
@@ -2802,9 +2826,9 @@ pub(crate) fn render(
                 .flex_none()
                 .flex_wrap()
                 .items_center()
-                .gap(px(6.0))
-                .px(px(16.0))
-                .py(px(8.0))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_8()))
                 .border_b_1()
                 .border_color(theme.border_faint)
                 .child(shell::text(
@@ -2837,9 +2861,9 @@ pub(crate) fn render(
                     .flex_none()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(6.0))
-                    .px(px(16.0))
-                    .py(px(8.0))
+                    .gap(px(theme::layout::space_6()))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_8()))
                     .border_b_1()
                     .border_color(theme.border_faint)
                     .child(shell::text(
@@ -2878,9 +2902,9 @@ pub(crate) fn render(
             stack::row()
                 .flex_none()
                 .items_center()
-                .gap(px(10.0))
-                .px(px(16.0))
-                .py(px(8.0))
+                .gap(px(theme::layout::space_10()))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_8()))
                 .bg(theme.warning.opacity(0.14))
                 .border_b_1()
                 .border_color(theme.warning.opacity(0.4))
@@ -2913,11 +2937,11 @@ pub(crate) fn render(
             .flex_1()
             .items_center()
             .justify_center()
-            .gap(px(10.0))
-            .p(px(32.0))
+            .gap(px(theme::layout::space_10()))
+            .p(px(theme::layout::space_32()))
             .child(
                 ui::icons::icon(glyph::TriangleAlert)
-                    .size(px(28.0))
+                    .size(px(theme::layout::SIZE_28))
                     .text_color(theme.danger),
             )
             .child(shell::text(
@@ -2927,7 +2951,7 @@ pub(crate) fn render(
             ))
             .child(
                 div()
-                    .max_w(px(560.0))
+                    .max_w(px(theme::layout::WIDTH_560))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(error.clone()),
@@ -2939,7 +2963,7 @@ pub(crate) fn render(
             ))
             .child(
                 stack::row()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(
                         chip(theme, "todo-raw-copy".into(), "Save raw copy (.bak)".into(), false)
                             .on_click(cx.listener(|this, _, _, cx| this.todo_export_raw(cx))),
@@ -2972,11 +2996,11 @@ pub(crate) fn render(
             .flex_1()
             .items_center()
             .justify_center()
-            .gap(px(12.0))
-            .p(px(32.0))
+            .gap(px(theme::layout::space_12()))
+            .p(px(theme::layout::space_32()))
             .child(
                 ui::icons::icon(glyph::ListTodo)
-                    .size(px(36.0))
+                    .size(px(theme::layout::SIZE_36))
                     .text_color(theme.text_faint),
             )
             .child(shell::text(TextStyle::Title3, theme.text, "A blank board"))
@@ -2988,9 +3012,13 @@ pub(crate) fn render(
         if first_column {
             body = body.child(
                 stack::row()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .items_center()
-                    .child(div().w(px(240.0)).child(pane.field.clone()))
+                    .child(
+                        div()
+                            .w(px(theme::layout::WIDTH_240))
+                            .child(pane.field.clone()),
+                    )
                     .child(
                         chip(
                             theme,
@@ -3045,8 +3073,8 @@ pub(crate) fn render(
         |lane: Option<(&str, &str)>, window: &mut Window, cx: &mut Context<NotesApp>| {
             let mut row = stack::row()
                 .items_start()
-                .gap(px(14.0))
-                .p(px(14.0))
+                .gap(px(theme::layout::space_14()))
+                .p(px(theme::layout::space_14()))
                 .w_full()
                 .min_w_full();
             for column in &board.columns {
@@ -3069,9 +3097,9 @@ pub(crate) fn render(
             row = row.child(
                 stack::row()
                     .items_center()
-                    .gap(px(8.0))
-                    .px(px(16.0))
-                    .pt(px(10.0))
+                    .gap(px(theme::layout::space_8()))
+                    .px(px(theme::layout::space_16()))
+                    .pt(px(theme::layout::space_10()))
                     .child(
                         chip(
                             theme,
@@ -3102,12 +3130,12 @@ pub(crate) fn render(
             stack::column()
                 .flex_1()
                 .min_w(px(column_min_w))
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
                 .border_color(theme.border_faint)
                 .bg(column_bg(theme))
-                .p(px(12.0))
+                .p(px(theme::layout::space_12()))
                 .child(shell::text(
                     TextStyle::Callout,
                     theme.text_muted,
@@ -3116,7 +3144,7 @@ pub(crate) fn render(
                 .child(pane.field.clone())
                 .child(
                     stack::row()
-                        .gap(px(6.0))
+                        .gap(px(theme::layout::space_6()))
                         .child(
                             chip(theme, "todo-new-col-save".into(), "Add column".into(), true)
                                 .on_click(
@@ -3151,8 +3179,8 @@ pub(crate) fn render(
         page = page.child(
             div()
                 .absolute()
-                .left(px(420.0))
-                .top(px(240.0))
+                .left(px(theme::layout::space_420()))
+                .top(px(theme::layout::space_240()))
                 .child(ghost_card(theme, &snap)),
         );
     }
@@ -3220,18 +3248,23 @@ fn render_column(
     if column.collapsed {
         let id = column.id.clone();
         return stack::column()
-            .w(px(52.0))
+            .w(px(theme::layout::WIDTH_52))
             .flex_none()
             .h_full()
             .min_h_0()
             .items_center()
-            .gap(px(10.0))
-            .py(px(12.0))
+            .gap(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_12()))
             .rounded(px(Theme::panel_radius()))
             .border_1()
             .border_color(theme.border_faint)
             .bg(column_bg(theme))
-            .child(div().size(px(10.0)).rounded(px(999.0)).bg(dot))
+            .child(
+                div()
+                    .size(px(theme::layout::SIZE_10))
+                    .rounded(px(theme::layout::RADIUS_PILL))
+                    .bg(dot),
+            )
             .child(
                 shell::icon(
                     theme,
@@ -3260,7 +3293,7 @@ fn render_column(
             )
             .child(
                 div()
-                    .w(px(40.0))
+                    .w(px(theme::layout::WIDTH_40))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child(column.title.clone()),
@@ -3274,8 +3307,8 @@ fn render_column(
     let mut head = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(7.0))
-        .px(px(2.0))
+        .gap(px(theme::layout::space_7()))
+        .px(px(theme::layout::space_2()))
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
@@ -3294,7 +3327,7 @@ fn render_column(
             div()
                 .id(SharedString::from(format!("todo-col-drag-{}", column.id)))
                 .cursor_pointer()
-                .text_size(px(12.0))
+                .text_size(px(theme::layout::TEXT_12))
                 .text_color(theme.text_faint)
                 .tooltip(|window, cx| {
                     Tooltip::text("Drag column onto another header to reorder", window, cx)
@@ -3310,7 +3343,13 @@ fn render_column(
                 )
                 .child("⠿"),
         )
-        .child(div().flex_none().size(px(8.0)).rounded(px(999.0)).bg(dot));
+        .child(
+            div()
+                .flex_none()
+                .size(px(theme::layout::SIZE_8))
+                .rounded(px(theme::layout::RADIUS_PILL))
+                .bg(dot),
+        );
     if pane.inline == Some(Inline::RenameColumn(column.id.clone())) {
         head = head.child(div().flex_1().min_w_0().child(pane.field.clone()));
     } else {
@@ -3335,8 +3374,8 @@ fn render_column(
         head = head.child(
             div()
                 .flex_none()
-                .px(px(7.0))
-                .py(px(1.0))
+                .px(px(theme::layout::space_7()))
+                .py(px(theme::layout::space_1()))
                 .rounded(px(Theme::control_radius()))
                 .bg(match column.wip_limit {
                     Some(limit) if active_count > limit => theme.danger.opacity(0.18),
@@ -3427,8 +3466,8 @@ fn render_column(
                 })
             })
             .unwrap_or_else(|| column_bg(theme)))
-        .p(px(8.0))
-        .gap(px(8.0))
+        .p(px(theme::layout::space_8()))
+        .gap(px(theme::layout::space_8()))
         .child(head);
 
     if pane.menu == Menu::Column(column.id.clone()) {
@@ -3439,7 +3478,10 @@ fn render_column(
     }
 
     let cap = pane.shown.get(&column.id).copied().unwrap_or(CARD_CAP);
-    let mut cards = stack::column().gap(px(8.0)).w_full().min_h(px(56.0));
+    let mut cards = stack::column()
+        .gap(px(theme::layout::space_8()))
+        .w_full()
+        .min_h(px(theme::layout::HEIGHT_56));
     for card in sorted.iter().take(cap) {
         cards = cards.child(render_card(
             app, theme, pane, board, column, card, window, cx,
@@ -3448,8 +3490,8 @@ fn render_column(
     if sorted.is_empty() {
         cards = cards.child(
             div()
-                .px(px(6.0))
-                .py(px(14.0))
+                .px(px(theme::layout::space_6()))
+                .py(px(theme::layout::space_14()))
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
                 .border_color(theme.border_faint)
@@ -3458,11 +3500,11 @@ fn render_column(
                 .child(
                     stack::column()
                         .items_center()
-                        .gap(px(6.0))
-                        .py(px(8.0))
+                        .gap(px(theme::layout::space_6()))
+                        .py(px(theme::layout::space_8()))
                         .child(
                             ui::icons::icon(glyph::ListTodo)
-                                .size(px(28.0))
+                                .size(px(theme::layout::SIZE_28))
                                 .text_color(theme.text_faint),
                         )
                         .child(if filter.is_empty() {
@@ -3524,7 +3566,7 @@ fn render_column(
     if pane.inline == Some(Inline::QuickAdd(column.id.clone())) {
         col = col.child(
             stack::row()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .items_center()
                 .child(div().flex_1().min_w_0().child(pane.field.clone()))
                 .child(
@@ -3542,7 +3584,7 @@ fn render_column(
     let quick_id = column.id.clone();
     col = col.child(
         stack::row()
-            .gap(px(6.0))
+            .gap(px(theme::layout::space_6()))
             .child(
                 chip(
                     theme,
@@ -3560,8 +3602,8 @@ fn render_column(
                     .role(gpui::Role::Button)
                     .aria_label(format!("Add card to {}", column.title))
                     .w_full()
-                    .px(px(10.0))
-                    .py(px(7.0))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_7()))
                     .rounded(px(Theme::control_radius()))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
@@ -3699,9 +3741,9 @@ fn column_menu(
     menu = menu.child(
         stack::row()
             .items_center()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .py(px(4.0))
+            .gap(px(theme::layout::space_6()))
+            .px(px(theme::layout::space_8()))
+            .py(px(theme::layout::space_4()))
             .child(
                 div()
                     .flex_1()
@@ -3790,9 +3832,9 @@ fn column_menu(
     // Colour swatches.
     let mut swatches = stack::row()
         .flex_wrap()
-        .gap(px(6.0))
-        .px(px(8.0))
-        .py(px(4.0));
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_4()));
     swatches = swatches.child(
         swatch(
             theme,
@@ -3867,8 +3909,8 @@ fn delete_column_prompt(
     let id = column.id.clone();
     let mut panel = menu_panel(theme).child(
         div()
-            .px(px(8.0))
-            .py(px(4.0))
+            .px(px(theme::layout::space_8()))
+            .py(px(theme::layout::space_4()))
             .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text)
             .child(format!(
@@ -4009,9 +4051,9 @@ fn render_card(
             if let Some(color) = strong(theme, cover) {
                 body = body.child(
                     div()
-                        .h(px(6.0))
+                        .h(px(theme::layout::HEIGHT_6))
                         .w_full()
-                        .rounded(px(999.0))
+                        .rounded(px(theme::layout::RADIUS_PILL))
                         .bg(color.opacity(0.85)),
                 );
             }
@@ -4020,7 +4062,7 @@ fn render_card(
             if path.exists() {
                 body = body.child(
                     gpui::img(path)
-                        .h(px(72.0))
+                        .h(px(theme::layout::HEIGHT_72))
                         .w_full()
                         .rounded(px(Theme::control_radius()))
                         .object_fit(gpui::ObjectFit::Cover),
@@ -4031,7 +4073,7 @@ fn render_card(
     body = body.child(
         div()
             .text_size(crate::ui_tokens::TEXT_SUBHEAD)
-            .line_height(px(18.0))
+            .line_height(px(theme::layout::TEXT_18))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(if card.archived {
                 theme.text_muted
@@ -4052,26 +4094,26 @@ fn render_card(
         body = body.child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     div()
                         .flex_1()
-                        .h(px(3.0))
-                        .rounded(px(999.0))
+                        .h(px(theme::layout::HEIGHT_3))
+                        .rounded(px(theme::layout::RADIUS_PILL))
                         .bg(theme.element_hover)
                         .child(
                             div()
                                 .h_full()
                                 .w(gpui::relative(fraction))
-                                .rounded(px(999.0))
+                                .rounded(px(theme::layout::RADIUS_PILL))
                                 .bg(theme.accent),
                         ),
                 )
                 .child(
                     div()
                         .flex_none()
-                        .size(px(18.0))
-                        .rounded(px(999.0))
+                        .size(px(theme::layout::SIZE_18))
+                        .rounded(px(theme::layout::RADIUS_PILL))
                         .border_2()
                         .border_color(if done == total {
                             theme.success
@@ -4081,7 +4123,7 @@ fn render_card(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(8.0))
+                        .text_size(px(theme::layout::TEXT_8))
                         .text_color(theme.text_muted)
                         .child(format!("{}", (fraction * 100.0) as u32)),
                 )
@@ -4095,7 +4137,7 @@ fn render_card(
         );
     }
 
-    let mut chips = stack::row().flex_wrap().gap(px(5.0));
+    let mut chips = stack::row().flex_wrap().gap(px(theme::layout::space_5()));
     let mut has_chips = false;
     if card.priority != Priority::None {
         has_chips = true;
@@ -4132,15 +4174,15 @@ fn render_card(
             div()
                 .id(SharedString::from(format!("todo-avatar-{}", card.id)))
                 .flex_none()
-                .size(px(20.0))
-                .rounded(px(999.0))
+                .size(px(theme::layout::SIZE_20))
+                .rounded(px(theme::layout::RADIUS_PILL))
                 .bg(theme.accent.opacity(0.18))
                 .border_1()
                 .border_color(theme.accent.opacity(0.4))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(9.0))
+                .text_size(px(theme::layout::TEXT_9))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .tooltip({
@@ -4229,12 +4271,12 @@ fn render_card(
     let select_id = id.clone();
     let selected = pane.selected.contains(&card.id);
     let actions = stack::row()
-        .gap(px(2.0))
-        .p(px(2.0))
+        .gap(px(theme::layout::space_2()))
+        .p(px(theme::layout::space_2()))
         .child(
             div()
                 .id(SharedString::from(format!("todo-card-select-{id}")))
-                .size(px(20.0))
+                .size(px(theme::layout::SIZE_20))
                 .rounded(px(Theme::control_radius()))
                 .border_1()
                 .border_color(if selected { theme.accent } else { theme.border })
@@ -4246,7 +4288,7 @@ fn render_card(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.0))
+                .text_size(px(theme::layout::TEXT_11))
                 .text_color(theme.text)
                 .cursor_pointer()
                 .tooltip(|window, cx| Tooltip::text("Select for bulk actions", window, cx))
@@ -4386,8 +4428,8 @@ fn render_card(
         );
     let actions = div()
         .absolute()
-        .top(px(6.0))
-        .right(px(6.0))
+        .top(px(theme::layout::space_6()))
+        .right(px(theme::layout::space_6()))
         .invisible()
         .group_hover(group.clone(), |el| el.visible())
         .child(actions);
@@ -4409,11 +4451,11 @@ fn render_card(
             el.child(
                 div()
                     .absolute()
-                    .left(px(0.0))
-                    .top(px(10.0))
-                    .bottom(px(10.0))
-                    .w(px(3.0))
-                    .rounded(px(999.0))
+                    .left(px(theme::layout::space_0()))
+                    .top(px(theme::layout::space_10()))
+                    .bottom(px(theme::layout::space_10()))
+                    .w(px(theme::layout::WIDTH_3))
+                    .rounded(px(theme::layout::RADIUS_PILL))
                     .bg(color),
             )
         })
@@ -4483,8 +4525,8 @@ fn card_menu(
     let id = card.id.clone();
     let mut menu = menu_panel(theme).child(
         div()
-            .px(px(8.0))
-            .py(px(2.0))
+            .px(px(theme::layout::space_8()))
+            .py(px(theme::layout::space_2()))
             .text_size(crate::ui_tokens::TEXT_LABEL)
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.text_faint)
@@ -4713,7 +4755,7 @@ fn field_label(theme: &Theme, label: &str) -> AnyElement {
 fn group_label(theme: &Theme, icon: &'static [u8], label: &str) -> AnyElement {
     stack::row()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(theme::layout::space_6()))
         .child(
             ui::icons::icon(icon)
                 .size(crate::ui_tokens::icon_14())
@@ -4730,7 +4772,7 @@ fn modal_group(theme: &Theme, content: gpui::Div) -> gpui::Div {
         .border_1()
         .border_color(theme.border_faint)
         .bg(card_bg(theme))
-        .p(px(12.0))
+        .p(px(theme::layout::space_12()))
         .child(content)
 }
 
@@ -4795,15 +4837,15 @@ pub(crate) fn render_modal(
         let body = stack::column()
             .id("todo-big-desc-body")
             .flex_1()
-            .min_h(px(0.0))
-            .gap(px(12.0))
-            .p(px(24.0))
+            .min_h(px(theme::layout::HEIGHT_0))
+            .gap(px(theme::layout::space_12()))
+            .p(px(theme::layout::space_24()))
             .overflow_y_scroll()
             .child(content);
         let footer = stack::row()
             .items_center()
-            .gap(px(8.0))
-            .p(px(16.0))
+            .gap(px(theme::layout::space_8()))
+            .p(px(theme::layout::space_16()))
             .child(
                 modal_button(
                     theme,
@@ -4857,7 +4899,7 @@ pub(crate) fn render_modal(
             );
         let card = crate::modal::card(theme)
             .bg(theme.surface_overlay)
-            .w(px(980.0))
+            .w(px(theme::layout::WIDTH_980))
             .max_w(gpui::relative(0.96))
             .h(gpui::relative(0.92))
             .occlude()
@@ -4895,7 +4937,7 @@ pub(crate) fn render_modal(
         .lines()
         .filter(|l| l.trim_start().starts_with("[x]") || l.trim_start().starts_with("[X]"))
         .count();
-    let mut tab_bar = stack::row().flex_wrap().gap(px(6.0));
+    let mut tab_bar = stack::row().flex_wrap().gap(px(theme::layout::space_6()));
     for (tab, icon, label) in [
         (ModalTab::Details, glyph::SquarePen, "Details".to_string()),
         (
@@ -4936,15 +4978,17 @@ pub(crate) fn render_modal(
     // Sized to fit 1366x768 whole — nothing here scrolls.
     let mut body = stack::column()
         .id("todo-modal-body")
-        .gap(px(10.0))
-        .px(px(14.0))
-        .pt(px(12.0))
-        .pb(px(10.0))
+        .gap(px(theme::layout::space_10()))
+        .px(px(theme::layout::space_14()))
+        .pt(px(theme::layout::space_12()))
+        .pb(px(theme::layout::space_10()))
         .child(tab_bar);
-    let mut content = stack::row().items_start().gap(px(12.0));
+    let mut content = stack::row()
+        .items_start()
+        .gap(px(theme::layout::space_12()));
     if modal.tab == ModalTab::Details {
-        let mut left = stack::column().gap(px(8.0));
-        let mut right = stack::column().gap(px(8.0));
+        let mut left = stack::column().gap(px(theme::layout::space_8()));
+        let mut right = stack::column().gap(px(theme::layout::space_8()));
         left = left
             .child(group_label(theme, glyph::SquarePen, "Card"))
             .child(field_label(theme, "Title"))
@@ -4954,7 +4998,7 @@ pub(crate) fn render_modal(
         left = left.child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(field_label(theme, "Description (markdown)"))
                 .child(shell::spacer())
                 .child(
@@ -5032,8 +5076,8 @@ pub(crate) fn render_modal(
             // never grows the modal past the viewport.
             left = left.child(
                 div()
-                    .w(px(320.0))
-                    .p(px(12.0))
+                    .w(px(theme::layout::WIDTH_320))
+                    .p(px(theme::layout::space_12()))
                     .rounded(px(Theme::panel_radius()))
                     .border_1()
                     .border_color(theme.border_faint)
@@ -5074,13 +5118,13 @@ pub(crate) fn render_modal(
             left = left.child(
                 div()
                     .id("todo-modal-preview-body")
-                    .h(px(104.0))
+                    .h(px(theme::layout::HEIGHT_104))
                     .overflow_hidden()
                     .rounded(px(Theme::panel_radius()))
                     .border_1()
                     .border_color(theme.border_faint)
                     .bg(column_bg(theme))
-                    .p(px(14.0))
+                    .p(px(theme::layout::space_14()))
                     .child(preview),
             );
         } else {
@@ -5094,13 +5138,13 @@ pub(crate) fn render_modal(
             .child(field_label(theme, "Assignee · Cover (#hex or image path)"))
             .child(
                 stack::row()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(div().flex_1().min_w_0().child(modal.assignee.clone()))
                     .child(div().flex_1().min_w_0().child(modal.cover.clone())),
             );
 
         // Priority segmented control.
-        let mut priorities = stack::row().flex_wrap().gap(px(6.0));
+        let mut priorities = stack::row().flex_wrap().gap(px(theme::layout::space_6()));
         for priority in [
             Priority::None,
             Priority::Low,
@@ -5141,9 +5185,14 @@ pub(crate) fn render_modal(
         let mut due_row = stack::row()
             .flex_wrap()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(modal.due_picker.clone())
-            .child(div().w(px(130.0)).flex_none().child(modal.due_text.clone()));
+            .child(
+                div()
+                    .w(px(theme::layout::WIDTH_130))
+                    .flex_none()
+                    .child(modal.due_text.clone()),
+            );
         for (label, date) in quick {
             due_row = due_row.child(
                 chip(
@@ -5169,7 +5218,10 @@ pub(crate) fn render_modal(
         right = right.child(field_label(theme, "Due date")).child(due_row);
 
         // Colour: palette swatches + custom hex.
-        let mut swatches = stack::row().flex_wrap().items_center().gap(px(6.0));
+        let mut swatches = stack::row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(theme::layout::space_6()));
         swatches = swatches.child(
             swatch(
                 theme,
@@ -5211,7 +5263,12 @@ pub(crate) fn render_modal(
                 })),
             );
         }
-        swatches = swatches.child(div().w(px(92.0)).flex_none().child(modal.hex.clone()));
+        swatches = swatches.child(
+            div()
+                .w(px(theme::layout::WIDTH_92))
+                .flex_none()
+                .child(modal.hex.clone()),
+        );
         swatches = swatches.child(
             chip(
                 theme,
@@ -5235,7 +5292,7 @@ pub(crate) fn render_modal(
 
         // Column select.
         if let Some(board) = board {
-            let mut columns = stack::row().flex_wrap().gap(px(6.0));
+            let mut columns = stack::row().flex_wrap().gap(px(theme::layout::space_6()));
             for column in &board.columns {
                 let column_id = column.id.clone();
                 columns = columns.child(
@@ -5268,7 +5325,7 @@ pub(crate) fn render_modal(
     }
     if modal.tab == ModalTab::Checklist {
         let left = stack::column()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(group_label(
                 theme,
                 glyph::ListChecks,
@@ -5283,7 +5340,7 @@ pub(crate) fn render_modal(
                 format!("{subtask_done} of {subtask_total} done"),
             ));
         let right = stack::column()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(field_label(theme, "Subtasks"))
             .child(modal.subtasks.clone());
         content = content
@@ -5297,7 +5354,7 @@ pub(crate) fn render_modal(
     }
     if modal.tab == ModalTab::Schedule {
         let left = stack::column()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(group_label(theme, glyph::CalendarClock, "Schedule"))
             .child(field_label(theme, "Start date"))
             .child(modal.start_text.clone())
@@ -5306,7 +5363,7 @@ pub(crate) fn render_modal(
             .child(field_label(theme, "Estimate (minutes)"))
             .child(modal.estimate.clone());
         let mut right = stack::column()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(group_label(theme, glyph::Link, "Links & dependencies"))
             .child(field_label(theme, "Linked note"))
             .child(modal.note_link.clone());
@@ -5347,9 +5404,9 @@ pub(crate) fn render_modal(
     let mut footer = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(8.0))
-        .px(px(14.0))
-        .py(px(10.0))
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_14()))
+        .py(px(theme::layout::space_10()))
         .border_t_1()
         .border_color(theme.border_faint);
     if let Some(error) = &modal.error {

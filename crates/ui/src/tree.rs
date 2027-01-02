@@ -207,8 +207,8 @@ pub fn tree_row(theme: &Theme, row: &Row, selected: Selection, cursor: bool) -> 
         .items_center()
         .mx(px(ROW_INSET))
         .rounded(px(Theme::control_radius()))
-        .py(px(3.0))
-        .pr(px(8.0))
+        .py(px(theme::layout::space_3()))
+        .pr(px(theme::layout::space_8()))
         .text_style(TextStyle::Callout)
         .cursor_pointer();
     frame = if let Some(fill) = selected.fill(theme) {
@@ -232,7 +232,7 @@ pub fn tree_row(theme: &Theme, row: &Row, selected: Selection, cursor: bool) -> 
             div()
                 .flex_none()
                 .w(px(width))
-                .h(px(18.0))
+                .h(px(theme::layout::HEIGHT_18))
                 .border_l_1()
                 .border_color(theme.border)
         }))

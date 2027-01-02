@@ -29,7 +29,7 @@
 //!
 //! ```ignore
 //! titlebar::titlebar("titlebar", true, window)
-//!     .px(px(8.0))
+//!     .px(px(theme::layout::space_8()))
 //!     .child(/* … */)
 //!     .child(titlebar::grip("titlebar-grip", &self.drag, window))
 //!     .child(titlebar::controls(CaptionSide::Right, window, cx))
@@ -307,7 +307,7 @@ fn caption_button(button: WindowButton, window: &Window, cx: &App) -> Stateful<D
                 };
                 control.child(
                     div()
-                        .size(px(12.0))
+                        .size(px(theme::layout::SIZE_12))
                         .rounded(px(theme::corner::radius(999.0)))
                         .bg(rgb(if window.is_window_active() {
                             color
@@ -321,7 +321,11 @@ fn caption_button(button: WindowButton, window: &Window, cx: &App) -> Stateful<D
                             div()
                                 .invisible()
                                 .group_hover(CAPTION_GROUP, |mark| mark.visible())
-                                .child(icons::icon(mark).size(px(8.0)).text_color(rgb(0x333333))),
+                                .child(
+                                    icons::icon(mark)
+                                        .size(px(theme::layout::SIZE_8))
+                                        .text_color(rgb(0x333333)),
+                                ),
                         ),
                 )
             }

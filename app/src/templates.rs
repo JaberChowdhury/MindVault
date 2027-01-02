@@ -412,11 +412,11 @@ pub(crate) fn render_picker(
     let templates = app.template_list();
     let folder = app.templates_folder_display();
 
-    let mut list = stack::column().gap(px(4.0));
+    let mut list = stack::column().gap(px(theme::layout::space_4()));
     if templates.is_empty() {
         list = list.child(
             gpui::div()
-                .py(px(16.0))
+                .py(px(theme::layout::space_16()))
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(format!(
@@ -437,9 +437,9 @@ pub(crate) fn render_picker(
                 )))
                 .w_full()
                 .items_center()
-                .gap(px(10.0))
-                .px(px(10.0))
-                .py(px(8.0))
+                .gap(px(theme::layout::space_10()))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_8()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .border_1()
                 .border_color(theme.border_faint)
@@ -453,7 +453,7 @@ pub(crate) fn render_picker(
                     stack::column()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(1.0))
+                        .gap(px(theme::layout::space_1()))
                         .child(
                             gpui::div()
                                 .text_size(crate::ui_tokens::TEXT_BODY)
@@ -491,8 +491,8 @@ pub(crate) fn render_picker(
     let body = stack::column()
         .flex_1()
         .min_h_0()
-        .p(px(24.0))
-        .gap(px(12.0))
+        .p(px(theme::layout::space_24()))
+        .gap(px(theme::layout::space_12()))
         .child(
             gpui::div()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -522,7 +522,7 @@ pub(crate) fn render_picker(
             cx.listener(|this, _, _, cx| this.open_templates_settings(cx)),
         )));
     let card = modal::card(theme)
-        .w(px(560.0))
+        .w(px(theme::layout::WIDTH_560))
         // Compact windows: never wider/taller than the window.
         .max_w_full()
         .max_h_full()
@@ -553,8 +553,8 @@ fn picker_button(
     gpui::div()
         .id(SharedString::from(id))
         .flex_none()
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_raised)
         .border_1()

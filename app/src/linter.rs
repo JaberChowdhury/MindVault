@@ -1458,7 +1458,7 @@ pub(crate) fn settings_section(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let config = app.linter_config().clone();
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
 
     col = col
         .child(crate::settings::group_header(
@@ -1772,8 +1772,8 @@ fn action_button(
     let hover = theme.element_hover;
     gpui::div()
         .id(id)
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_raised)
         .border_1()

@@ -67,6 +67,12 @@ pub(crate) const DEFAULT_LIST_SPACING: f32 = 0.35;
 pub(crate) const HEADING_SPACING_RANGE: (f32, f32) = (0.5, 2.0);
 pub(crate) const DEFAULT_HEADING_SPACING: f32 = 1.0;
 pub(crate) const SPACING_STEP: f32 = 0.05;
+/// Interface density (Settings -> Appearance -> Fonts): chrome
+/// spacing as a factor of the central `theme::layout` rungs.
+/// 100% paints exactly the values the app always used; document
+/// layout never follows it. Mirrors `theme::layout::DENSITY_RANGE`.
+pub(crate) const DENSITY_RANGE: (f32, f32) = theme::layout::DENSITY_RANGE;
+pub(crate) const DEFAULT_DENSITY: f32 = 1.0;
 
 /// Faces bundled with the binary (registered by `ui::register_fonts`),
 /// offered in the picker even where the system has neither.
@@ -165,6 +171,10 @@ pub(crate) struct FontSettings {
     pub(crate) list_spacing: f32,
     #[serde(default = "default_heading_spacing")]
     pub(crate) heading_spacing: f32,
+    /// Chrome spacing factor (see `DENSITY_RANGE`); configs
+    /// written before this field existed default to 100%.
+    #[serde(default = "default_density")]
+    pub(crate) layout_density: f32,
 }
 
 fn default_icon_scale() -> f32 {
@@ -182,6 +192,9 @@ fn default_list_spacing() -> f32 {
 }
 fn default_heading_spacing() -> f32 {
     DEFAULT_HEADING_SPACING
+}
+fn default_density() -> f32 {
+    DEFAULT_DENSITY
 }
 
 fn default_size() -> f32 {
@@ -207,6 +220,7 @@ impl Default for FontSettings {
             paragraph_spacing: DEFAULT_PARAGRAPH_SPACING,
             list_spacing: DEFAULT_LIST_SPACING,
             heading_spacing: DEFAULT_HEADING_SPACING,
+            layout_density: DEFAULT_DENSITY,
         }
     }
 }
@@ -312,6 +326,7 @@ impl FontSettings {
             HEADING_SPACING_RANGE,
             DEFAULT_HEADING_SPACING,
         );
+        self.layout_density = snap(self.layout_density, DENSITY_RANGE, DEFAULT_DENSITY);
         let (lo, hi) = self.zoom_range_points();
         self.zoom = if self.zoom.is_finite() {
             (self.zoom.clamp(lo, hi) * 10.0).round() / 10.0
@@ -478,6 +493,10 @@ impl FontSettings {
     /// Settings slider and restore land; zoom changes leave it.
     pub(crate) fn apply_icon_scale(&self) {
         theme::icon_scale::set_user_scale(self.icon_scale);
+        // Interface density rides the same stamp: every path that
+        // applies fonts (Settings stepper, restore, zoom re-stamp)
+        // lands both chrome factors together, live.
+        theme::layout::set_density(self.layout_density);
     }
 
     /// Stamp the family choices onto a built theme: reading is the
@@ -575,6 +594,7 @@ mod tests {
             paragraph_spacing: 0.8,
             list_spacing: 0.2,
             heading_spacing: 1.25,
+            layout_density: 1.1,
         }
     }
 
@@ -622,6 +642,7 @@ mod tests {
             paragraph_spacing: 99.0,
             list_spacing: -1.0,
             heading_spacing: f32::NAN,
+            layout_density: 99.0,
         };
         settings.sanitize();
         assert_eq!(settings.editor_family, None);
@@ -635,6 +656,7 @@ mod tests {
         assert_eq!(settings.line_height, LINE_HEIGHT_RANGE.1);
         assert_eq!(settings.paragraph_spacing, PARAGRAPH_SPACING_RANGE.1);
         assert_eq!(settings.list_spacing, LIST_SPACING_RANGE.0);
+        assert_eq!(settings.layout_density, DENSITY_RANGE.1);
         assert_eq!(settings.heading_spacing, DEFAULT_HEADING_SPACING);
     }
 

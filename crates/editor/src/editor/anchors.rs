@@ -41,7 +41,7 @@ impl Editor {
             .position(anchor.range.ordered().0, Affinity::Downstream)?;
         Some(gpui::Bounds::new(
             point,
-            gpui::size(gpui::px(0.0), line_height),
+            gpui::size(gpui::px(theme::layout::LENGTH_0), line_height),
         ))
     }
 

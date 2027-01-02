@@ -1484,12 +1484,14 @@ impl NotesApp {
             return gpui::div().into_any_element();
         };
         let hover = theme.element_hover;
-        let mut list = stack::column().gap(px(2.0)).p(px(8.0));
+        let mut list = stack::column()
+            .gap(px(theme::layout::space_2()))
+            .p(px(theme::layout::space_8()));
         if browser.entries.is_empty() {
             list = list.child(
                 gpui::div()
-                    .px(px(10.0))
-                    .py(px(8.0))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_8()))
                     .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child(
@@ -1509,9 +1511,9 @@ impl NotesApp {
             list = list.child(
                 stack::row()
                     .items_center()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(7.0))
+                    .gap(px(theme::layout::space_8()))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_7()))
                     .rounded(px(theme::corner::radius(8.0)))
                     .hover(move |style| style.bg(hover))
                     .child(
@@ -1524,8 +1526,8 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .id(("snapshot-restore", index))
-                            .px(px(12.0))
-                            .py(px(5.0))
+                            .px(px(theme::layout::space_12()))
+                            .py(px(theme::layout::space_5()))
                             .rounded(px(theme::corner::radius(8.0)))
                             .border_1()
                             .border_color(theme.border)
@@ -1542,20 +1544,20 @@ impl NotesApp {
         }
         let mut card = gpui::div()
             .id("snapshot-browser-card")
-            .w(px(560.0))
+            .w(px(theme::layout::WIDTH_560))
             // Compact windows: never wider/taller than the window.
             .max_w_full()
             .max_h_full()
-            .h(px(600.0))
+            .h(px(theme::layout::HEIGHT_600))
             .rounded(px(theme::corner::radius(12.0)))
             .border_1()
             .border_color(theme.border)
             .bg(theme.modal_bg())
             .shadow(theme::hig::Elevation::Dialog.shadows())
-            .p(px(20.0))
+            .p(px(theme::layout::space_20()))
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(theme::layout::space_12()))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
@@ -1593,12 +1595,12 @@ impl NotesApp {
             .child(
                 stack::row()
                     .justify_end()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(
                         gpui::div()
                             .id("snapshot-now")
-                            .px(px(14.0))
-                            .py(px(7.0))
+                            .px(px(theme::layout::space_14()))
+                            .py(px(theme::layout::space_7()))
                             .rounded(px(theme::corner::radius(8.0)))
                             .border_1()
                             .border_color(theme.border)
@@ -1612,8 +1614,8 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .id("snapshot-close")
-                            .px(px(14.0))
-                            .py(px(7.0))
+                            .px(px(theme::layout::space_14()))
+                            .py(px(theme::layout::space_7()))
                             .rounded(px(theme::corner::radius(8.0)))
                             .border_1()
                             .border_color(theme.border)

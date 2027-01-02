@@ -733,8 +733,8 @@ fn chip(theme: &Theme, label: &str, active: bool) -> gpui::Div {
         (theme.surface, theme.border, theme.text_muted)
     };
     gpui::div()
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(7.0)))
         .bg(bg)
         .border_1()
@@ -756,7 +756,7 @@ fn section(theme: &Theme, title: &str) -> gpui::Div {
 /// Preset chips (shared by the Style and Batch tabs).
 pub(crate) fn preset_row(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let active = app.pdf_export_state().batch.preset;
-    let mut row = stack::row().gap(px(6.0)).flex_wrap();
+    let mut row = stack::row().gap(px(theme::layout::space_6())).flex_wrap();
     for preset in Preset::ALL {
         row = row.child(
             chip(theme, preset.label(), active == Some(preset))
@@ -769,7 +769,7 @@ pub(crate) fn preset_row(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
         );
     }
     stack::column()
-        .gap(px(6.0))
+        .gap(px(theme::layout::space_6()))
         .child(section(theme, "Template preset"))
         .child(row)
         .child(
@@ -797,7 +797,7 @@ pub(crate) fn render_batch_tab(
     let folder_notes = app.pdf_batch_notes(BatchScope::Folder).len();
     let vault_notes = app.pdf_batch_notes(BatchScope::Vault).len();
 
-    let mut scope_row = stack::row().gap(px(6.0)).flex_wrap();
+    let mut scope_row = stack::row().gap(px(theme::layout::space_6())).flex_wrap();
     for candidate in [BatchScope::Folder, BatchScope::Vault] {
         let count = match candidate {
             BatchScope::Folder => folder_notes,
@@ -820,7 +820,7 @@ pub(crate) fn render_batch_tab(
             })),
         );
     }
-    let mut mode_row = stack::row().gap(px(6.0)).flex_wrap();
+    let mut mode_row = stack::row().gap(px(theme::layout::space_6())).flex_wrap();
     for candidate in [BatchMode::Separate, BatchMode::Book] {
         mode_row = mode_row.child(
             chip(theme, candidate.label(), mode == candidate)
@@ -846,7 +846,7 @@ pub(crate) fn render_batch_tab(
         BatchScope::Folder => folder_notes,
         BatchScope::Vault => vault_notes,
     };
-    let mut list = stack::column().gap(px(2.0));
+    let mut list = stack::column().gap(px(theme::layout::space_2()));
     for path in &preview {
         list = list.child(
             gpui::div()
@@ -873,11 +873,11 @@ pub(crate) fn render_batch_tab(
     }
 
     stack::column()
-        .gap(px(14.0))
+        .gap(px(theme::layout::space_14()))
         .child(preset_row(app, theme, cx))
         .child(
             stack::column()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(section(theme, "Scope"))
                 .child(scope_row)
                 .child(
@@ -889,7 +889,7 @@ pub(crate) fn render_batch_tab(
         )
         .child(
             stack::column()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(section(theme, "Output"))
                 .child(mode_row)
                 .child(gpui::div().text_size(crate::ui_tokens::TEXT_LABEL).text_color(theme.text_muted).child(
@@ -905,7 +905,7 @@ pub(crate) fn render_batch_tab(
         )
         .child(
             stack::column()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(section(theme, &format!("Notes ({total})")))
                 .child(list),
         )

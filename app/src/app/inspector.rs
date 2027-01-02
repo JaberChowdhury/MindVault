@@ -368,7 +368,7 @@ impl NotesApp {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut column = stack::column().gap(px(1.0));
+        let mut column = stack::column().gap(px(theme::layout::space_1()));
         if !self.core_plugin_enabled("related-notes") {
             return column
                 .child(shell::hint(
@@ -380,10 +380,10 @@ impl NotesApp {
         column = column.child(
             stack::row()
                 .items_center()
-                .gap(px(6.0))
-                .px(px(6.0))
-                .pt(px(8.0))
-                .pb(px(2.0))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_6()))
+                .pt(px(theme::layout::space_8()))
+                .pb(px(theme::layout::space_2()))
                 .child(
                     theme
                         .icon(glyph::Sparkles)
@@ -405,7 +405,7 @@ impl NotesApp {
                      and find notes related to the open one — no cloud, no account.",
                 ))
                 .child(
-                    stack::row().px(px(10.0)).child(
+                    stack::row().px(px(theme::layout::space_10())).child(
                         theme
                             .button("Enable local AI", ButtonStyle::Secondary, None)
                             .id("related-enable")
@@ -448,9 +448,9 @@ impl NotesApp {
                 .h(px(shell::TREE_ROW))
                 .w_full()
                 .min_w_0()
-                .gap(px(6.0))
-                .pl(px(6.0))
-                .pr(px(10.0))
+                .gap(px(theme::layout::space_6()))
+                .pl(px(theme::layout::space_6()))
+                .pr(px(theme::layout::space_10()))
                 .child(
                     theme
                         .icon(glyph::FileText)
@@ -475,9 +475,9 @@ impl NotesApp {
                     stack::row()
                         .w_full()
                         .min_w_0()
-                        .pl(px(26.0))
-                        .pr(px(10.0))
-                        .pb(px(3.0))
+                        .pl(px(theme::layout::space_26()))
+                        .pr(px(theme::layout::space_10()))
+                        .pb(px(theme::layout::space_3()))
                         .child(
                             shell::text(
                                 TextStyle::Caption,
@@ -507,10 +507,10 @@ impl NotesApp {
         let header = |label: &str, count: usize| {
             stack::row()
                 .items_center()
-                .gap(px(6.0))
-                .px(px(6.0))
-                .pt(px(8.0))
-                .pb(px(4.0))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_6()))
+                .pt(px(theme::layout::space_8()))
+                .pb(px(theme::layout::space_4()))
                 .child(shell::text(
                     TextStyle::Callout,
                     theme.text,
@@ -522,7 +522,7 @@ impl NotesApp {
                     format!("{count}"),
                 ))
         };
-        let mut column = stack::column().gap(px(1.0));
+        let mut column = stack::column().gap(px(theme::layout::space_1()));
 
         if self.index_building {
             column = column.child(shell::hint(
@@ -573,8 +573,8 @@ impl NotesApp {
                 .unwrap_or_else(|| group.target.clone());
             let mut item = shell::item(theme, ("outgoing", row))
                 .h(px(shell::TREE_ROW))
-                .gap(px(6.0))
-                .px(px(6.0))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_6()))
                 .child(
                     theme
                         .icon(icon)
@@ -630,8 +630,8 @@ impl NotesApp {
                 column = column.child(
                     shell::item(theme, ("mention-source", source))
                         .h(px(shell::TREE_ROW))
-                        .gap(px(6.0))
-                        .px(px(6.0))
+                        .gap(px(theme::layout::space_6()))
+                        .px(px(theme::layout::space_6()))
                         .child(
                             theme
                                 .icon(glyph::FileText)
@@ -654,15 +654,15 @@ impl NotesApp {
             column = column.child(
                 stack::row()
                     .items_center()
-                    .gap(px(4.0))
-                    .pl(px(20.0))
-                    .pr(px(2.0))
+                    .gap(px(theme::layout::space_4()))
+                    .pl(px(theme::layout::space_20()))
+                    .pr(px(theme::layout::space_2()))
                     .child(
                         shell::item(theme, ("mention", row))
                             .flex_1()
                             .min_w_0()
                             .h(px(shell::TREE_ROW))
-                            .px(px(6.0))
+                            .px(px(theme::layout::space_6()))
                             .child(shell::line(theme, mention.context.clone()))
                             .tooltip(move |window, cx| {
                                 Tooltip::text(
@@ -1018,9 +1018,9 @@ impl NotesApp {
             let header = stack::row()
                 .flex_none()
                 .items_center()
-                .gap(px(4.0))
-                .px(px(6.0))
-                .py(px(6.0))
+                .gap(px(theme::layout::space_4()))
+                .px(px(theme::layout::space_6()))
+                .py(px(theme::layout::space_6()))
                 .child(
                     shell::icon(theme, self.painter, "tags-back", glyph::ChevronLeft, false)
                         .id("tags-back")
@@ -1048,8 +1048,8 @@ impl NotesApp {
                 gpui::div()
                     .flex_1()
                     .min_h_0()
-                    .px(px(6.0))
-                    .pb(px(6.0))
+                    .px(px(theme::layout::space_6()))
+                    .pb(px(theme::layout::space_6()))
                     .child(ui::list::virtual_list(
                         "bezel-tag-notes",
                         notes.len(),
@@ -1068,8 +1068,8 @@ impl NotesApp {
                                         Some(
                                             shell::item(&theme, ("tag-note", note))
                                                 .h(px(shell::TREE_ROW))
-                                                .gap(px(8.0))
-                                                .px(px(8.0))
+                                                .gap(px(theme::layout::space_8()))
+                                                .px(px(theme::layout::space_8()))
                                                 .child(
                                                     theme
                                                         .icon(glyph::FileText)
@@ -1126,7 +1126,7 @@ impl NotesApp {
                 gpui::div()
                     .flex_1()
                     .min_h_0()
-                    .p(px(6.0))
+                    .p(px(theme::layout::space_6()))
                     .child(ui::list::virtual_list(
                         "bezel-tags",
                         rows.len(),
@@ -1197,11 +1197,14 @@ impl NotesApp {
                 }))
                 .into_any_element()
         } else {
-            gpui::div().w(px(14.0)).flex_none().into_any_element()
+            gpui::div()
+                .w(px(theme::layout::WIDTH_14))
+                .flex_none()
+                .into_any_element()
         };
         stack::row()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(theme::layout::space_2()))
             // Indent caps like the explorer tree's: deep tag paths
             // must not push the label out of the sidebar.
             .pl(px(
@@ -1213,8 +1216,8 @@ impl NotesApp {
                     .flex_1()
                     .min_w_0()
                     .h(px(shell::TREE_ROW))
-                    .gap(px(6.0))
-                    .px(px(6.0))
+                    .gap(px(theme::layout::space_6()))
+                    .px(px(theme::layout::space_6()))
                     .child(shell::line(theme, format!("#{}", tag.label)))
                     .child(shell::text(
                         TextStyle::Caption,
@@ -1235,8 +1238,8 @@ impl NotesApp {
                     false,
                 )
                 .id(("tag-rename", row))
-                .w(px(24.0))
-                .h(px(24.0))
+                .w(px(theme::layout::WIDTH_24))
+                .h(px(theme::layout::HEIGHT_24))
                 .flex_none()
                 .tooltip(|window, cx| {
                     Tooltip::text("Rename or merge this tag across the vault", window, cx)
@@ -1273,10 +1276,10 @@ impl NotesApp {
         stack::row()
             .flex_none()
             .items_center()
-            .gap(px(3.0))
-            .px(px(6.0))
-            .py(px(2.0))
-            .rounded(px(999.0))
+            .gap(px(theme::layout::space_3()))
+            .px(px(theme::layout::space_6()))
+            .py(px(theme::layout::space_2()))
+            .rounded(px(theme::layout::RADIUS_PILL))
             .bg(theme.surface_card)
             .border_1()
             .border_color(theme.border_faint)
@@ -1297,7 +1300,7 @@ impl NotesApp {
         for_add: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut row = stack::row().flex_wrap().gap(px(4.0));
+        let mut row = stack::row().flex_wrap().gap(px(theme::layout::space_4()));
         for kind in crate::properties::PropKind::ALL {
             let style = if kind == current {
                 ButtonStyle::Prominent
@@ -1326,7 +1329,7 @@ impl NotesApp {
             );
         }
         stack::column()
-            .gap(px(3.0))
+            .gap(px(theme::layout::space_3()))
             .child(shell::text(TextStyle::Caption2, theme.text_faint, "TYPE"))
             .child(row)
             .child(shell::hint(theme, current.hint()))
@@ -1345,7 +1348,7 @@ impl NotesApp {
         let props = crate::properties::parse(current.frontmatter.as_deref());
         let painter = self.painter;
         let mut column = stack::column()
-            .gap(px(4.0))
+            .gap(px(theme::layout::space_4()))
             .child(shell::text(TextStyle::Caption, theme.text_faint, "THIS NOTE"))
             .child(shell::hint(
                 theme,
@@ -1353,7 +1356,10 @@ impl NotesApp {
             ));
 
         if props.is_empty() && self.prop_add.as_ref().is_none_or(|add| add.note != note) {
-            let mut examples = stack::row().flex_wrap().gap(px(6.0)).px(px(4.0));
+            let mut examples = stack::row()
+                .flex_wrap()
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_4()));
             for (label, kind) in [
                 ("course", crate::properties::PropKind::Text),
                 ("exam_date", crate::properties::PropKind::Date),
@@ -1404,12 +1410,12 @@ impl NotesApp {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(2.0))
+                    .gap(px(theme::layout::space_2()))
                     .child(
                         stack::column()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(4.0))
+                            .gap(px(theme::layout::space_4()))
                             .children(date_picker)
                             .child(field)
                             .child(kind_picker),
@@ -1423,8 +1429,8 @@ impl NotesApp {
                             false,
                         )
                         .id(("prop-commit", index))
-                        .w(px(26.0))
-                        .h(px(26.0))
+                        .w(px(theme::layout::WIDTH_26))
+                        .h(px(theme::layout::HEIGHT_26))
                         .tooltip(|window, cx| Tooltip::text("Save property", window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.commit_edit_property(cx);
@@ -1439,8 +1445,8 @@ impl NotesApp {
                             false,
                         )
                         .id(("prop-cancel", index))
-                        .w(px(26.0))
-                        .h(px(26.0))
+                        .w(px(theme::layout::WIDTH_26))
+                        .h(px(theme::layout::HEIGHT_26))
                         .tooltip(|window, cx| Tooltip::text("Cancel", window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.prop_edit = None;
@@ -1459,7 +1465,7 @@ impl NotesApp {
                             .child(
                                 stack::row()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(px(theme::layout::space_8()))
                                     .child(theme.toggle(checked))
                                     .child(shell::text(
                                         TextStyle::Callout,
@@ -1502,8 +1508,8 @@ impl NotesApp {
                         shell::item(theme, ("prop-value", index))
                             .flex_1()
                             .min_w_0()
-                            .px(px(6.0))
-                            .py(px(4.0))
+                            .px(px(theme::layout::space_6()))
+                            .py(px(theme::layout::space_4()))
                             .child(
                                 shell::text(
                                     TextStyle::Callout,
@@ -1540,10 +1546,10 @@ impl NotesApp {
                     .map(|rename| rename.field.clone())
                     .unwrap_or_else(|| self.search.clone());
                 stack::row()
-                    .w(px(150.0))
+                    .w(px(theme::layout::WIDTH_150))
                     .flex_none()
                     .items_center()
-                    .gap(px(2.0))
+                    .gap(px(theme::layout::space_2()))
                     .child(stack::column().flex_1().min_w_0().child(field))
                     .child(
                         shell::icon(
@@ -1554,8 +1560,8 @@ impl NotesApp {
                             false,
                         )
                         .id(("prop-rename-commit", index))
-                        .w(px(24.0))
-                        .h(px(24.0))
+                        .w(px(theme::layout::WIDTH_24))
+                        .h(px(theme::layout::HEIGHT_24))
                         .tooltip(|window, cx| Tooltip::text("Save name", window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.commit_rename_property(cx);
@@ -1564,15 +1570,15 @@ impl NotesApp {
                     .into_any_element()
             } else {
                 stack::column()
-                    .w(px(104.0))
+                    .w(px(theme::layout::WIDTH_104))
                     .flex_none()
                     .items_start()
-                    .gap(px(3.0))
+                    .gap(px(theme::layout::space_3()))
                     .child(
                         shell::item(theme, ("prop-key", index))
-                            .gap(px(5.0))
-                            .px(px(4.0))
-                            .py(px(2.0))
+                            .gap(px(theme::layout::space_5()))
+                            .px(px(theme::layout::space_4()))
+                            .py(px(theme::layout::space_2()))
                             .child(
                                 theme
                                     .icon(kind.map_or(glyph::Code, Self::prop_kind_glyph))
@@ -1596,9 +1602,9 @@ impl NotesApp {
             column = column.child(
                 stack::row()
                     .items_center()
-                    .gap(px(6.0))
-                    .px(px(4.0))
-                    .py(px(3.0))
+                    .gap(px(theme::layout::space_6()))
+                    .px(px(theme::layout::space_4()))
+                    .py(px(theme::layout::space_3()))
                     .child(key_cell)
                     .child(value)
                     .child(
@@ -1610,8 +1616,8 @@ impl NotesApp {
                             false,
                         )
                         .id(("prop-remove", index))
-                        .w(px(24.0))
-                        .h(px(24.0))
+                        .w(px(theme::layout::WIDTH_24))
+                        .h(px(theme::layout::HEIGHT_24))
                         .tooltip(|window, cx| Tooltip::text("Delete from this note", window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.remove_property(note, index, &remove_key, cx);
@@ -1632,7 +1638,7 @@ impl NotesApp {
             .into_iter()
             .map(|prop| prop.key.to_lowercase())
             .collect();
-            let mut suggestions = stack::column().gap(px(2.0));
+            let mut suggestions = stack::column().gap(px(theme::layout::space_2()));
             let mut shown = 0;
             for summary in self.property_summaries().iter() {
                 if existing.contains(&summary.key.to_lowercase())
@@ -1653,9 +1659,9 @@ impl NotesApp {
                 let count = summary.count;
                 suggestions = suggestions.child(
                     shell::item(theme, SharedString::from(format!("prop-suggest-{key}")))
-                        .gap(px(6.0))
-                        .px(px(6.0))
-                        .py(px(4.0))
+                        .gap(px(theme::layout::space_6()))
+                        .px(px(theme::layout::space_6()))
+                        .py(px(theme::layout::space_4()))
                         .child(
                             theme
                                 .icon(Self::prop_kind_glyph(sugg_kind))
@@ -1693,7 +1699,7 @@ impl NotesApp {
                     .child(
                         stack::row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(theme::layout::space_8()))
                             .child(theme.toggle(checked))
                             .child(shell::text(
                                 TextStyle::Callout,
@@ -1710,7 +1716,7 @@ impl NotesApp {
                     .into_any_element()
             } else {
                 stack::column()
-                    .gap(px(4.0))
+                    .gap(px(theme::layout::space_4()))
                     .when(kind == crate::properties::PropKind::Date, |col| {
                         col.child(add.date_picker.clone())
                     })
@@ -1721,10 +1727,10 @@ impl NotesApp {
             let kind_picker = self.prop_kind_picker(theme, kind, true, cx);
             column = column.child(
                 stack::column()
-                    .gap(px(6.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .rounded(px(8.0))
+                    .gap(px(theme::layout::space_6()))
+                    .px(px(theme::layout::space_8()))
+                    .py(px(theme::layout::space_8()))
+                    .rounded(px(theme::layout::RADIUS_8))
                     .bg(theme.surface_card)
                     .border_1()
                     .border_color(theme.border_faint)
@@ -1745,7 +1751,7 @@ impl NotesApp {
                     .child(value)
                     .child(
                         stack::row()
-                            .gap(px(6.0))
+                            .gap(px(theme::layout::space_6()))
                             .child(
                                 theme
                                     .button("Add to this note", ButtonStyle::Prominent, None)
@@ -1768,9 +1774,9 @@ impl NotesApp {
         } else {
             column = column.child(
                 shell::item(theme, "prop-add-open")
-                    .gap(px(6.0))
-                    .px(px(6.0))
-                    .py(px(6.0))
+                    .gap(px(theme::layout::space_6()))
+                    .px(px(theme::layout::space_6()))
+                    .py(px(theme::layout::space_6()))
                     .child(
                         theme
                             .icon(glyph::Plus)
@@ -2165,21 +2171,21 @@ impl NotesApp {
     /// `docs/` — the ribbon Help button and F1 both land here.
     pub(super) fn render_help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let painter = self.painter;
-        let mut rows = stack::column().gap(px(2.0));
+        let mut rows = stack::column().gap(px(theme::layout::space_2()));
         for (name, description, chord) in crate::commands::shortcuts(&self.hotkey_overrides) {
             rows = rows.child(
                 stack::row()
                     .w_full()
                     .items_center()
-                    .gap(px(16.0))
-                    .py(px(8.0))
+                    .gap(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_8()))
                     .border_b_1()
                     .border_color(theme.border_faint)
                     .child(
                         stack::column()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.0))
+                            .gap(px(theme::layout::space_2()))
                             .child(
                                 gpui::div()
                                     .text_size(crate::ui_tokens::TEXT_BODY)
@@ -2195,8 +2201,8 @@ impl NotesApp {
                     )
                     .child(
                         gpui::div()
-                            .px(px(8.0))
-                            .py(px(4.0))
+                            .px(px(theme::layout::space_8()))
+                            .py(px(theme::layout::space_4()))
                             .rounded(px(theme::corner::radius(6.0)))
                             .bg(theme.surface_raised)
                             .border_1()
@@ -2208,7 +2214,7 @@ impl NotesApp {
             );
         }
         let card = stack::column()
-            .w(px(560.0))
+            .w(px(theme::layout::WIDTH_560))
             // Compact windows: never wider/taller than the window.
             .max_w_full()
             .max_h_full()
@@ -2217,8 +2223,8 @@ impl NotesApp {
             .border_color(theme.border)
             .bg(theme.modal_bg())
 .shadow(theme::hig::Elevation::Dialog.shadows())
-            .p(px(24.0))
-            .gap(px(8.0))
+            .p(px(theme::layout::space_24()))
+            .gap(px(theme::layout::space_8()))
             .child(
                 stack::row()
                     .items_center()
@@ -2248,14 +2254,14 @@ impl NotesApp {
             )
             .child(
                 scroll::pane("help-shortcuts", Axes::Vertical)
-                    .max_h(px(560.0))
+                    .max_h(px(theme::layout::HEIGHT_560))
                     .child(rows),
             )
             .child(
                 stack::row()
                     .items_center()
-                    .gap(px(16.0))
-                    .pt(px(8.0))
+                    .gap(px(theme::layout::space_16()))
+                    .pt(px(theme::layout::space_8()))
                     .border_t_1()
                     .border_color(theme.border_faint)
                     .child(
@@ -2445,7 +2451,7 @@ impl NotesApp {
             // muted counts on a single translucent layer over the
             // desktop. Sidebar tone gives it the chrome's cover.
             .bg(theme.sidebar_bg())
-            .px(px(10.0))
+            .px(px(theme::layout::space_10()))
             // A long notice must truncate, not push the counts off
             // the right edge (760px window, recovery notice).
             .overflow_hidden()
@@ -2460,8 +2466,8 @@ impl NotesApp {
                         );
                         move |window, cx| Tooltip::text(tip.clone(), window, cx)
                     })
-                    .gap(px(5.0))
-                    .px(px(3.0))
+                    .gap(px(theme::layout::space_5()))
+                    .px(px(theme::layout::space_3()))
                     .child(
                         theme
                             .icon(glyph::Vault)
@@ -2470,7 +2476,7 @@ impl NotesApp {
                     )
                     .child(
                         gpui::div()
-                            .max_w(px(160.0))
+                            .max_w(px(theme::layout::WIDTH_160))
                             .truncate()
                             .child(self.vault_name.clone()),
                     )
@@ -2492,15 +2498,15 @@ impl NotesApp {
                             "manage-workspaces",
                             &self.hotkey_overrides,
                         ))
-                        .gap(px(5.0))
-                        .px(px(3.0))
+                        .gap(px(theme::layout::space_5()))
+                        .px(px(theme::layout::space_3()))
                         .child(
                             theme
                                 .icon(glyph::LayoutGrid)
                                 .size(crate::ui_tokens::icon_12())
                                 .text_color(theme.text_faint),
                         )
-                        .child(gpui::div().max_w(px(140.0)).truncate().child(workspace))
+                        .child(gpui::div().max_w(px(theme::layout::WIDTH_140)).truncate().child(workspace))
                         .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
                 )
             })
@@ -2514,8 +2520,8 @@ impl NotesApp {
                                 cx,
                             )
                         })
-                        .gap(px(5.0))
-                        .px(px(6.0))
+                        .gap(px(theme::layout::space_5()))
+                        .px(px(theme::layout::space_6()))
                         .child(
                             theme
                                 .icon(glyph::Plug)
@@ -2536,8 +2542,8 @@ impl NotesApp {
                                 cx,
                             )
                         })
-                        .gap(px(5.0))
-                        .px(px(6.0))
+                        .gap(px(theme::layout::space_5()))
+                        .px(px(theme::layout::space_6()))
                         .child(
                             theme
                                 .icon(glyph::ArrowRightLeft)
@@ -2548,7 +2554,7 @@ impl NotesApp {
                                     theme.text_faint
                                 }),
                         )
-                        .child(gpui::div().max_w(px(140.0)).truncate().child(label))
+                        .child(gpui::div().max_w(px(theme::layout::WIDTH_140)).truncate().child(label))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.open_settings(cx);
                             this.jump_to_setting(crate::settings::SettingsTab::Sync, cx);
@@ -2572,8 +2578,8 @@ impl NotesApp {
                         id,
                         &self.hotkey_overrides,
                     ))
-                    .h(px(22.0))
-                    .w(px(22.0))
+                    .h(px(theme::layout::HEIGHT_22))
+                    .w(px(theme::layout::WIDTH_22))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.run_command(id, window, cx)),
                     )
@@ -2590,8 +2596,8 @@ impl NotesApp {
                             .tooltip(|window, cx| {
                                 Tooltip::text("Recording — click to stop and embed", window, cx)
                             })
-                            .gap(px(5.0))
-                            .px(px(6.0))
+                            .gap(px(theme::layout::space_5()))
+                            .px(px(theme::layout::space_6()))
                             .text_color(theme.danger)
                             .child(
                                 theme
@@ -2613,8 +2619,8 @@ impl NotesApp {
                     shell::icon(theme, painter, "status-recording-discard", glyph::X, false)
                         .id("status-recording-discard")
                         .tooltip(|window, cx| Tooltip::text("Discard recording", window, cx))
-                        .h(px(22.0))
-                        .w(px(22.0))
+                        .h(px(theme::layout::HEIGHT_22))
+                        .w(px(theme::layout::WIDTH_22))
                         .on_click(cx.listener(|this, _, _, cx| this.cancel_recording(cx))),
                 )
             })
@@ -2628,10 +2634,10 @@ impl NotesApp {
                                 cx,
                             )
                         })
-                        .px(px(3.0))
+                        .px(px(theme::layout::space_3()))
                         .child(
                             shell::text(TextStyle::Caption, theme.danger, error)
-                                .max_w(px(420.0))
+                                .max_w(px(theme::layout::WIDTH_420))
                                 .truncate(),
                         ),
                 )
@@ -2649,14 +2655,14 @@ impl NotesApp {
                             let message = message.clone();
                             move |window, cx| Tooltip::text(message.clone(), window, cx)
                         })
-                        .px(px(3.0))
+                        .px(px(theme::layout::space_3()))
                         .child(
                             shell::text(
                                 TextStyle::Caption,
                                 theme.warning,
                                 format!("Vault truncated: {message}"),
                             )
-                            .max_w(px(420.0))
+                            .max_w(px(theme::layout::WIDTH_420))
                             .truncate(),
                         ),
                 )
@@ -2675,8 +2681,8 @@ impl NotesApp {
                                     cx,
                                 )
                             })
-                            .gap(px(5.0))
-                            .px(px(3.0))
+                            .gap(px(theme::layout::space_5()))
+                            .px(px(theme::layout::space_3()))
                             .text_color(if status.is_error() {
                                 theme.danger
                             } else {
@@ -2710,8 +2716,8 @@ impl NotesApp {
                         .tooltip(|window, cx| {
                             Tooltip::text("Selection word and character count", window, cx)
                         })
-                        .gap(px(4.0))
-                        .px(px(6.0))
+                        .gap(px(theme::layout::space_4()))
+                        .px(px(theme::layout::space_6()))
                         .text_color(theme.accent)
                         .child(
                             theme
@@ -2732,8 +2738,8 @@ impl NotesApp {
                                 cx,
                             )
                         })
-                        .gap(px(4.0))
-                        .px(px(6.0))
+                        .gap(px(theme::layout::space_4()))
+                        .px(px(theme::layout::space_6()))
                         .text_color(theme.accent)
                         .child(
                             theme
@@ -2755,7 +2761,7 @@ impl NotesApp {
                         .tooltip(|window, cx| {
                             Tooltip::text("Vim mode (Settings -> Editor)", window, cx)
                         })
-                        .px(px(6.0))
+                        .px(px(theme::layout::space_6()))
                         .text_color(theme.accent)
                         .child(if pending.is_empty() {
                             label.to_string()
@@ -2774,8 +2780,8 @@ impl NotesApp {
                     .tooltip(|window, cx| {
                         Tooltip::text("Word count (Settings → Editor for the goal)", window, cx)
                     })
-                    .gap(px(4.0))
-                    .px(px(6.0))
+                    .gap(px(theme::layout::space_4()))
+                    .px(px(theme::layout::space_6()))
                     .child(
                         theme
                             .icon(glyph::Pilcrow)
@@ -2795,14 +2801,14 @@ impl NotesApp {
                 let (fraction, _label) = crate::writing::goal_progress(words, goal);
                 bar.child(
                     gpui::div()
-                        .w(px(40.0))
-                        .h(px(4.0))
+                        .w(px(theme::layout::WIDTH_40))
+                        .h(px(theme::layout::HEIGHT_4))
                         .rounded(px(theme::corner::radius(2.0)))
                         .bg(theme.border_faint)
                         .child(
                             gpui::div()
                                 .w(px(40.0 * fraction))
-                                .h(px(4.0))
+                                .h(px(theme::layout::HEIGHT_4))
                                 .rounded(px(theme::corner::radius(2.0)))
                                 .bg(theme.accent),
                         ),
@@ -2822,8 +2828,8 @@ impl NotesApp {
                             "toggle-reading-view",
                             &self.hotkey_overrides,
                         ))
-                        .gap(px(4.0))
-                        .px(px(6.0))
+                        .gap(px(theme::layout::space_4()))
+                        .px(px(theme::layout::space_6()))
                         .child(
                             theme
                                 .icon(icon)
@@ -2869,8 +2875,8 @@ impl NotesApp {
                         cx,
                     )
                 })
-                .h(px(22.0))
-                .w(px(22.0))
+                .h(px(theme::layout::HEIGHT_22))
+                .w(px(theme::layout::WIDTH_22))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     ContextMenu::toggle(
                         this,

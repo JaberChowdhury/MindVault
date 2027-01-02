@@ -149,7 +149,7 @@ impl SourceText {
                 cut.clone(),
                 lines.iter().map(|range| guess(range, line, indent)),
             );
-            sized.gaps = vec![px(0.0); sized.keys.len()].into();
+            sized.gaps = vec![px(theme::layout::LENGTH_0); sized.keys.len()].into();
         }
         self.hashes = splice(&self.hashes, cut.clone(), hashes);
         self.ranges = self.ranges[..first]
@@ -215,7 +215,7 @@ impl SourceText {
         let sized = Sized {
             at,
             keys: self.hashes.iter().map(|hash| key(*hash, at.0)).collect(),
-            gaps: vec![px(0.0); self.ranges.len()].into(),
+            gaps: vec![px(theme::layout::LENGTH_0); self.ranges.len()].into(),
             guesses: self
                 .ranges
                 .iter()
@@ -258,7 +258,7 @@ fn guess(range: &Range<usize>, line: Pixels, indent: Pixels) -> Guess {
         chars: range.len(),
         line,
         rows: 0,
-        extra: px(0.0),
+        extra: px(theme::layout::LENGTH_0),
         indent,
     }
 }
@@ -636,7 +636,9 @@ impl Gutter {
             .w_full()
             .min_w_0()
             .items_start()
-            .when(current, |el| el.bg(self.current_bg).rounded(px(4.0)))
+            .when(current, |el| {
+                el.bg(self.current_bg).rounded(px(theme::layout::RADIUS_4))
+            })
             .child(
                 div()
                     .w(px(self.width))

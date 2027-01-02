@@ -52,7 +52,7 @@ fn frame() -> Div {
 /// [`frame`] squared to a glyph: [`Buttons::icon_button`]'s shape.
 fn square() -> Div {
     frame()
-        .px(px(0.0))
+        .px(px(theme::layout::space_0()))
         .w(px(Theme::BUTTON_HEIGHT))
         .justify_center()
 }

@@ -139,13 +139,15 @@ pub(super) fn table(
         if has_header && r == 0 {
             // Header fill: a raised surface band, theme-token based
             // so light/dark/glass all keep contrast.
-            row_el = row_el.bg(theme.surface_raised).rounded(px(6.0));
+            row_el = row_el
+                .bg(theme.surface_raised)
+                .rounded(px(theme::layout::RADIUS_6));
         }
         for (c, cell) in row.into_iter().enumerate() {
             let mut cell_el = div()
                 .flex_grow(naturals[c])
                 .flex_shrink(naturals[c])
-                .flex_basis(px(0.0))
+                .flex_basis(px(theme::layout::WIDTH_0))
                 .min_w(px(minimums[c]))
                 .p(px(TABLE_CELL_PADDING))
                 .text_size(px(typography.body.size()))
@@ -168,8 +170,8 @@ pub(super) fn table(
                         |_, _, _, _| (),
                     )
                     .absolute()
-                    .top(px(0.0))
-                    .left(px(0.0))
+                    .top(px(theme::layout::SPACE_0))
+                    .left(px(theme::layout::SPACE_0))
                     .size_full()
                 }));
                 // The column's alignment, with auto-direction in
@@ -223,9 +225,9 @@ pub(super) fn table(
     });
     let notice = |text: SharedString, above: bool| {
         div()
-            .when(above, |el| el.pb(px(6.0)))
-            .when(!above, |el| el.pt(px(6.0)))
-            .text_size(px(12.0))
+            .when(above, |el| el.pb(px(theme::layout::SPACE_6)))
+            .when(!above, |el| el.pt(px(theme::layout::SPACE_6)))
+            .text_size(px(theme::layout::TEXT_12))
             .text_color(theme.text_muted)
             .child(text)
             .into_any_element()

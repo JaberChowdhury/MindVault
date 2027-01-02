@@ -713,8 +713,8 @@ fn chip(
     };
     gpui::div()
         .id(SharedString::from(id))
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(bg)
         .text_size(crate::ui_tokens::TEXT_BODY)
@@ -740,7 +740,7 @@ fn caption(theme: &Theme, text: impl Into<String>) -> AnyElement {
 
 fn field_row(theme: &Theme, label: &str, field: Entity<TextField>) -> AnyElement {
     stack::column()
-        .gap(px(4.0))
+        .gap(px(theme::layout::space_4()))
         .child(shell::text(
             TextStyle::Caption,
             theme.text_faint,
@@ -757,13 +757,15 @@ impl NotesApp {
         }
         let settings = self.settings().sync.clone();
         let busy = self.sync_panel.busy.clone();
-        let mut body = stack::column().gap(px(14.0)).p(px(20.0));
+        let mut body = stack::column()
+            .gap(px(theme::layout::space_14()))
+            .p(px(theme::layout::space_20()));
 
         // Header.
         body = body.child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     theme
                         .icon(glyph::RefreshCw)
@@ -788,7 +790,7 @@ impl NotesApp {
         if let Some((message, is_error)) = &self.sync_panel.message {
             body = body.child(
                 gpui::div()
-                    .p(px(10.0))
+                    .p(px(theme::layout::space_10()))
                     .rounded(px(theme::corner::radius(8.0)))
                     .bg(if *is_error {
                         theme.danger_muted
@@ -813,7 +815,7 @@ impl NotesApp {
         }
 
         // ---- Git sync ----
-        let mut git_section = stack::column().gap(px(8.0));
+        let mut git_section = stack::column().gap(px(theme::layout::space_8()));
         git_section = git_section
             .child(section_title(theme, "Git sync (this vault)"))
             .child(caption(
@@ -824,7 +826,7 @@ impl NotesApp {
             ))
             .child(
                 stack::row()
-                    .gap(px(6.0))
+                    .gap(px(theme::layout::space_6()))
                     .child(chip(
                         theme,
                         "sync-git-off".to_string(),
@@ -863,8 +865,8 @@ impl NotesApp {
         // Conflict resolution list.
         if !self.sync_panel.conflicts.is_empty() {
             let mut conflicts = stack::column()
-                .gap(px(6.0))
-                .p(px(10.0))
+                .gap(px(theme::layout::space_6()))
+                .p(px(theme::layout::space_10()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.danger_muted)
                 .child(shell::text(
@@ -876,15 +878,18 @@ impl NotesApp {
                     ),
                 ));
             for display in &self.sync_panel.conflicts {
-                let mut row = stack::row().items_center().gap(px(6.0)).child(
-                    gpui::div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(crate::ui_tokens::TEXT_SMALL)
-                        .text_color(theme.text)
-                        .child(display.clone()),
-                );
+                let mut row = stack::row()
+                    .items_center()
+                    .gap(px(theme::layout::space_6()))
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text)
+                            .child(display.clone()),
+                    );
                 for choice in [
                     ConflictChoice::KeepMine,
                     ConflictChoice::KeepTheirs,
@@ -925,7 +930,7 @@ impl NotesApp {
 
         // ---- Remote sync ----
         let remote = &settings.remote;
-        let mut remote_section = stack::column().gap(px(8.0));
+        let mut remote_section = stack::column().gap(px(theme::layout::space_8()));
         remote_section = remote_section
             .child(section_title(
                 theme,
@@ -939,7 +944,7 @@ impl NotesApp {
             ))
             .child(
                 stack::row()
-                    .gap(px(6.0))
+                    .gap(px(theme::layout::space_6()))
                     .children(
                         [RemoteKind::Off, RemoteKind::WebDav, RemoteKind::S3]
                             .into_iter()
@@ -993,7 +998,7 @@ impl NotesApp {
             if remote.kind == RemoteKind::S3 {
                 remote_section = remote_section.child(
                     stack::row()
-                        .gap(px(8.0))
+                        .gap(px(theme::layout::space_8()))
                         .child(gpui::div().flex_1().child(field_row(
                             theme,
                             "Bucket",
@@ -1031,7 +1036,7 @@ impl NotesApp {
                 .child(
                     stack::row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(theme::layout::space_6()))
                         .child(caption(
                             theme,
                             match self.sync_panel.credential_stored {
@@ -1060,7 +1065,7 @@ impl NotesApp {
                 )
                 .child(
                     stack::row()
-                        .gap(px(6.0))
+                        .gap(px(theme::layout::space_6()))
                         .child(
                             theme
                                 .button("Dry-run preview", ButtonStyle::Secondary, None)
@@ -1085,7 +1090,7 @@ impl NotesApp {
 
         // ---- Plan / report ----
         if let Some(plan) = &self.sync_panel.plan {
-            let mut plan_section = stack::column().gap(px(4.0));
+            let mut plan_section = stack::column().gap(px(theme::layout::space_4()));
             plan_section = plan_section.child(section_title(
                 theme,
                 if self.sync_panel.plan_dry_run {
@@ -1101,10 +1106,10 @@ impl NotesApp {
             for entry in plan.entries.iter().take(50) {
                 plan_section = plan_section.child(
                     stack::row()
-                        .gap(px(8.0))
+                        .gap(px(theme::layout::space_8()))
                         .child(
                             gpui::div()
-                                .w(px(110.0))
+                                .w(px(theme::layout::WIDTH_110))
                                 .flex_none()
                                 .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(if entry.action == PlanAction::Conflict {
@@ -1141,7 +1146,7 @@ impl NotesApp {
         ));
 
         let card = stack::column()
-            .w(px(680.0))
+            .w(px(theme::layout::WIDTH_680))
             // Compact windows: never wider/taller than the window.
             .max_w_full()
             .max_h_full()
@@ -1165,7 +1170,7 @@ impl NotesApp {
             .flex()
             .items_center()
             .justify_center()
-            .p(px(24.0))
+            .p(px(theme::layout::space_24()))
             .bg(theme.scrim())
             .on_mouse_down(
                 gpui::MouseButton::Left,

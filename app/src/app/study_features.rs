@@ -837,10 +837,10 @@ impl NotesApp {
 
     fn feat_card(&self, theme: &Theme) -> gpui::Div {
         stack::column()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .w_full()
-            .px(px(16.0))
-            .py(px(14.0))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_14()))
             .rounded(px(theme::corner::radius(12.0)))
             .bg(theme.surface_card)
             .border_1()
@@ -886,10 +886,10 @@ impl NotesApp {
             &DeckFilter::All,
         );
         let mut body = stack::column()
-            .gap(px(14.0))
-            .p(px(28.0))
+            .gap(px(theme::layout::space_14()))
+            .p(px(theme::layout::space_28()))
             .w_full()
-            .max_w(px(860.0));
+            .max_w(px(theme::layout::WIDTH_860));
         body = body.child(shell::text(
             TextStyle::Title,
             theme.text,
@@ -917,7 +917,7 @@ impl NotesApp {
 
         // Deck filter chips: all, folders, tags (capped).
         let (tags, folders) = feat_flashcards::decks(&self.feat.cards);
-        let mut chips = stack::row().flex_wrap().gap(px(6.0));
+        let mut chips = stack::row().flex_wrap().gap(px(theme::layout::space_6()));
         let mut chip =
             |chips: gpui::Div, filter: DeckFilter, label: String, index: usize| -> gpui::Div {
                 let active = self.feat.filter == filter;
@@ -1001,7 +1001,7 @@ impl NotesApp {
                     ));
                 if self.feat.revealed {
                     card_el = card_el.child(shell::text(TextStyle::Callout, theme.text, card.back));
-                    let mut grades = stack::row().flex_wrap().gap(px(8.0));
+                    let mut grades = stack::row().flex_wrap().gap(px(theme::layout::space_8()));
                     for (n, grade) in Grade::ALL.into_iter().enumerate() {
                         let hint = match grade {
                             Grade::Again => "Again (<1d)",
@@ -1020,17 +1020,19 @@ impl NotesApp {
                     }
                     card_el = card_el.child(grades);
                 } else {
-                    card_el = card_el.child(stack::row().gap(px(8.0)).child(self.feat_button(
-                        theme,
-                        SharedString::from("feat-reveal"),
-                        "Reveal answer".into(),
-                        true,
-                        cx,
-                        |this, cx| {
-                            this.feat.revealed = true;
-                            cx.notify();
-                        },
-                    )));
+                    card_el = card_el.child(stack::row().gap(px(theme::layout::space_8())).child(
+                        self.feat_button(
+                            theme,
+                            SharedString::from("feat-reveal"),
+                            "Reveal answer".into(),
+                            true,
+                            cx,
+                            |this, cx| {
+                                this.feat.revealed = true;
+                                cx.notify();
+                            },
+                        ),
+                    ));
                 }
                 body = body.child(card_el);
             }
@@ -1039,7 +1041,7 @@ impl NotesApp {
         body = body.child(
             stack::row()
                 .flex_wrap()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(self.feat_button(
                     theme,
                     SharedString::from("feat-refresh"),
@@ -1069,10 +1071,10 @@ impl NotesApp {
     pub(super) fn study_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (today, minute, now) = local_now();
         let mut body = stack::column()
-            .gap(px(14.0))
-            .p(px(28.0))
+            .gap(px(theme::layout::space_14()))
+            .p(px(theme::layout::space_28()))
             .w_full()
-            .max_w(px(860.0));
+            .max_w(px(theme::layout::WIDTH_860));
         body = body.child(shell::text(TextStyle::Title, theme.text, "Study mode"));
         if let Some(error) = &self.feat.load_error {
             body = body.child(shell::text(
@@ -1110,7 +1112,7 @@ impl NotesApp {
                 ))
                 .child(
                     stack::row()
-                        .gap(px(8.0))
+                        .gap(px(theme::layout::space_8()))
                         .child(self.feat_button(
                             theme,
                             SharedString::from("feat-pomo-toggle"),
@@ -1148,7 +1150,7 @@ impl NotesApp {
             let past = exam.days_left(today) < 0;
             let mut row = stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     shell::text(
                         TextStyle::Callout,
@@ -1193,16 +1195,16 @@ impl NotesApp {
         }
         body = body.child(
             stack::row()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .items_center()
                 .child(
                     gpui::div()
-                        .w(px(220.0))
+                        .w(px(theme::layout::WIDTH_220))
                         .child(self.feat.exam_subject_field.clone()),
                 )
                 .child(
                     gpui::div()
-                        .w(px(160.0))
+                        .w(px(theme::layout::WIDTH_160))
                         .child(self.feat.exam_date_field.clone()),
                 )
                 .child(self.feat_button(
@@ -1236,21 +1238,24 @@ impl NotesApp {
             body = body.child(shell::hint(theme, "Nothing needs revision right now 🎉"));
         }
         for (n, item) in revision.iter().take(15).enumerate() {
-            let mut row = stack::row().items_center().gap(px(8.0)).child(
-                stack::column()
-                    .flex_1()
-                    .min_w_0()
-                    .child(shell::text(
-                        TextStyle::Callout,
-                        theme.text,
-                        item.title.clone(),
-                    ))
-                    .child(shell::text(
-                        TextStyle::Caption,
-                        theme.text_muted,
-                        item.detail.clone(),
-                    )),
-            );
+            let mut row = stack::row()
+                .items_center()
+                .gap(px(theme::layout::space_8()))
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .child(shell::text(
+                            TextStyle::Callout,
+                            theme.text,
+                            item.title.clone(),
+                        ))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_muted,
+                            item.detail.clone(),
+                        )),
+                );
             if let Some(source) = item.source.clone() {
                 row = row.child(self.feat_button(
                     theme,
@@ -1276,7 +1281,7 @@ impl NotesApp {
             let percent = syllabus.percent();
             let bar = gpui::div()
                 .w_full()
-                .h(px(8.0))
+                .h(px(theme::layout::HEIGHT_8))
                 .rounded(px(theme::corner::radius(4.0)))
                 .bg(theme.element_hover)
                 .child(
@@ -1362,7 +1367,7 @@ impl NotesApp {
                     self.feat_card(theme).child(
                         stack::row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(theme::layout::space_8()))
                             .child(
                                 stack::column()
                                     .flex_1()
@@ -1396,7 +1401,7 @@ impl NotesApp {
             body = body.child(
                 stack::row()
                     .flex_wrap()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(self.feat_button(
                         theme,
                         SharedString::from("feat-rem-check"),

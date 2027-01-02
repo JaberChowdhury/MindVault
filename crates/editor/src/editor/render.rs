@@ -260,8 +260,9 @@ impl Render for Editor {
                     // Shift press follows however far the selection
                     // reached, as in blocks.
                     if let Some((url, at, shift)) = this.live_link_press.take() {
-                        let moved = (event.position.x - at.x).abs() > gpui::px(4.0)
-                            || (event.position.y - at.y).abs() > gpui::px(4.0);
+                        let moved = (event.position.x - at.x).abs()
+                            > gpui::px(theme::layout::LENGTH_4)
+                            || (event.position.y - at.y).abs() > gpui::px(theme::layout::LENGTH_4);
                         if shift || !moved {
                             // Deferred: following may move this
                             // editor's caret or open a note over it,
@@ -777,7 +778,7 @@ impl Render for Editor {
                     }
                 })
                 .absolute()
-                .size(gpui::px(0.0)),
+                .size(gpui::px(theme::layout::LENGTH_0)),
             )
             .children(self.slash_menu(&theme, window, cx))
             .children(self.mention_menu(&theme, window, cx))

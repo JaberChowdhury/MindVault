@@ -68,7 +68,7 @@ use web_time::Instant;
 
 /// Shortest a thumb may get, however long the document — below this it stops
 /// being something a pointer can catch.
-pub const MIN_THUMB: Pixels = px(25.0);
+pub const MIN_THUMB: Pixels = px(theme::layout::LENGTH_25);
 /// Space between the overlay track and the viewport edges, along the axis the
 /// bar runs.
 const INSET: f32 = 4.0;

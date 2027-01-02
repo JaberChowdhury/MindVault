@@ -955,17 +955,17 @@ fn field_label(theme: &Theme, label: &str) -> AnyElement {
 fn form_row(theme: &Theme, label: &str, helper: &str, control: AnyElement) -> AnyElement {
     stack::row()
         .w_full()
-        .min_h(px(52.0))
+        .min_h(px(theme::layout::HEIGHT_52))
         .items_center()
         .flex_wrap()
-        .gap(px(24.0))
-        .px(px(16.0))
-        .py(px(12.0))
+        .gap(px(theme::layout::space_24()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_12()))
         .child(
             stack::column()
                 .flex_1()
-                .min_w(px(200.0))
-                .gap(px(2.0))
+                .min_w(px(theme::layout::WIDTH_200))
+                .gap(px(theme::layout::space_2()))
                 .child(field_label(theme, label))
                 .when(!helper.is_empty(), |col| {
                     col.child(
@@ -976,7 +976,12 @@ fn form_row(theme: &Theme, label: &str, helper: &str, control: AnyElement) -> An
                     )
                 }),
         )
-        .child(gpui::div().w(px(300.0)).max_w_full().child(control))
+        .child(
+            gpui::div()
+                .w(px(theme::layout::WIDTH_300))
+                .max_w_full()
+                .child(control),
+        )
         .into_any_element()
 }
 
@@ -985,9 +990,9 @@ fn form_row(theme: &Theme, label: &str, helper: &str, control: AnyElement) -> An
 fn form_row_stacked(theme: &Theme, label: &str, helper: &str, control: AnyElement) -> AnyElement {
     stack::column()
         .w_full()
-        .gap(px(8.0))
-        .px(px(16.0))
-        .py(px(12.0))
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_12()))
         .child(field_label(theme, label))
         .when(!helper.is_empty(), |col| {
             col.child(
@@ -1012,7 +1017,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         "Ctrl"
     };
 
-    let mut choices = stack::column().gap(px(4.0));
+    let mut choices = stack::column().gap(px(theme::layout::space_4()));
     for (index, choice) in state.config.choices.iter().enumerate() {
         let active = index == state.selected;
         choices = choices.child(
@@ -1037,7 +1042,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     stack::column()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(1.0))
+                        .gap(px(theme::layout::space_1()))
                         .child(
                             gpui::div()
                                 .text_size(crate::ui_tokens::TEXT_BODY)
@@ -1057,7 +1062,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
 
     let mut card = gpui::div()
         .id("quick-capture-card")
-        .w(px(560.0))
+        .w(px(theme::layout::WIDTH_560))
         // Compact windows: never wider/taller than the window.
         .max_w_full()
         .max_h_full()
@@ -1066,16 +1071,16 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .border_color(theme.border)
         .bg(theme.modal_bg())
         .shadow(theme::hig::Elevation::Dialog.shadows())
-        .p(px(20.0))
+        .p(px(theme::layout::space_20()))
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     ui::icons::icon(glyph::Zap)
                         .size(crate::ui_tokens::icon_16())
@@ -1092,8 +1097,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .child(
                     gpui::div()
                         .id("quick-capture-close")
-                        .px(px(6.0))
-                        .py(px(4.0))
+                        .px(px(theme::layout::space_6()))
+                        .py(px(theme::layout::space_4()))
                         .rounded(px(theme::corner::radius(6.0)))
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover))
@@ -1123,7 +1128,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     if needs_pick {
         card = card.child(
             stack::column()
-                .gap(px(4.0))
+                .gap(px(theme::layout::space_4()))
                 .child(field_label(theme, "Target note"))
                 .child(state.note_picker.clone()),
         );
@@ -1142,7 +1147,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(button(
                     theme,
                     "quick-capture-unique".to_string(),
@@ -1213,7 +1218,7 @@ pub(crate) fn settings_section(
 
     let state = app.capture_state();
     let hover = theme.element_hover;
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
 
     // ---- choices ----------------------------------------------------
     col = col.child(group_header(
@@ -1227,8 +1232,8 @@ pub(crate) fn settings_section(
     if app.vault_path().is_none() {
         choice_rows.push(
             gpui::div()
-                .px(px(16.0))
-                .py(px(14.0))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_14()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("Open a vault to configure its capture choices.")
@@ -1239,16 +1244,16 @@ pub(crate) fn settings_section(
         choice_rows.push(
             stack::row()
                 .w_full()
-                .min_h(px(52.0))
+                .min_h(px(theme::layout::HEIGHT_52))
                 .items_center()
-                .gap(px(12.0))
-                .py(px(10.0))
-                .px(px(16.0))
+                .gap(px(theme::layout::space_12()))
+                .py(px(theme::layout::space_10()))
+                .px(px(theme::layout::space_16()))
                 .child(
                     stack::column()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(2.0))
+                        .gap(px(theme::layout::space_2()))
                         .child(
                             gpui::div()
                                 .text_size(crate::ui_tokens::TEXT_SUBHEAD)
@@ -1266,8 +1271,8 @@ pub(crate) fn settings_section(
                 .child(
                     gpui::div()
                         .id(SharedString::from(format!("capture-choice-delete-{index}")))
-                        .px(px(6.0))
-                        .py(px(5.0))
+                        .px(px(theme::layout::space_6()))
+                        .py(px(theme::layout::space_5()))
                         .rounded(px(theme::corner::radius(8.0)))
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover))
@@ -1355,11 +1360,11 @@ pub(crate) fn settings_section(
         stack::row()
             .id("capture-advanced-toggle")
             .w_full()
-            .min_h(px(52.0))
+            .min_h(px(theme::layout::HEIGHT_52))
             .items_center()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .py(px(12.0))
+            .gap(px(theme::layout::space_12()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_12()))
             .hover(move |style| style.bg(hover))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| this.toggle_capture_advanced(cx)))
@@ -1367,7 +1372,7 @@ pub(crate) fn settings_section(
                 stack::column()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.0))
+                    .gap(px(theme::layout::space_2()))
                     .child(field_label(theme, "Advanced"))
                     .child(
                         gpui::div()
@@ -1412,9 +1417,9 @@ pub(crate) fn settings_section(
             .w_full()
             .items_center()
             .justify_between()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .py(px(12.0))
+            .gap(px(theme::layout::space_12()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_12()))
             .child(button(
                 theme,
                 "capture-reset-choices".to_string(),
@@ -1476,8 +1481,8 @@ pub(crate) fn settings_section(
                     .w_full()
                     .items_center()
                     .justify_end()
-                    .px(px(16.0))
-                    .py(px(12.0))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_12()))
                     .child(button(
                         theme,
                         "capture-save-unique".to_string(),

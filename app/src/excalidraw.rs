@@ -903,8 +903,8 @@ pub(crate) fn render(
             div()
                 .id(id)
                 .relative()
-                .w(px(40.0))
-                .h(px(40.0))
+                .w(px(theme::layout::WIDTH_40))
+                .h(px(theme::layout::HEIGHT_40))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -923,22 +923,28 @@ pub(crate) fn render(
                     el.child(
                         div()
                             .absolute()
-                            .right(px(4.0))
-                            .bottom(px(2.0))
+                            .right(px(theme::layout::space_4()))
+                            .bottom(px(theme::layout::space_2()))
                             .text_size(crate::ui_tokens::TEXT_MICRO)
                             .text_color(muted)
                             .child(letter),
                     )
                 })
         };
-    let divider = || div().w(px(1.0)).h(px(26.0)).mx(px(4.0)).bg(border);
+    let divider = || {
+        div()
+            .w(px(theme::layout::WIDTH_1))
+            .h(px(theme::layout::HEIGHT_26))
+            .mx(px(theme::layout::space_4()))
+            .bg(border)
+    };
 
     let mut pill = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(2.0))
-        .p(px(6.0))
+        .gap(px(theme::layout::space_2()))
+        .p(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(13.0)))
         .border_1()
         .border_color(border)
@@ -1008,13 +1014,13 @@ pub(crate) fn render(
     // Right-edge vertical pill: menu, new drawing, fullscreen, sidebar.
     let right_pill = div()
         .absolute()
-        .right(px(10.0))
-        .top(px(180.0))
+        .right(px(theme::layout::space_10()))
+        .top(px(theme::layout::space_180()))
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(2.0))
-        .p(px(5.0))
+        .gap(px(theme::layout::space_2()))
+        .p(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(13.0)))
         .border_1()
         .border_color(border)
@@ -1066,20 +1072,20 @@ pub(crate) fn render(
     let zoom_label = format!("{}%", (pane.camera.get().2 * 100.0).round() as i32);
     let bottom_left = div()
         .absolute()
-        .left(px(12.0))
-        .bottom(px(12.0))
+        .left(px(theme::layout::space_12()))
+        .bottom(px(theme::layout::space_12()))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(2.0))
-                .p(px(5.0))
+                .gap(px(theme::layout::space_2()))
+                .p(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(13.0)))
                 .border_1()
                 .border_color(border)
@@ -1121,8 +1127,8 @@ pub(crate) fn render(
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(2.0))
-                .p(px(5.0))
+                .gap(px(theme::layout::space_2()))
+                .p(px(theme::layout::space_5()))
                 .rounded(px(theme::corner::radius(13.0)))
                 .border_1()
                 .border_color(border)
@@ -1131,8 +1137,8 @@ pub(crate) fn render(
                 .child(
                     div()
                         .id("drawing-zoom")
-                        .px(px(12.0))
-                        .h(px(40.0))
+                        .px(px(theme::layout::space_12()))
+                        .h(px(theme::layout::HEIGHT_40))
                         .flex()
                         .items_center()
                         .rounded(px(theme::corner::radius(9.0)))
@@ -1158,8 +1164,8 @@ pub(crate) fn render(
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
-                .px(px(14.0))
-                .py(px(8.0))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_8()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .cursor_pointer()
                 .text_size(crate::ui_tokens::TEXT_BODY)
@@ -1169,7 +1175,7 @@ pub(crate) fn render(
         };
         div()
             .absolute()
-            .top(px(76.0))
+            .top(px(theme::layout::space_76()))
             .left_0()
             .right_0()
             .flex()
@@ -1178,8 +1184,8 @@ pub(crate) fn render(
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(240.0))
-                    .p(px(6.0))
+                    .w(px(theme::layout::WIDTH_240))
+                    .p(px(theme::layout::space_6()))
                     .rounded(px(theme::corner::radius(13.0)))
                     .border_1()
                     .border_color(border)
@@ -1188,8 +1194,8 @@ pub(crate) fn render(
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .px(px(14.0))
-                            .py(px(6.0))
+                            .px(px(theme::layout::space_14()))
+                            .py(px(theme::layout::space_6()))
                             .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(muted)
                             .child(if pane.dirty {
@@ -1252,7 +1258,7 @@ pub(crate) fn render(
         .then(|| {
             div()
                 .absolute()
-                .top(px(92.0))
+                .top(px(theme::layout::space_92()))
                 .left_0()
                 .right_0()
                 .flex()
@@ -1340,7 +1346,7 @@ pub(crate) fn render(
         .child(
             div()
                 .absolute()
-                .top(px(12.0))
+                .top(px(theme::layout::space_12()))
                 .left_0()
                 .right_0()
                 .flex()
@@ -1355,14 +1361,14 @@ pub(crate) fn render(
         body = body.child(
             div()
                 .absolute()
-                .left(px(12.0))
-                .top(px(76.0))
-                .w(px(340.0))
+                .left(px(theme::layout::space_12()))
+                .top(px(theme::layout::space_76()))
+                .w(px(theme::layout::WIDTH_340))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
-                .p(px(8.0))
+                .gap(px(theme::layout::space_6()))
+                .p(px(theme::layout::space_8()))
                 .rounded(px(theme::corner::radius(13.0)))
                 .border_1()
                 .border_color(border)
@@ -1373,8 +1379,8 @@ pub(crate) fn render(
                 .child(
                     div()
                         .id("drawing-text-done")
-                        .px(px(12.0))
-                        .py(px(6.0))
+                        .px(px(theme::layout::space_12()))
+                        .py(px(theme::layout::space_6()))
                         .rounded(px(theme::corner::radius(8.0)))
                         .cursor_pointer()
                         .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -1542,9 +1548,9 @@ fn paint_board(pane: &DrawingPane, theme: &Theme) -> AnyElement {
             let origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
             window.paint_quad(gpui::quad(
                 bounds,
-                px(0.0),
+                px(theme::layout::LENGTH_0),
                 background,
-                px(0.0),
+                px(theme::layout::LENGTH_0),
                 gpui::transparent_black(),
                 gpui::BorderStyle::default(),
             ));
@@ -1691,7 +1697,7 @@ fn paint_element(
             (el.x + el.w + pad, el.y + el.h + pad),
             (el.x - pad, el.y + el.h + pad),
         ];
-        let mut path = gpui::PathBuilder::stroke(px(1.5));
+        let mut path = gpui::PathBuilder::stroke(px(theme::layout::LENGTH_1_5));
         let first = screen(box_points[0]);
         path.move_to(gpui::point(px(first.0), px(first.1)));
         for point in &box_points[1..] {
@@ -1721,7 +1727,7 @@ fn paint_arrowhead(
             tip.0 + size * (angle + spread).cos(),
             tip.1 + size * (angle + spread).sin(),
         );
-        let mut path = gpui::PathBuilder::stroke(px(2.0));
+        let mut path = gpui::PathBuilder::stroke(px(theme::layout::LENGTH_2));
         let a = screen(tip);
         let b = screen(wing);
         path.move_to(gpui::point(px(a.0), px(a.1)));

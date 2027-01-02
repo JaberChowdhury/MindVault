@@ -1544,13 +1544,13 @@ fn render_plugin_fence(
     let mut card = div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(theme::layout::space_4()))
         .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface_card)
-        .px(px(12.0))
-        .py(px(10.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_10()))
         .child(
             div()
                 .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -1628,19 +1628,19 @@ fn query_element(
     let mut card = div()
         .flex()
         .flex_col()
-        .gap(px(2.0))
+        .gap(px(theme::layout::space_2()))
         .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface_card)
-        .px(px(12.0))
-        .py(px(10.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_10()))
         .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     div()
                         .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -1678,7 +1678,7 @@ fn query_element(
             if last_group.as_deref() != Some(key.as_str()) {
                 card = card.child(
                     div()
-                        .pt(px(6.0))
+                        .pt(px(theme::layout::space_6()))
                         .text_size(crate::ui_tokens::TEXT_LABEL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text_faint)
@@ -1746,32 +1746,36 @@ pub(crate) fn render_global_panel(
         .filter(|(label, _)| *label != "Done")
         .map(|(_, rows)| rows.len())
         .sum();
-    let mut col = div().flex().flex_col().gap(px(2.0)).child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .px(px(6.0))
-            .py(px(4.0))
-            .child(
-                div()
-                    .text_size(crate::ui_tokens::TEXT_BODY)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child("Tasks"),
-            )
-            .child(
-                div()
-                    .text_size(crate::ui_tokens::TEXT_SMALL)
-                    .text_color(theme.text_faint)
-                    .child(format!("{open} open")),
-            ),
-    );
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::layout::space_2()))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme::layout::space_8()))
+                .px(px(theme::layout::space_6()))
+                .py(px(theme::layout::space_4()))
+                .child(
+                    div()
+                        .text_size(crate::ui_tokens::TEXT_BODY)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child("Tasks"),
+                )
+                .child(
+                    div()
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.text_faint)
+                        .child(format!("{open} open")),
+                ),
+        );
     if sections.is_empty() {
         col = col.child(
             div()
-                .px(px(6.0))
+                .px(px(theme::layout::space_6()))
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_faint)
                 .child("No tasks in this vault yet. Add one with Create task, or write - [ ] in a note."),
@@ -1780,8 +1784,8 @@ pub(crate) fn render_global_panel(
     for (label, rows) in sections {
         col = col.child(
             div()
-                .pt(px(8.0))
-                .px(px(6.0))
+                .pt(px(theme::layout::space_8()))
+                .px(px(theme::layout::space_6()))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if label == "Overdue" {
@@ -1797,7 +1801,7 @@ pub(crate) fn render_global_panel(
         if rows.len() > CAP {
             col = col.child(
                 div()
-                    .px(px(6.0))
+                    .px(px(theme::layout::space_6()))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child(format!(
@@ -1855,8 +1859,8 @@ pub(crate) fn task_row(
     let checkbox = div()
         .id(gpui::ElementId::Name(format!("task-check-{id}").into()))
         .flex_none()
-        .w(px(16.0))
-        .h(px(16.0))
+        .w(px(theme::layout::WIDTH_16))
+        .h(px(theme::layout::HEIGHT_16))
         .rounded(px(theme::corner::radius(4.0)))
         .border_1()
         .border_color(if done {
@@ -1894,7 +1898,7 @@ pub(crate) fn task_row(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(1.0))
+        .gap(px(theme::layout::space_1()))
         .cursor(CursorStyle::PointingHand)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
@@ -1919,7 +1923,11 @@ pub(crate) fn task_row(
                     task.description.clone()
                 }),
         );
-    let mut meta_row = div().flex().flex_row().flex_wrap().gap(px(8.0));
+    let mut meta_row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(theme::layout::space_8()));
     for (label, color) in meta {
         meta_row = meta_row.child(
             div()
@@ -1935,7 +1943,7 @@ pub(crate) fn task_row(
     let edit = div()
         .id(gpui::ElementId::Name(format!("task-edit-{id}").into()))
         .flex_none()
-        .px(px(4.0))
+        .px(px(theme::layout::space_4()))
         .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_faint)
         .cursor(CursorStyle::PointingHand)
@@ -1953,8 +1961,8 @@ pub(crate) fn task_row(
         .flex()
         .flex_row()
         .items_start()
-        .gap(px(8.0))
-        .py(px(3.0))
+        .gap(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_3()))
         .child(checkbox)
         .child(text)
         .child(edit)
@@ -2222,16 +2230,16 @@ pub(crate) fn render_dialog(
     };
     let mut card = div()
         .id("task-dialog-card")
-        .w(px(480.0))
+        .w(px(theme::layout::WIDTH_480))
         .rounded(px(theme::corner::radius(12.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())
         .shadow(theme::hig::Elevation::Dialog.shadows())
-        .p(px(20.0))
+        .p(px(theme::layout::space_20()))
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
@@ -2244,7 +2252,7 @@ pub(crate) fn render_dialog(
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(dialog.due_picker.clone())
                 .child(dialog_button(
                     theme,
@@ -2276,7 +2284,7 @@ pub(crate) fn render_dialog(
     card = card.child(
         stack::row()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(theme::layout::space_8()))
             .child(div().flex_1())
             .child(dialog_button(
                 theme,

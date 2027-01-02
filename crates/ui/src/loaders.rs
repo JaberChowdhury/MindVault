@@ -180,9 +180,9 @@ pub fn orb(
             .bg(accent.opacity(opacity))
             .shadow(vec![gpui::BoxShadow {
                 color: accent.opacity(opacity * 0.55),
-                offset: gpui::point(px(0.0), px(0.0)),
+                offset: gpui::point(px(theme::layout::LENGTH_0), px(theme::layout::LENGTH_0)),
                 blur_radius: px(glow),
-                spread_radius: px(0.0),
+                spread_radius: px(theme::layout::LENGTH_0),
                 inset: false,
             }])
     };

@@ -145,7 +145,7 @@ fn clamp_pan(pan: Point<Pixels>, scaled: (f32, f32), frame: Size<Pixels>) -> Poi
     let clamp = |value: Pixels, size: f32, frame: Pixels| {
         let frame = f32::from(frame);
         if size <= frame {
-            px(0.0)
+            px(theme::layout::LENGTH_0)
         } else {
             px(f32::from(value).clamp(frame - size, 0.0))
         }
@@ -1129,7 +1129,7 @@ pub(crate) fn render_full(
                     )
                     .child(
                         div()
-                            .h(px(160.0))
+                            .h(px(theme::layout::HEIGHT_160))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1218,11 +1218,11 @@ fn expand_button(
         div()
             .id(ElementId::named_usize("md-expand-mermaid", ix))
             .absolute()
-            .top(px(3.0))
-            .right(px(56.0))
-            .h(px(20.0))
-            .px(px(6.0))
-            .rounded(px(5.0))
+            .top(px(theme::layout::SPACE_3))
+            .right(px(theme::layout::SPACE_56))
+            .h(px(theme::layout::HEIGHT_20))
+            .px(px(theme::layout::SPACE_6))
+            .rounded(px(theme::layout::RADIUS_5))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -1283,8 +1283,8 @@ fn controls(
     theme
         .control_group()
         .absolute()
-        .right(px(6.0))
-        .bottom(px(6.0))
+        .right(px(theme::layout::SPACE_6))
+        .bottom(px(theme::layout::SPACE_6))
         .cursor_default()
         .child(button(
             "zoom-out",

@@ -46,8 +46,8 @@ pub trait Controls: ThemeExt {
         let theme = self.theme();
         div()
             .flex_none()
-            .w(px(32.0))
-            .h(px(18.0))
+            .w(px(theme::layout::WIDTH_32))
+            .h(px(theme::layout::HEIGHT_18))
             .rounded(px(theme::corner::radius(999.0)))
             .bg(if on { theme.text } else { theme.ink(0.15) })
             .border_1()
@@ -59,9 +59,9 @@ pub trait Controls: ThemeExt {
                 // already moved in by a pixel.
                 div()
                     .absolute()
-                    .top(px(1.0))
+                    .top(px(theme::layout::space_1()))
                     .left(px(if on { 15.0 } else { 1.0 }))
-                    .size(px(14.0))
+                    .size(px(theme::layout::SIZE_14))
                     .rounded(px(theme::corner::radius(999.0)))
                     .bg(if on { theme.on_solid } else { theme.ink(0.7) }),
             )
@@ -74,7 +74,7 @@ pub trait Controls: ThemeExt {
         let theme = self.theme();
         let mut box_ = div()
             .flex_none()
-            .size(px(16.0))
+            .size(px(theme::layout::SIZE_16))
             .rounded(px(theme::corner::radius(4.0)))
             .flex()
             .items_center()
@@ -105,7 +105,7 @@ pub trait Controls: ThemeExt {
         let theme = self.theme();
         div()
             .flex_none()
-            .size(px(16.0))
+            .size(px(theme::layout::SIZE_16))
             .rounded(px(theme::corner::radius(999.0)))
             .border_1()
             .border_color(if selected {
@@ -120,7 +120,7 @@ pub trait Controls: ThemeExt {
             .when(selected, |ring| {
                 ring.child(
                     div()
-                        .size(px(8.0))
+                        .size(px(theme::layout::SIZE_8))
                         .rounded(px(theme::corner::radius(999.0)))
                         .bg(theme.solid),
                 )
@@ -134,7 +134,7 @@ pub trait Controls: ThemeExt {
         let fraction = fraction.clamp(0.0, 1.0);
         div()
             .w_full()
-            .h(px(4.0))
+            .h(px(theme::layout::HEIGHT_4))
             .rounded(px(theme::corner::radius(999.0)))
             .bg(theme.ink(0.12))
             .child(
@@ -172,7 +172,7 @@ pub trait Controls: ThemeExt {
         let fraction = fraction.clamp(0.0, 1.0);
         div()
             .w_full()
-            .h(px(16.0))
+            .h(px(theme::layout::HEIGHT_16))
             .border_1()
             .border_color(crate::widgets::RING_SLOT)
             .rounded(px(theme::corner::radius(4.0)))
@@ -183,7 +183,7 @@ pub trait Controls: ThemeExt {
             .child(
                 div()
                     .w_full()
-                    .h(px(4.0))
+                    .h(px(theme::layout::HEIGHT_4))
                     .rounded(px(theme::corner::radius(999.0)))
                     .bg(theme.ink(0.12))
                     .child(
@@ -198,8 +198,8 @@ pub trait Controls: ThemeExt {
                 // Inset by the knob's own width so it never overhangs the track.
                 div().absolute().left(gpui::relative(fraction)).child(
                     div()
-                        .size(px(14.0))
-                        .ml(px(-7.0))
+                        .size(px(theme::layout::SIZE_14))
+                        .ml(px(-theme::layout::space_7()))
                         .rounded(px(theme::corner::radius(999.0)))
                         .bg(theme.solid),
                 ),
@@ -252,9 +252,12 @@ pub trait Controls: ThemeExt {
         let mut wells = wells.into_iter();
         let rows = std::iter::from_fn(|| {
             let row: Vec<_> = wells.by_ref().take(width).collect();
-            (!row.is_empty()).then(|| stack::row().gap(px(4.0)).children(row))
+            (!row.is_empty()).then(|| stack::row().gap(px(theme::layout::space_4())).children(row))
         });
-        stack::column().id(id).gap(px(4.0)).children(rows)
+        stack::column()
+            .id(id)
+            .gap(px(theme::layout::space_4()))
+            .children(rows)
     }
 
     /// The face of a select: current value plus a chevron, shaped and toned like
@@ -282,8 +285,8 @@ pub trait Controls: ThemeExt {
             .role(gpui::Role::Button)
             .aria_label(label.clone())
             .justify_between()
-            .px(px(10.0))
-            .py(px(7.0))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_7()))
             .rounded(px(Theme::button_radius()))
             .bg(theme.input_bg)
             .border_1()
@@ -294,7 +297,7 @@ pub trait Controls: ThemeExt {
             .child(
                 stack::row()
                     .min_w_0()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .children(leading.map(|leading| div().flex_none().child(leading)))
                     .child(div().min_w_0().truncate().child(label)),
             )
@@ -324,8 +327,8 @@ pub trait Controls: ThemeExt {
     /// [`Self::toggle_group_icon`].
     fn toggle_group_item(&self, label: impl Into<SharedString>, selected: bool) -> Control {
         segment(self.theme(), selected)
-            .px(px(10.0))
-            .py(px(4.0))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_4()))
             .child(label.into())
     }
 
@@ -371,7 +374,7 @@ pub trait Controls: ThemeExt {
         // it: gpui reads an svg's colour off that element's own style, so a
         // colour set on the segment would not reach the glyph.
         segment(theme, selected)
-            .p(px(5.0))
+            .p(px(theme::layout::space_5()))
             .flex()
             .items_center()
             .justify_center()
@@ -406,7 +409,7 @@ pub trait Controls: ThemeExt {
             .id(id)
             .flex()
             .flex_row()
-            .gap(px(12.0))
+            .gap(px(theme::layout::space_12()))
             .children(tiles.into_iter().enumerate().map(|(ix, (picture, label))| {
                 let on = ix == selected;
                 let on_pick = on_pick.clone();
@@ -414,8 +417,8 @@ pub trait Controls: ThemeExt {
                 // The ring is a shadow, so choosing a tile moves nothing.
                 let ring = BoxShadow {
                     color: theme.accent,
-                    offset: point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
+                    offset: point(px(theme::layout::LENGTH_0), px(theme::layout::LENGTH_0)),
+                    blur_radius: px(theme::layout::LENGTH_0),
                     spread_radius: px(PICTURE_RING),
                     inset: false,
                 };
@@ -428,7 +431,7 @@ pub trait Controls: ThemeExt {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(theme::layout::space_6()))
                     .cursor_pointer()
                     .on_click(move |_, window, cx| on_pick(&ix, window, cx))
                     .child(
@@ -467,8 +470,8 @@ const PICTURE_RING: f32 = 2.0;
 fn well(ring: gpui::Hsla, color: gpui::Hsla) -> Div {
     div()
         .flex_none()
-        .size(px(20.0))
-        .p(px(2.0))
+        .size(px(theme::layout::SIZE_20))
+        .p(px(theme::layout::space_2()))
         .rounded(px(theme::corner::radius(999.0)))
         .border_1()
         .border_color(ring)

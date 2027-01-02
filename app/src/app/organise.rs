@@ -60,7 +60,7 @@ fn section(theme: &Theme, title: &'static str) -> gpui::Div {
 /// Horizontal bars: (label, value, value caption).
 fn hbars(theme: &Theme, rows: &[(String, usize, String)], color: gpui::Hsla) -> gpui::Div {
     let max = rows.iter().map(|(_, v, _)| *v).max().unwrap_or(1).max(1) as f32;
-    let mut column = stack::column().gap(px(4.0));
+    let mut column = stack::column().gap(px(theme::layout::space_4()));
     if rows.is_empty() {
         return column.child(shell::hint(theme, "None."));
     }
@@ -68,18 +68,18 @@ fn hbars(theme: &Theme, rows: &[(String, usize, String)], color: gpui::Hsla) -> 
         column = column.child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
-                .px(px(6.0))
+                .gap(px(theme::layout::space_8()))
+                .px(px(theme::layout::space_6()))
                 .child(
                     gpui::div()
-                        .w(px(200.0))
+                        .w(px(theme::layout::WIDTH_200))
                         .flex_none()
                         .child(row_label(theme, label.clone())),
                 )
                 .child(
                     gpui::div()
                         .w(px((380.0 * *value as f32 / max).max(2.0)))
-                        .h(px(10.0))
+                        .h(px(theme::layout::HEIGHT_10))
                         .flex_none()
                         .rounded(px(theme::corner::radius(3.0)))
                         .bg(color),
@@ -97,13 +97,16 @@ fn hbars(theme: &Theme, rows: &[(String, usize, String)], color: gpui::Hsla) -> 
 /// Vertical bar chart with value on top, label below.
 fn vbars(theme: &Theme, rows: &[(String, usize)], color: gpui::Hsla, height: f32) -> gpui::Div {
     let max = rows.iter().map(|(_, v)| *v).max().unwrap_or(1).max(1) as f32;
-    let mut chart = stack::row().items_end().gap(px(6.0)).px(px(6.0));
+    let mut chart = stack::row()
+        .items_end()
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_6()));
     for (label, value) in rows {
         chart = chart.child(
             stack::column()
                 .flex_1()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(theme::layout::space_4()))
                 .child(shell::text(
                     TextStyle::Caption,
                     theme.text_muted,
@@ -112,7 +115,7 @@ fn vbars(theme: &Theme, rows: &[(String, usize)], color: gpui::Hsla, height: f32
                 .child(
                     gpui::div()
                         .w_full()
-                        .max_w(px(64.0))
+                        .max_w(px(theme::layout::WIDTH_64))
                         .h(px((height * *value as f32 / max).max(2.0)))
                         .rounded(px(theme::corner::radius(3.0)))
                         .bg(color),
@@ -131,11 +134,11 @@ fn vbars(theme: &Theme, rows: &[(String, usize)], color: gpui::Hsla, height: f32
 fn proportion_bar(theme: &Theme, parts: &[(String, usize, gpui::Hsla)]) -> gpui::Div {
     let total: usize = parts.iter().map(|(_, v, _)| *v).sum::<usize>().max(1);
     let mut bar = stack::row()
-        .h(px(16.0))
+        .h(px(theme::layout::HEIGHT_16))
         .w_full()
         .rounded(px(theme::corner::radius(4.0)))
         .overflow_hidden();
-    let mut legend = stack::row().flex_wrap().gap(px(14.0));
+    let mut legend = stack::row().flex_wrap().gap(px(theme::layout::space_14()));
     for (label, value, color) in parts {
         if *value > 0 {
             bar = bar.child(
@@ -148,12 +151,12 @@ fn proportion_bar(theme: &Theme, parts: &[(String, usize, gpui::Hsla)]) -> gpui:
         legend = legend.child(
             stack::row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(
                     gpui::div()
-                        .w(px(10.0))
-                        .h(px(10.0))
-                        .rounded(px(2.0))
+                        .w(px(theme::layout::WIDTH_10))
+                        .h(px(theme::layout::HEIGHT_10))
+                        .rounded(px(theme::layout::RADIUS_2))
                         .bg(*color),
                 )
                 .child(shell::text(
@@ -163,7 +166,10 @@ fn proportion_bar(theme: &Theme, parts: &[(String, usize, gpui::Hsla)]) -> gpui:
                 )),
         );
     }
-    stack::column().gap(px(6.0)).child(bar).child(legend)
+    stack::column()
+        .gap(px(theme::layout::space_6()))
+        .child(bar)
+        .child(legend)
 }
 
 /// GitHub-style activity heatmap: 52 week columns × 7 weekday rows,
@@ -171,22 +177,25 @@ fn proportion_bar(theme: &Theme, parts: &[(String, usize, gpui::Hsla)]) -> gpui:
 fn heatmap(theme: &Theme, stats: &VaultStats) -> gpui::Div {
     let max = stats.heatmap.iter().copied().max().unwrap_or(1).max(1) as f32;
     let cell = 11.0f32;
-    let mut grid = stack::row().gap(px(2.0)).px(px(6.0));
+    let mut grid = stack::row()
+        .gap(px(theme::layout::space_2()))
+        .px(px(theme::layout::space_6()));
     // Weekday labels.
-    let mut labels = stack::column().gap(px(2.0));
+    let mut labels = stack::column().gap(px(theme::layout::space_2()));
     for day in ["M", "", "W", "", "F", "", ""] {
-        labels = labels.child(gpui::div().h(px(cell)).w(px(14.0)).child(shell::text(
-            TextStyle::Caption,
-            theme.text_faint,
-            day,
-        )));
+        labels = labels.child(
+            gpui::div()
+                .h(px(cell))
+                .w(px(theme::layout::WIDTH_14))
+                .child(shell::text(TextStyle::Caption, theme.text_faint, day)),
+        );
     }
     grid = grid.child(labels);
     // Pad the first column so weekdays line up (Mon = row 0).
     let mut cells: Vec<Option<usize>> = vec![None; stats.heatmap_start_weekday];
     cells.extend(stats.heatmap.iter().map(|c| Some(*c)));
     for week in cells.chunks(7) {
-        let mut column = stack::column().gap(px(2.0));
+        let mut column = stack::column().gap(px(theme::layout::space_2()));
         for day in week {
             let bg = match day {
                 None => gpui::transparent_black(),
@@ -198,29 +207,39 @@ fn heatmap(theme: &Theme, stats: &VaultStats) -> gpui::Div {
                     .w(px(cell))
                     .h(px(cell))
                     .flex_none()
-                    .rounded(px(2.0))
+                    .rounded(px(theme::layout::RADIUS_2))
                     .bg(bg),
             );
         }
         grid = grid.child(column);
     }
-    let mut legend = stack::row().items_center().gap(px(4.0)).px(px(6.0));
+    let mut legend = stack::row()
+        .items_center()
+        .gap(px(theme::layout::space_4()))
+        .px(px(theme::layout::space_6()));
     legend = legend.child(shell::text(TextStyle::Caption, theme.text_faint, "Less"));
     for step in 0..5 {
-        legend = legend.child(gpui::div().w(px(cell)).h(px(cell)).rounded(px(2.0)).bg(
-            if step == 0 {
-                theme.surface_card
-            } else {
-                theme.accent.opacity(0.25 + 0.75 * step as f32 / 4.0)
-            },
-        ));
+        legend = legend.child(
+            gpui::div()
+                .w(px(cell))
+                .h(px(cell))
+                .rounded(px(theme::layout::RADIUS_2))
+                .bg(if step == 0 {
+                    theme.surface_card
+                } else {
+                    theme.accent.opacity(0.25 + 0.75 * step as f32 / 4.0)
+                }),
+        );
     }
     legend = legend.child(shell::text(
         TextStyle::Caption,
         theme.text_faint,
         format!("More · busiest day {} notes", max as usize),
     ));
-    stack::column().gap(px(6.0)).child(grid).child(legend)
+    stack::column()
+        .gap(px(theme::layout::space_6()))
+        .child(grid)
+        .child(legend)
 }
 
 /// Grouped monthly bars: modified (accent) vs created (success).
@@ -232,11 +251,14 @@ fn monthly_chart(theme: &Theme, stats: &VaultStats) -> gpui::Div {
         .max()
         .unwrap_or(1)
         .max(1) as f32;
-    let mut chart = stack::row().items_end().gap(px(8.0)).px(px(6.0));
+    let mut chart = stack::row()
+        .items_end()
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_6()));
     for month in &stats.monthly {
         let bar = |value: usize, color: gpui::Hsla| {
             gpui::div()
-                .w(px(16.0))
+                .w(px(theme::layout::WIDTH_16))
                 .h(px((100.0 * value as f32 / max).max(2.0)))
                 .rounded(px(theme::corner::radius(3.0)))
                 .bg(color)
@@ -245,7 +267,7 @@ fn monthly_chart(theme: &Theme, stats: &VaultStats) -> gpui::Div {
             stack::column()
                 .flex_1()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(theme::layout::space_4()))
                 .child(shell::text(
                     TextStyle::Caption,
                     theme.text_muted,
@@ -254,7 +276,7 @@ fn monthly_chart(theme: &Theme, stats: &VaultStats) -> gpui::Div {
                 .child(
                     stack::row()
                         .items_end()
-                        .gap(px(3.0))
+                        .gap(px(theme::layout::space_3()))
                         .child(bar(month.modified, theme.accent))
                         .child(bar(month.created, theme.success)),
                 )
@@ -266,13 +288,18 @@ fn monthly_chart(theme: &Theme, stats: &VaultStats) -> gpui::Div {
         );
     }
     stack::column()
-        .gap(px(6.0))
+        .gap(px(theme::layout::space_6()))
         .child(chart)
-        .child(stack::row().gap(px(14.0)).px(px(6.0)).child(shell::text(
-            TextStyle::Caption,
-            theme.text_muted,
-            "■ modified  ■ created (counts above bars: modified/created)",
-        )))
+        .child(
+            stack::row()
+                .gap(px(theme::layout::space_14()))
+                .px(px(theme::layout::space_6()))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_muted,
+                    "■ modified  ■ created (counts above bars: modified/created)",
+                )),
+        )
 }
 
 impl NotesApp {
@@ -445,7 +472,9 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let summaries = self.property_summaries();
-        let mut column = stack::column().gap(px(4.0)).pt(px(14.0));
+        let mut column = stack::column()
+            .gap(px(theme::layout::space_4()))
+            .pt(px(theme::layout::space_14()));
         column = column
             .child(shell::text(
                 TextStyle::Caption,
@@ -467,7 +496,7 @@ impl NotesApp {
                 .find(|summary| summary.key.eq_ignore_ascii_case(&selected));
             let header = stack::row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(theme::layout::space_4()))
                 .child(
                     shell::icon(theme, self.painter, "props-back", glyph::ChevronLeft, false)
                         .id("props-back")
@@ -500,8 +529,8 @@ impl NotesApp {
                         column = column.child(
                             shell::item(theme, ("prop-note", row))
                                 .h(px(shell::TREE_ROW))
-                                .gap(px(8.0))
-                                .px(px(8.0))
+                                .gap(px(theme::layout::space_8()))
+                                .px(px(theme::layout::space_8()))
                                 .child(
                                     theme
                                         .icon(glyph::FileText)
@@ -574,14 +603,14 @@ impl NotesApp {
             column = column.child(
                 stack::row()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(theme::layout::space_4()))
                     .child(
                         shell::item(theme, SharedString::from(format!("prop-summary-{key}")))
                             .flex_1()
                             .min_w_0()
-                            .gap(px(6.0))
-                            .px(px(6.0))
-                            .py(px(4.0))
+                            .gap(px(theme::layout::space_6()))
+                            .px(px(theme::layout::space_6()))
+                            .py(px(theme::layout::space_4()))
                             .child(
                                 theme
                                     .icon(Self::prop_kind_glyph(kind))
@@ -652,9 +681,9 @@ impl NotesApp {
         let mut tabs = stack::row()
             .flex_none()
             .flex_wrap()
-            .gap(px(4.0))
-            .px(px(8.0))
-            .py(px(6.0));
+            .gap(px(theme::layout::space_4()))
+            .px(px(theme::layout::space_8()))
+            .py(px(theme::layout::space_6()));
         for tab in ReportKind::ALL {
             let active = tab == kind;
             tabs = tabs.child(
@@ -684,9 +713,9 @@ impl NotesApp {
 
         let actions = stack::row()
             .flex_none()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .pb(px(6.0))
+            .gap(px(theme::layout::space_6()))
+            .px(px(theme::layout::space_8()))
+            .pb(px(theme::layout::space_6()))
             .child(
                 theme
                     .button("Copy list", ButtonStyle::Secondary, None)
@@ -710,7 +739,7 @@ impl NotesApp {
                     .on_click(cx.listener(|this, _, _, cx| this.export_report(cx))),
             );
 
-        let mut body = stack::column().gap(px(1.0));
+        let mut body = stack::column().gap(px(theme::layout::space_1()));
         body = body.child(shell::hint(theme, kind.explanation()));
         if let Some(scope) = self.organise_scope_note() {
             body = body.child(shell::text(TextStyle::Caption, theme.text_faint, scope));
@@ -730,8 +759,8 @@ impl NotesApp {
             let _ = this;
             shell::item(theme, ("report-note", row))
                 .h(px(shell::TREE_ROW))
-                .gap(px(8.0))
-                .px(px(8.0))
+                .gap(px(theme::layout::space_8()))
+                .px(px(theme::layout::space_8()))
                 .child(
                     theme
                         .icon(glyph::FileText)
@@ -782,8 +811,8 @@ impl NotesApp {
                     });
                     let mut item = shell::item(theme, ("report-broken", row))
                         .h(px(shell::TREE_ROW))
-                        .gap(px(8.0))
-                        .px(px(8.0))
+                        .gap(px(theme::layout::space_8()))
+                        .px(px(theme::layout::space_8()))
                         .child(
                             theme
                                 .icon(glyph::Unlink)
@@ -813,8 +842,8 @@ impl NotesApp {
                                 false,
                             )
                             .id(("report-create", row))
-                            .w(px(24.0))
-                            .h(px(24.0))
+                            .w(px(theme::layout::WIDTH_24))
+                            .h(px(theme::layout::HEIGHT_24))
                             .tooltip(|window, cx| {
                                 Tooltip::text("Create the missing note", window, cx)
                             })
@@ -874,8 +903,8 @@ impl NotesApp {
                 scroll::pane("bezel-reports", Axes::Vertical)
                     .flex_1()
                     .min_h_0()
-                    .px(px(6.0))
-                    .pb(px(6.0))
+                    .px(px(theme::layout::space_6()))
+                    .pb(px(theme::layout::space_6()))
                     .child(body),
             )
             .into_any_element()
@@ -1020,10 +1049,10 @@ impl NotesApp {
         let (reports, stats) = self.organise_data();
         let tab = self.stats_tab;
         let mut body = stack::column()
-            .gap(px(14.0))
-            .p(px(28.0))
+            .gap(px(theme::layout::space_14()))
+            .p(px(theme::layout::space_28()))
             .w_full()
-            .max_w(px(980.0));
+            .max_w(px(theme::layout::WIDTH_980));
         body = body.child(shell::text(
             TextStyle::Title,
             theme.text,
@@ -1033,7 +1062,7 @@ impl NotesApp {
             body = body.child(shell::text(TextStyle::Caption, theme.text_faint, scope));
         }
         // Analytics tabs.
-        let mut tabs = stack::row().flex_wrap().gap(px(6.0));
+        let mut tabs = stack::row().flex_wrap().gap(px(theme::layout::space_6()));
         for (tab_index, candidate) in crate::organise::StatsTab::ALL.into_iter().enumerate() {
             let active = candidate == tab;
             tabs = tabs.child(
@@ -1058,11 +1087,11 @@ impl NotesApp {
 
         let card = |label: &'static str, value: String| {
             stack::column()
-                .gap(px(2.0))
-                .w(px(208.0))
+                .gap(px(theme::layout::space_2()))
+                .w(px(theme::layout::WIDTH_208))
                 .flex_none()
-                .px(px(14.0))
-                .py(px(10.0))
+                .px(px(theme::layout::space_14()))
+                .py(px(theme::layout::space_10()))
                 .rounded(px(theme::corner::radius(10.0)))
                 .bg(theme.surface_card)
                 .border_1()
@@ -1071,7 +1100,7 @@ impl NotesApp {
                 .child(shell::text(TextStyle::Caption, theme.text_muted, label))
         };
         let cards = |items: Vec<(&'static str, String)>| {
-            let mut row = stack::row().flex_wrap().gap(px(10.0));
+            let mut row = stack::row().flex_wrap().gap(px(theme::layout::space_10()));
             for (label, value) in items {
                 row = row.child(card(label, value));
             }
@@ -1176,8 +1205,8 @@ impl NotesApp {
                         body = body.child(
                             stack::row()
                                 .items_center()
-                                .gap(px(8.0))
-                                .px(px(8.0))
+                                .gap(px(theme::layout::space_8()))
+                                .px(px(theme::layout::space_8()))
                                 .h(px(shell::TREE_ROW))
                                 .child(row_label(theme, name.clone()))
                                 .child(shell::text(
@@ -1355,18 +1384,18 @@ impl NotesApp {
                         shell::item(theme, ("stats-tag", row))
                             .h(px(shell::TREE_ROW))
                             .items_center()
-                            .gap(px(8.0))
-                            .px(px(8.0))
+                            .gap(px(theme::layout::space_8()))
+                            .px(px(theme::layout::space_8()))
                             .child(
                                 gpui::div()
-                                    .w(px(200.0))
+                                    .w(px(theme::layout::WIDTH_200))
                                     .flex_none()
                                     .child(row_label(theme, format!("#{tag}"))),
                             )
                             .child(
                                 gpui::div()
                                     .w(px((360.0 * *count as f32 / max_tag as f32).max(2.0)))
-                                    .h(px(10.0))
+                                    .h(px(theme::layout::HEIGHT_10))
                                     .flex_none()
                                     .rounded(px(theme::corner::radius(3.0)))
                                     .bg(theme.accent),
@@ -1476,7 +1505,7 @@ impl NotesApp {
         id_prefix: &'static str,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut column = stack::column().gap(px(2.0));
+        let mut column = stack::column().gap(px(theme::layout::space_2()));
         if rows.is_empty() {
             return column.child(shell::hint(theme, "None. 🎉"));
         }
@@ -1486,8 +1515,8 @@ impl NotesApp {
                 shell::item(theme, (id_prefix, row))
                     .h(px(shell::TREE_ROW))
                     .items_center()
-                    .gap(px(8.0))
-                    .px(px(8.0))
+                    .gap(px(theme::layout::space_8()))
+                    .px(px(theme::layout::space_8()))
                     .child(row_label(theme, title.clone()))
                     .child(shell::text(
                         TextStyle::Caption,
@@ -1598,16 +1627,16 @@ impl NotesApp {
         let hover = theme.element_hover;
         let card = gpui::div()
             .id("tag-rename-card")
-            .w(px(460.0))
+            .w(px(theme::layout::WIDTH_460))
             .rounded(px(theme::corner::radius(12.0)))
             .border_1()
             .border_color(theme.border)
             .bg(theme.modal_bg())
             .shadow(theme::hig::Elevation::Dialog.shadows())
-            .p(px(20.0))
+            .p(px(theme::layout::space_20()))
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(theme::layout::space_12()))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
@@ -1627,12 +1656,12 @@ impl NotesApp {
             .child(
                 stack::row()
                     .justify_end()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(
                         gpui::div()
                             .id("tag-rename-cancel")
-                            .px(px(14.0))
-                            .py(px(7.0))
+                            .px(px(theme::layout::space_14()))
+                            .py(px(theme::layout::space_7()))
                             .rounded(px(theme::corner::radius(8.0)))
                             .border_1()
                             .border_color(theme.border)
@@ -1649,8 +1678,8 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .id("tag-rename-confirm")
-                            .px(px(14.0))
-                            .py(px(7.0))
+                            .px(px(theme::layout::space_14()))
+                            .py(px(theme::layout::space_7()))
                             .rounded(px(theme::corner::radius(8.0)))
                             .bg(if valid {
                                 theme.accent

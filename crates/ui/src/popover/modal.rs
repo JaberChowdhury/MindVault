@@ -58,7 +58,10 @@ pub fn modal(
                 id,
                 div()
                     .occlude()
-                    .max_h((viewport.height - px(2.0 * DIALOG_MARGIN)).max(px(0.0)))
+                    .max_h(
+                        (viewport.height - px(2.0 * DIALOG_MARGIN))
+                            .max(px(theme::layout::LENGTH_0)),
+                    )
                     .flex()
                     .flex_col()
                     .child(card),
@@ -217,7 +220,10 @@ pub fn sheet(
 fn layer(content: impl IntoElement) -> AnyElement {
     gpui::deferred(
         gpui::anchored()
-            .position(gpui::point(px(0.0), px(0.0)))
+            .position(gpui::point(
+                px(theme::layout::LENGTH_0),
+                px(theme::layout::LENGTH_0),
+            ))
             .child(content),
     )
     .priority(MODAL_LAYER)

@@ -61,9 +61,9 @@ pub trait Layout: ThemeExt {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
-            .px(px(4.0))
-            .py(px(5.0))
+            .gap(px(theme::layout::space_6()))
+            .px(px(theme::layout::space_4()))
+            .py(px(theme::layout::space_5()))
             .rounded(px(Theme::control_radius()))
             .cursor_pointer()
             .child(Layout::disclosure(self.theme(), expanded))
@@ -108,8 +108,8 @@ pub trait Layout: ThemeExt {
         };
         let mut row = stack::row()
             .w_full()
-            .px(px(8.0))
-            .py(px(6.0))
+            .px(px(theme::layout::space_8()))
+            .py(px(theme::layout::space_6()))
             .rounded(px(Theme::control_radius()))
             .text_style(TextStyle::Body)
             .text_color(tint)
@@ -140,9 +140,9 @@ pub trait Layout: ThemeExt {
     /// A vertical rule between clusters of controls in a bar.
     fn toolbar_separator(&self) -> Div {
         div()
-            .w(px(1.0))
-            .h(px(16.0))
-            .mx(px(2.0))
+            .w(px(theme::layout::WIDTH_1))
+            .h(px(theme::layout::HEIGHT_16))
+            .mx(px(theme::layout::space_2()))
             .flex_none()
             .bg(self.theme().border)
     }
@@ -184,14 +184,14 @@ pub trait Layout: ThemeExt {
                 .h_full()
                 .cursor_col_resize()
                 .when_some(line, |el, line| {
-                    el.child(div().w(px(1.0)).h_full().bg(line))
+                    el.child(div().w(px(theme::layout::WIDTH_1)).h_full().bg(line))
                 }),
             gpui::Axis::Vertical => handle
                 .h(px(SPLIT_HANDLE_HIT))
                 .w_full()
                 .cursor_row_resize()
                 .when_some(line, |el, line| {
-                    el.child(div().h(px(1.0)).w_full().bg(line))
+                    el.child(div().h(px(theme::layout::HEIGHT_1)).w_full().bg(line))
                 }),
         }
     }
@@ -234,7 +234,7 @@ pub trait Layout: ThemeExt {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(theme::layout::space_2()))
             .border_b_1()
             .border_color(theme.border)
     }
@@ -247,9 +247,9 @@ pub trait Layout: ThemeExt {
         let theme = self.theme();
         div()
             .relative()
-            .px(px(10.0))
-            .pb(px(7.0))
-            .pt(px(6.0))
+            .px(px(theme::layout::space_10()))
+            .pb(px(theme::layout::space_7()))
+            .pt(px(theme::layout::space_6()))
             .rounded_t(px(Theme::control_radius()))
             .border_1()
             .border_color(crate::widgets::RING_SLOT)
@@ -269,10 +269,10 @@ pub trait Layout: ThemeExt {
                     // full width and still overlaps the bar's hairline.
                     div()
                         .absolute()
-                        .bottom(px(-2.0))
-                        .left(px(-1.0))
-                        .right(px(-1.0))
-                        .h(px(2.0))
+                        .bottom(px(-theme::layout::space_2()))
+                        .left(px(-theme::layout::space_1()))
+                        .right(px(-theme::layout::space_1()))
+                        .h(px(theme::layout::HEIGHT_2))
                         .bg(theme.solid),
                 )
             })

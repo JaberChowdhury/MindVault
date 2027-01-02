@@ -88,8 +88,8 @@ fn gutter(theme: &Theme, value: Option<u32>, width: f32) -> gpui::Div {
     div()
         .w(px(width))
         .flex_shrink_0()
-        .px(px(8.0))
-        .text_size(px(11.0))
+        .px(px(theme::layout::SPACE_8))
+        .text_size(px(theme::layout::TEXT_11))
         .font_family(theme.font_mono.clone())
         .text_color(theme.text_faint)
         .child(value.map(|n| n.to_string()).unwrap_or_default())
@@ -170,10 +170,10 @@ fn code_cell(
         .flex_1()
         .min_w_0()
         .overflow_hidden()
-        .text_size(px(12.5))
-        .line_height(px(19.0))
-        .py(px(2.0))
-        .pr(px(12.0))
+        .text_size(px(theme::layout::TEXT_12_5))
+        .line_height(px(theme::layout::TEXT_19))
+        .py(px(theme::layout::SPACE_2))
+        .pr(px(theme::layout::SPACE_12))
         .font_family(theme.font_mono.clone())
         .text_color(fg(theme, kind))
         .when(wrap, |d| d.whitespace_normal())
@@ -209,9 +209,9 @@ fn hunk_row(theme: &Theme, ix: usize, header: &str) -> AnyElement {
         .w_full()
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .px(px(12.0))
-        .py(px(6.0))
+        .gap(px(theme::layout::SPACE_10))
+        .px(px(theme::layout::SPACE_12))
+        .py(px(theme::layout::SPACE_6))
         .bg(theme.accent.opacity(if theme.appearance.is_dark() {
             0.10
         } else {
@@ -219,7 +219,7 @@ fn hunk_row(theme: &Theme, ix: usize, header: &str) -> AnyElement {
         }))
         .border_y_1()
         .border_color(theme.border_faint)
-        .text_size(px(11.0))
+        .text_size(px(theme::layout::TEXT_11))
         .font_family(theme.font_mono.clone())
         .child(div().text_color(theme.accent).child(label))
         .when(!ctx.is_empty(), |d| {
@@ -259,10 +259,10 @@ fn unified_row(
         .child(gutter(theme, new, 52.0))
         .child(
             div()
-                .w(px(20.0))
+                .w(px(theme::layout::WIDTH_20))
                 .flex_shrink_0()
-                .px(px(4.0))
-                .text_size(px(12.0))
+                .px(px(theme::layout::SPACE_4))
+                .text_size(px(theme::layout::TEXT_12))
                 .font_family(theme.font_mono.clone())
                 .text_color(color)
                 .child(marker(kind)),
@@ -297,7 +297,7 @@ fn split_side(
     let color = fg(theme, kind);
     div()
         .flex_1()
-        .min_w(px(220.0))
+        .min_w(px(theme::layout::WIDTH_220))
         .flex()
         .items_start()
         .overflow_hidden()
@@ -307,10 +307,10 @@ fn split_side(
         .child(gutter(theme, no, 52.0))
         .child(
             div()
-                .w(px(18.0))
+                .w(px(theme::layout::WIDTH_18))
                 .flex_shrink_0()
-                .px(px(2.0))
-                .text_size(px(12.0))
+                .px(px(theme::layout::SPACE_2))
+                .text_size(px(theme::layout::TEXT_12))
                 .font_family(theme.font_mono.clone())
                 .text_color(color)
                 .child(mark),
@@ -341,7 +341,12 @@ fn split_row(
         .items_stretch()
         .when(current, |d| d.bg(theme.accent.opacity(0.22)))
         .child(split_side(theme, left, wrap, query))
-        .child(div().w(px(1.0)).flex_shrink_0().bg(theme.border))
+        .child(
+            div()
+                .w(px(theme::layout::WIDTH_1))
+                .flex_shrink_0()
+                .bg(theme.border),
+        )
         .child(split_side(theme, right, wrap, query))
         .into_any_element()
 }
@@ -359,13 +364,13 @@ fn split_block(
     let total_h = rows as f32 * row_h;
     let mut left_col = div()
         .flex_1()
-        .min_w(px(220.0))
+        .min_w(px(theme::layout::WIDTH_220))
         .flex()
         .flex_col()
         .overflow_hidden();
     let mut right_col = div()
         .flex_1()
-        .min_w(px(220.0))
+        .min_w(px(theme::layout::WIDTH_220))
         .flex()
         .flex_col()
         .overflow_hidden();
@@ -405,10 +410,10 @@ fn split_block(
                 .child(gutter(theme, no, 52.0))
                 .child(
                     div()
-                        .w(px(18.0))
+                        .w(px(theme::layout::WIDTH_18))
                         .flex_shrink_0()
-                        .px(px(2.0))
-                        .text_size(px(12.0))
+                        .px(px(theme::layout::SPACE_2))
+                        .text_size(px(theme::layout::TEXT_12))
                         .font_family(theme.font_mono.clone())
                         .text_color(color)
                         .child(mark),
@@ -453,10 +458,10 @@ fn split_block(
                 .child(gutter(theme, no, 52.0))
                 .child(
                     div()
-                        .w(px(18.0))
+                        .w(px(theme::layout::WIDTH_18))
                         .flex_shrink_0()
-                        .px(px(2.0))
-                        .text_size(px(12.0))
+                        .px(px(theme::layout::SPACE_2))
+                        .text_size(px(theme::layout::TEXT_12))
                         .font_family(theme.font_mono.clone())
                         .text_color(color)
                         .child(mark),
@@ -526,7 +531,7 @@ fn split_block(
     });
 
     let center = div()
-        .w(px(44.0))
+        .w(px(theme::layout::WIDTH_44))
         .h(px(total_h))
         .flex_shrink_0()
         .relative()
@@ -600,9 +605,9 @@ pub fn render_rows_search(
             DiffDisplayRow::Notice { text, tone: _ } => div()
                 .id(("diff-notice", ix))
                 .w_full()
-                .px(px(14.0))
-                .py(px(12.0))
-                .text_size(px(12.0))
+                .px(px(theme::layout::SPACE_14))
+                .py(px(theme::layout::SPACE_12))
+                .text_size(px(theme::layout::TEXT_12))
                 .text_color(theme.text_muted)
                 .child(text.clone())
                 .into_any_element(),
@@ -666,9 +671,9 @@ pub fn render_rows_search(
     if truncated {
         col = col.child(
             div()
-                .px(px(12.0))
-                .py(px(10.0))
-                .text_size(px(11.0))
+                .px(px(theme::layout::SPACE_12))
+                .py(px(theme::layout::SPACE_10))
+                .text_size(px(theme::layout::TEXT_11))
                 .text_color(theme.text_muted)
                 .bg(theme.surface_raised)
                 .child(format!(

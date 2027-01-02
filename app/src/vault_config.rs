@@ -1904,6 +1904,7 @@ mod tests {
                 paragraph_spacing: 0.8,
                 list_spacing: 0.2,
                 heading_spacing: 1.25,
+                layout_density: 1.1,
             }),
             word_goal: 500,
             date_format: "DD MMM YYYY".to_string(),

@@ -211,7 +211,9 @@ impl RenderOnce for Scrollbar {
         // Any change in the scroll state is activity. The half-pixel slack
         // keeps a sub-pixel layout jitter from re-showing a settled bar.
         let mut held = self.activity.get();
-        if (offset - held.offset).abs() > px(0.5) || (max - held.max).abs() > px(0.5) {
+        if (offset - held.offset).abs() > px(theme::layout::LENGTH_0_5)
+            || (max - held.max).abs() > px(theme::layout::LENGTH_0_5)
+        {
             held.offset = offset;
             held.max = max;
             held.generation += 1;
@@ -275,7 +277,7 @@ impl RenderOnce for Scrollbar {
                     // Laid out against a viewport the geometry above has
                     // not seen. Self-limiting: once they agree, nothing is
                     // requested.
-                    if (bounds.size.height - track).abs() > px(0.5) {
+                    if (bounds.size.height - track).abs() > px(theme::layout::LENGTH_0_5) {
                         window.request_animation_frame();
                     }
                 },

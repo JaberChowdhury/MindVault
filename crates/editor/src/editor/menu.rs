@@ -197,10 +197,10 @@ impl Editor {
         Some(
             div()
                 .absolute()
-                .left(px(0.0))
+                .left(px(theme::layout::SPACE_0))
                 .top(y - self.origin.y)
                 .w_full()
-                .h(px(1.0))
+                .h(px(theme::layout::HEIGHT_1))
                 .bg(theme.drop_line)
                 .into_any_element(),
         )
@@ -377,8 +377,8 @@ impl Editor {
         Some(
             div()
                 .absolute()
-                .top(px(0.0))
-                .left(px(0.0))
+                .top(px(theme::layout::SPACE_0))
+                .left(px(theme::layout::SPACE_0))
                 .size_full()
                 .child(handle(
                     "table-row-handle",
@@ -1044,7 +1044,7 @@ impl Editor {
             move |this: &mut Self, hit, window, cx| this.dropdown_hit(which, hit, window, cx),
         )
         .debug_selector(|| id.to_string())
-        .max_h(px(320.0));
+        .max_h(px(theme::layout::HEIGHT_320));
         Some(ui::popover::menu_at(
             id,
             at,
@@ -1166,7 +1166,7 @@ impl Editor {
         // things, and the bug that shipped was the second one failing while
         // the first looked fine.
         .debug_selector(|| SLASH_MENU.to_string())
-        .max_h(px(280.0));
+        .max_h(px(theme::layout::HEIGHT_280));
         Some(ui::popover::menu_at(
             "slash-menu",
             gpui::point(point.x, point.y + line_height),
@@ -1214,7 +1214,7 @@ impl Editor {
                 }
             },
         )
-        .max_h(px(280.0));
+        .max_h(px(theme::layout::HEIGHT_280));
         Some(ui::popover::menu_at(
             "mention-menu",
             gpui::point(point.x, point.y + line_height),
@@ -1264,7 +1264,7 @@ impl Editor {
             },
         )
         .debug_selector(|| WIKILINK_MENU.to_string())
-        .max_h(px(280.0));
+        .max_h(px(theme::layout::HEIGHT_280));
         Some(ui::popover::menu_at(
             "wikilink-menu",
             gpui::point(point.x, point.y + line_height),
@@ -1316,7 +1316,7 @@ impl Editor {
             },
         )
         .debug_selector(|| TAG_MENU.to_string())
-        .max_h(px(280.0));
+        .max_h(px(theme::layout::HEIGHT_280));
         Some(ui::popover::menu_at(
             "tag-menu",
             gpui::point(point.x, point.y + line_height),

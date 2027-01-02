@@ -429,8 +429,8 @@ pub(crate) fn render_sync_settings(
             "Status",
             &status,
             gpui::div()
-                .px(px(10.0))
-                .py(px(6.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_6()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .border_1()
@@ -449,7 +449,7 @@ pub(crate) fn render_sync_settings(
             "This device's name",
             "Shown on your phone when it finds this computer. Defaults to the computer's hostname.",
             stack::column()
-                .w(px(260.0))
+                .w(px(theme::layout::WIDTH_260))
                 .child(app.lan_device_name_field.clone())
                 .into_any_element(),
         ),
@@ -464,9 +464,9 @@ pub(crate) fn render_sync_settings(
         main_rows.push(
             stack::column()
                 .w_full()
-                .gap(px(6.0))
-                .px(px(16.0))
-                .py(px(12.0))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_12()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -479,22 +479,22 @@ pub(crate) fn render_sync_settings(
                 )
                 .child(
                     gpui::div()
-                        .h(px(4.0))
+                        .h(px(theme::layout::HEIGHT_4))
                         .w_full()
-                        .rounded(px(2.0))
+                        .rounded(px(theme::layout::RADIUS_2))
                         .bg(theme.surface_raised)
                         .child(
                             gpui::div()
                                 .h_full()
                                 .w(gpui::relative(fraction.clamp(0.0, 1.0)))
-                                .rounded(px(2.0))
+                                .rounded(px(theme::layout::RADIUS_2))
                                 .bg(theme.accent),
                         ),
                 )
                 .child(
                     stack::row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(theme::layout::space_8()))
                         .child(if lan.transfers_paused() {
                             theme
                                 .button("Resume transfer", ButtonStyle::Secondary, None)
@@ -540,7 +540,9 @@ pub(crate) fn render_sync_settings(
     }
 
     let connecting = matches!(lan.presence(), Presence::Connecting);
-    let mut actions = stack::row().items_center().gap(px(8.0));
+    let mut actions = stack::row()
+        .items_center()
+        .gap(px(theme::layout::space_8()));
     actions = actions.child(
         theme
             .button(
@@ -600,9 +602,9 @@ pub(crate) fn render_sync_settings(
             stack::column()
                 .w_full()
                 .items_center()
-                .gap(px(6.0))
-                .px(px(16.0))
-                .py(px(18.0))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_18()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_DISPLAY)
@@ -629,13 +631,13 @@ pub(crate) fn render_sync_settings(
                 "Or paste this into MindVault on your phone instead of typing the code.",
                 stack::row()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(
                         gpui::div()
-                            .max_w(px(300.0))
+                            .max_w(px(theme::layout::WIDTH_300))
                             .truncate()
-                            .px(px(10.0))
-                            .py(px(6.0))
+                            .px(px(theme::layout::space_10()))
+                            .py(px(theme::layout::space_6()))
                             .rounded(px(theme::corner::radius(8.0)))
                             .bg(theme.surface_raised)
                             .border_1()
@@ -738,7 +740,7 @@ pub(crate) fn render_sync_settings(
     };
 
     stack::column()
-        .gap(px(0.0))
+        .gap(px(theme::layout::space_0()))
         .child(group_header(theme, "LAN sync", Some(Scope::Vault), None))
         .child(group_card(theme, main_rows))
         .child(group_header(theme, "Pairing", None, None))
@@ -792,8 +794,8 @@ fn toggle(
         } else {
             gpui::Toggled::False
         })
-        .w(px(40.0))
-        .h(px(22.0))
+        .w(px(theme::layout::WIDTH_40))
+        .h(px(theme::layout::HEIGHT_22))
         .rounded(px(theme::corner::radius(11.0)))
         .bg(if enabled {
             theme.accent
@@ -807,10 +809,14 @@ fn toggle(
         .on_click(on_click)
         .child(
             gpui::div()
-                .w(px(16.0))
-                .h(px(16.0))
-                .mt(px(2.0))
-                .ml(if enabled { px(20.0) } else { px(2.0) })
+                .w(px(theme::layout::WIDTH_16))
+                .h(px(theme::layout::HEIGHT_16))
+                .mt(px(theme::layout::space_2()))
+                .ml(if enabled {
+                    px(theme::layout::LENGTH_20)
+                } else {
+                    px(theme::layout::LENGTH_2)
+                })
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.text),
         )

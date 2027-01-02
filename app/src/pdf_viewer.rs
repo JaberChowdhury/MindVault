@@ -528,7 +528,7 @@ fn highlight(
         .bg(theme.accent.opacity(if pending { 0.18 } else { 0.28 }))
         .border_1()
         .border_color(theme.accent.opacity(if pending { 0.9 } else { 0.55 }))
-        .rounded(px(2.0))
+        .rounded(px(theme::layout::RADIUS_2))
 }
 
 pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
@@ -556,9 +556,9 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     };
 
     let toolbar = shell::bar()
-        .h(px(44.0))
-        .gap(px(4.0))
-        .px(px(8.0))
+        .h(px(theme::layout::HEIGHT_44))
+        .gap(px(theme::layout::space_4()))
+        .px(px(theme::layout::space_8()))
         .child(
             icon_btn("pdf-viewer-back", glyph::ChevronLeft, false)
                 .tooltip(|window, cx| Tooltip::text("Back to note", window, cx))
@@ -598,7 +598,11 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     this.pdf_viewer_go(page.saturating_sub(1), cx)
                 })),
         )
-        .child(gpui::div().w(px(56.0)).child(state.jump_field.clone()))
+        .child(
+            gpui::div()
+                .w(px(theme::layout::WIDTH_56))
+                .child(state.jump_field.clone()),
+        )
         .child(
             theme
                 .button("Go", ButtonStyle::Secondary, None)
@@ -626,8 +630,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .id("pdf-viewer-zoom-label")
                 .role(gpui::Role::Button)
                 .aria_label("Fit width")
-                .px(px(6.0))
-                .py(px(4.0))
+                .px(px(theme::layout::space_6()))
+                .py(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(6.0)))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
@@ -698,10 +702,10 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         );
 
     let search_bar = shell::bar()
-        .h(px(36.0))
-        .gap(px(6.0))
-        .px(px(8.0))
-        .child(gpui::div().w(px(260.0)).child(state.search_field.clone()))
+        .h(px(theme::layout::HEIGHT_36))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_8()))
+        .child(gpui::div().w(px(theme::layout::WIDTH_260)).child(state.search_field.clone()))
         .child(
             theme
                 .button("Search", ButtonStyle::Secondary, None)
@@ -729,16 +733,16 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     // Thumbnail rail.
     let mut rail = stack::column()
         .flex_none()
-        .w(px(132.0))
-        .gap(px(8.0))
-        .p(px(10.0));
+        .w(px(theme::layout::WIDTH_132))
+        .gap(px(theme::layout::space_8()))
+        .p(px(theme::layout::space_10()));
     if state.show_thumbs {
         for (index, thumb) in state.thumbs.iter().enumerate() {
             let active = index == page;
             let mut card = stack::column()
                 .id(SharedString::from(format!("pdf-thumb-{index}")))
-                .gap(px(3.0))
-                .p(px(4.0))
+                .gap(px(theme::layout::space_3()))
+                .p(px(theme::layout::space_4()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .border_1()
                 .border_color(if active { theme.accent } else { theme.border })
@@ -756,7 +760,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             if let Some(image) = thumb {
                 card = card.child(
                     gpui::img(gpui::ImageSource::Render(image.clone()))
-                        .w(px(104.0))
+                        .w(px(theme::layout::WIDTH_104))
                         .rounded(px(theme::corner::radius(3.0)))
                         .border_1()
                         .border_color(theme.border_faint),
@@ -790,8 +794,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         stack::column()
             .flex_1()
             .min_h_0()
-            .p(px(24.0))
-            .gap(px(12.0))
+            .p(px(theme::layout::space_24()))
+            .gap(px(theme::layout::space_12()))
             .child(
                 gpui::div()
                     .text_size(crate::ui_tokens::TEXT_BODY)
@@ -804,7 +808,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .min_h_0()
                     .child(
                         gpui::div()
-                            .max_w(px(760.0))
+                            .max_w(px(theme::layout::WIDTH_760))
                             .text_color(theme.text)
                             .text_size(crate::ui_tokens::TEXT_BODY)
                             .child(text),
@@ -829,9 +833,9 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             .min_h_0()
             .child(
                 gpui::div()
-                    .max_w(px(820.0))
+                    .max_w(px(theme::layout::WIDTH_820))
                     .mx_auto()
-                    .p(px(24.0))
+                    .p(px(theme::layout::space_24()))
                     .rounded(px(theme::corner::radius(8.0)))
                     .bg(theme.surface_card)
                     .border_1()
@@ -911,7 +915,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 gpui::div()
                     .flex()
                     .justify_center()
-                    .p(px(20.0))
+                    .p(px(theme::layout::space_20()))
                     .child(page_box),
             )
             .into_any_element()
@@ -929,13 +933,13 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     };
 
     // Search results rail (only after a search).
-    let mut results = stack::column().flex_none().w(px(0.0));
+    let mut results = stack::column().flex_none().w(px(theme::layout::WIDTH_0));
     if state.searched {
         let mut list = stack::column()
             .flex_none()
-            .w(px(280.0))
-            .gap(px(6.0))
-            .p(px(10.0));
+            .w(px(theme::layout::WIDTH_280))
+            .gap(px(theme::layout::space_6()))
+            .p(px(theme::layout::space_10()));
         list = list.child(
             gpui::div()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -956,8 +960,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             list = list.child(
                 stack::column()
                     .id(SharedString::from(format!("pdf-hit-{}", hit.page)))
-                    .gap(px(2.0))
-                    .p(px(8.0))
+                    .gap(px(theme::layout::space_2()))
+                    .p(px(theme::layout::space_8()))
                     .rounded(px(theme::corner::radius(8.0)))
                     .border_1()
                     .border_color(if hit.page == page {
@@ -999,13 +1003,13 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     // rewrites the sidecar).
     let show_annotations =
         state.annotate_mode || state.pending_rect.is_some() || !state.annotations.is_empty();
-    let mut annotations_rail = stack::column().flex_none().w(px(0.0));
+    let mut annotations_rail = stack::column().flex_none().w(px(theme::layout::WIDTH_0));
     if show_annotations {
         let mut list = stack::column()
             .flex_none()
-            .w(px(280.0))
-            .gap(px(6.0))
-            .p(px(10.0));
+            .w(px(theme::layout::WIDTH_280))
+            .gap(px(theme::layout::space_6()))
+            .p(px(theme::layout::space_10()));
         list = list.child(
             gpui::div()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -1024,7 +1028,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         if state.pending_rect.is_some() {
             list = list.child(state.comment_field.clone()).child(
                 stack::row()
-                    .gap(px(6.0))
+                    .gap(px(theme::layout::space_6()))
                     .child(
                         theme
                             .button("Save highlight", ButtonStyle::Prominent, None)
@@ -1048,8 +1052,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             list = list.child(
                 stack::column()
                     .id(SharedString::from(format!("pdf-annotation-{index}")))
-                    .gap(px(2.0))
-                    .p(px(8.0))
+                    .gap(px(theme::layout::space_2()))
+                    .p(px(theme::layout::space_8()))
                     .rounded(px(theme::corner::radius(8.0)))
                     .border_1()
                     .border_color(if annotation.page == page {
@@ -1060,7 +1064,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .bg(theme.surface_card)
                     .child(
                         stack::row()
-                            .gap(px(6.0))
+                            .gap(px(theme::layout::space_6()))
                             .child(
                                 gpui::div()
                                     .id(SharedString::from(format!("pdf-annotation-go-{index}")))

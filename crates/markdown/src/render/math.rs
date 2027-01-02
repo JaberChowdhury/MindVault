@@ -155,7 +155,7 @@ fn paint(node: &Node, size: f32, display: bool, theme: &Theme, color: Hsla) -> A
             } else {
                 div()
                     .flex_none()
-                    .w(px(0.0))
+                    .w(px(theme::layout::WIDTH_0))
                     .ml(px(size * ems))
                     .into_any_element()
             }
@@ -174,7 +174,13 @@ fn paint(node: &Node, size: f32, display: bool, theme: &Theme, color: Hsla) -> A
                 .px(px(size * 0.16))
                 .child(paint(numerator, inner, false, theme, color))
                 .when(*rule, |el| {
-                    el.child(div().w_full().h(px(1.0)).my(px(size * 0.14)).bg(color))
+                    el.child(
+                        div()
+                            .w_full()
+                            .h(px(theme::layout::HEIGHT_1))
+                            .my(px(size * 0.14))
+                            .bg(color),
+                    )
                 })
                 .when(!*rule, |el| el.child(div().h(px(size * 0.22))))
                 .child(paint(denominator, inner, false, theme, color))

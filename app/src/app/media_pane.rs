@@ -386,14 +386,14 @@ impl NotesApp {
     }
 
     fn info_rows(rows: Vec<(String, String)>, theme: &Theme) -> AnyElement {
-        let mut column = stack::column().gap(px(2.0));
+        let mut column = stack::column().gap(px(theme::layout::space_2()));
         for (label, value) in rows {
             column = column.child(
                 stack::row()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(
                         gpui::div()
-                            .w(px(130.0))
+                            .w(px(theme::layout::WIDTH_130))
                             .flex_none()
                             .text_color(theme.text_muted)
                             .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
@@ -524,9 +524,9 @@ impl NotesApp {
 
         let toolbar = stack::row()
             .flex_none()
-            .gap(px(4.0))
-            .px(px(8.0))
-            .py(px(4.0))
+            .gap(px(theme::layout::space_4()))
+            .px(px(theme::layout::space_8()))
+            .py(px(theme::layout::space_4()))
             .child(self.media_icon(
                 theme,
                 "image-prev",
@@ -559,7 +559,7 @@ impl NotesApp {
             ))
             .child(
                 gpui::div()
-                    .w(px(52.0))
+                    .w(px(theme::layout::WIDTH_52))
                     .text_center()
                     .text_color(theme.text)
                     .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -615,16 +615,19 @@ impl NotesApp {
                     .child("Scroll to zoom · drag to pan"),
             );
 
-        let mut body = stack::column().flex_1().min_h_0().gap(px(0.0));
+        let mut body = stack::column()
+            .flex_1()
+            .min_h_0()
+            .gap(px(theme::layout::space_0()));
         body = body.child(toolbar).child(canvas);
         if pane.show_info {
             body = body.child(
                 gpui::div()
                     .flex_none()
-                    .max_h(px(300.0))
+                    .max_h(px(theme::layout::HEIGHT_300))
                     .overflow_hidden()
-                    .px(px(16.0))
-                    .py(px(8.0))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_8()))
                     .border_t_1()
                     .border_color(theme.border_faint)
                     .child(Self::info_rows(rows, theme)),
@@ -700,7 +703,11 @@ impl NotesApp {
         };
         let track: AnyElement = if let Some(peaks) = &pane.waveform {
             let count = peaks.len().max(1);
-            let mut row = stack::row().gap(px(1.0)).items_end().h(px(72.0)).w_full();
+            let mut row = stack::row()
+                .gap(px(theme::layout::space_1()))
+                .items_end()
+                .h(px(theme::layout::HEIGHT_72))
+                .w_full();
             for (i, peak) in peaks.iter().enumerate() {
                 let played = (i as f64 / count as f64) <= fraction;
                 let target = (i as f64 + 0.5) / count as f64;
@@ -724,7 +731,10 @@ impl NotesApp {
             row.into_any_element()
         } else {
             let segments = 60usize;
-            let mut row = stack::row().gap(px(1.0)).h(px(14.0)).w_full();
+            let mut row = stack::row()
+                .gap(px(theme::layout::space_1()))
+                .h(px(theme::layout::HEIGHT_14))
+                .w_full();
             for i in 0..segments {
                 let played = (i as f64 / segments as f64) <= fraction;
                 let target = (i as f64 + 0.5) / segments as f64;
@@ -763,7 +773,7 @@ impl NotesApp {
         };
 
         let controls = stack::row()
-            .gap(px(4.0))
+            .gap(px(theme::layout::space_4()))
             .child(self.media_icon(
                 theme,
                 "media-prev",
@@ -844,7 +854,7 @@ impl NotesApp {
             ))
             .child(
                 gpui::div()
-                    .w(px(40.0))
+                    .w(px(theme::layout::WIDTH_40))
                     .text_center()
                     .text_color(theme.text_muted)
                     .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
@@ -882,8 +892,8 @@ impl NotesApp {
             .min_h_0()
             .items_center()
             .justify_center()
-            .gap(px(14.0))
-            .px(px(32.0))
+            .gap(px(theme::layout::space_14()))
+            .px(px(theme::layout::space_32()))
             .child(
                 gpui::div()
                     .text_color(theme.text)
@@ -897,12 +907,17 @@ impl NotesApp {
                     .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
                     .child(status),
             )
-            .child(gpui::div().w_full().max_w(px(860.0)).child(track))
+            .child(
+                gpui::div()
+                    .w_full()
+                    .max_w(px(theme::layout::WIDTH_860))
+                    .child(track),
+            )
             .child(controls)
             .child(
                 gpui::div()
                     .w_full()
-                    .max_w(px(860.0))
+                    .max_w(px(theme::layout::WIDTH_860))
                     .child(Self::info_rows(rows, theme)),
             )
             .into_any_element()

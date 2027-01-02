@@ -624,9 +624,9 @@ fn render(
     let top = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(6.0))
-        .px(px(14.0))
-        .py(px(8.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_14()))
+        .py(px(theme::layout::space_8()))
         .child(
             gpui::div()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -669,8 +669,8 @@ fn render(
             .id("slides-overview-grid")
             .flex()
             .flex_wrap()
-            .gap(px(14.0))
-            .p(px(24.0))
+            .gap(px(theme::layout::space_14()))
+            .p(px(theme::layout::space_24()))
             .overflow_y_scroll();
         for (index, slide) in state.deck.slides.iter().enumerate() {
             let preview: String = slide
@@ -685,12 +685,12 @@ fn render(
             grid = grid.child(
                 gpui::div()
                     .id(gpui::SharedString::from(format!("slide-card-{index}")))
-                    .w(px(300.0))
-                    .h(px(176.0))
+                    .w(px(theme::layout::WIDTH_300))
+                    .h(px(theme::layout::HEIGHT_176))
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
-                    .p(px(14.0))
+                    .gap(px(theme::layout::space_6()))
+                    .p(px(theme::layout::space_14()))
                     .rounded(px(theme::corner::radius(10.0)))
                     .border_1()
                     .border_color(if index == current {
@@ -733,8 +733,8 @@ fn render(
             .flex_1()
             .min_w_0()
             .justify_start()
-            .gap(px(10.0))
-            .p(px(18.0))
+            .gap(px(theme::layout::space_10()))
+            .p(px(theme::layout::space_18()))
             .child(
                 gpui::div()
                     .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -786,11 +786,16 @@ fn render(
                     .w(gpui::relative(0.58))
                     .h_full()
                     .overflow_y_scroll()
-                    .px(px(36.0))
-                    .py(px(24.0))
+                    .px(px(theme::layout::space_36()))
+                    .py(px(theme::layout::space_24()))
                     .child(state.slide_element(current, 1.15, text_color, window, cx)),
             )
-            .child(gpui::div().w(px(1.0)).h_full().bg(theme.border_faint))
+            .child(
+                gpui::div()
+                    .w(px(theme::layout::WIDTH_1))
+                    .h_full()
+                    .bg(theme.border_faint),
+            )
             .child(notes_col)
             .into_any_element()
     } else {
@@ -808,11 +813,11 @@ fn render(
                 gpui::div()
                     .id("slides-stage-scroll")
                     .w_full()
-                    .max_w(px(1160.0))
+                    .max_w(px(theme::layout::WIDTH_1160))
                     .max_h_full()
                     .overflow_y_scroll()
-                    .px(px(56.0))
-                    .py(px(40.0))
+                    .px(px(theme::layout::space_56()))
+                    .py(px(theme::layout::space_40()))
                     .child(state.slide_element(current, 1.55, text_color, window, cx)),
             )
             .into_any_element()
@@ -821,9 +826,9 @@ fn render(
     let mut footer = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(8.0))
-        .px(px(14.0))
-        .py(px(8.0));
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_14()))
+        .py(px(theme::layout::space_8()));
     if options.controls {
         footer = footer
             .child(
@@ -853,7 +858,7 @@ fn render(
         gpui::div()
             .flex_none()
             .w_full()
-            .h(px(3.0))
+            .h(px(theme::layout::HEIGHT_3))
             .bg(theme.border_faint)
             .child(
                 gpui::div()

@@ -161,16 +161,16 @@ impl NotesApp {
         ];
         let painter = self.painter;
         let mut bar = shell::bar()
-            .h(px(34.0))
-            .gap(px(2.0))
-            .px(px(8.0))
+            .h(px(theme::layout::HEIGHT_34))
+            .gap(px(theme::layout::space_2()))
+            .px(px(theme::layout::space_8()))
             .border_b_1()
             .border_color(theme.border_faint);
         // Current block kind, named — the bar says where the caret is.
         bar = bar.child(
             gpui::div()
                 .flex_none()
-                .min_w(px(64.0))
+                .min_w(px(theme::layout::WIDTH_64))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(
@@ -186,9 +186,9 @@ impl NotesApp {
                 bar = bar.child(
                     gpui::div()
                         .flex_none()
-                        .w(px(1.0))
-                        .h(px(18.0))
-                        .mx(px(4.0))
+                        .w(px(theme::layout::WIDTH_1))
+                        .h(px(theme::layout::HEIGHT_18))
+                        .mx(px(theme::layout::space_4()))
                         .bg(theme.border_faint),
                 );
             }
@@ -213,8 +213,8 @@ impl NotesApp {
                     tool.active && !source,
                 )
                 .id(SharedString::from(format!("format-{id}")))
-                .w(px(30.0))
-                .h(px(28.0))
+                .w(px(theme::layout::WIDTH_30))
+                .h(px(theme::layout::HEIGHT_28))
                 .tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx));
                 if !source {
                     button = button.on_click(
@@ -228,7 +228,7 @@ impl NotesApp {
             bar = bar.child(
                 gpui::div()
                     .flex_none()
-                    .pl(px(8.0))
+                    .pl(px(theme::layout::space_8()))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child("Source mode — switch to the block editor or live preview to format"),
@@ -237,8 +237,8 @@ impl NotesApp {
         bar = bar.child(shell::spacer()).child(
             shell::icon(theme, painter, "format-toolbar-hide", glyph::X, false)
                 .id("format-toolbar-hide")
-                .w(px(30.0))
-                .h(px(28.0))
+                .w(px(theme::layout::WIDTH_30))
+                .h(px(theme::layout::HEIGHT_28))
                 .tooltip(|window, cx| {
                     Tooltip::text(
                         "Hide formatting toolbar (command palette brings it back)",

@@ -206,12 +206,18 @@ pub(super) fn image(
                             .id("image-overlay")
                             .absolute()
                             .map(|el| match overlay.image_overlay_corner {
-                                ImageOverlayCorner::TopLeft => el.top(px(6.0)).left(px(6.0)),
-                                ImageOverlayCorner::TopRight => el.top(px(6.0)).right(px(6.0)),
-                                ImageOverlayCorner::BottomLeft => el.bottom(px(6.0)).left(px(6.0)),
-                                ImageOverlayCorner::BottomRight => {
-                                    el.bottom(px(6.0)).right(px(6.0))
-                                }
+                                ImageOverlayCorner::TopLeft => el
+                                    .top(px(theme::layout::SPACE_6))
+                                    .left(px(theme::layout::SPACE_6)),
+                                ImageOverlayCorner::TopRight => el
+                                    .top(px(theme::layout::SPACE_6))
+                                    .right(px(theme::layout::SPACE_6)),
+                                ImageOverlayCorner::BottomLeft => el
+                                    .bottom(px(theme::layout::SPACE_6))
+                                    .left(px(theme::layout::SPACE_6)),
+                                ImageOverlayCorner::BottomRight => el
+                                    .bottom(px(theme::layout::SPACE_6))
+                                    .right(px(theme::layout::SPACE_6)),
                             })
                             .invisible()
                             .group_hover(group, |style| style.visible())

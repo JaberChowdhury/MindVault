@@ -198,7 +198,7 @@ impl Combobox {
 
     fn menu_card(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         popover::popover_card(theme)
-            .w(self.trigger_width.unwrap_or(px(200.0)))
+            .w(self.trigger_width.unwrap_or(px(theme::layout::LENGTH_200)))
             .on_mouse_down_out(cx.listener(|view, _, window, cx| view.close(window, cx)))
             .child(self.search.body(
                 theme,

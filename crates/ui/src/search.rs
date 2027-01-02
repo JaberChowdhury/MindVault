@@ -118,7 +118,7 @@ impl SearchList {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(theme::layout::space_8()))
                             .min_w_0()
                             .children(leading.map(|leading| leading(item, theme)))
                             .child(self.filter.items()[item].clone()),
@@ -152,8 +152,8 @@ impl SearchList {
             ))
             .child(if self.filter.filtered().is_empty() {
                 div()
-                    .px(px(10.0))
-                    .py(px(8.0))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_8()))
                     .text_style(TextStyle::Body)
                     .text_color(theme.text_muted)
                     .child("No matches")

@@ -30,7 +30,7 @@ pub(super) struct Guess {
 
 impl Guess {
     fn height(self, width: Pixels) -> Pixels {
-        let room = (width - self.indent).max(px(1.0));
+        let room = (width - self.indent).max(px(theme::layout::LENGTH_1));
         // Roughly a proportional face's average advance.
         let advance = self.line * 0.36;
         let wrapped = ((advance * self.chars as f32) / room).ceil() as usize;
@@ -86,7 +86,7 @@ fn heights(
         .enumerate()
         .map(|(ix, (key, guess))| {
             if hidden.get(ix).copied().unwrap_or(false) {
-                px(0.0)
+                px(theme::layout::LENGTH_0)
             } else {
                 layouts
                     .height(ix, *key)
@@ -132,7 +132,9 @@ impl Element for Column {
         let layout = window.request_measured_layout(style, move |known, available, _, _| {
             let width = known.width.unwrap_or(match available.width {
                 AvailableSpace::Definite(width) => width,
-                AvailableSpace::MinContent | AvailableSpace::MaxContent => px(0.0),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => {
+                    px(theme::layout::LENGTH_0)
+                }
             });
             let blocks: Pixels = heights(&layouts, &keys, &guesses, &hidden, width)
                 .into_iter()
@@ -179,7 +181,7 @@ impl Element for Column {
             .filter(|ix| !self.hidden.get(*ix).copied().unwrap_or(false));
         let heights = self.heights(width);
         let mut tops = Vec::with_capacity(count);
-        let mut y = px(0.0);
+        let mut y = px(theme::layout::LENGTH_0);
         for (gap, height) in self.gaps.iter().zip(&heights) {
             y += *gap;
             tops.push(y);
@@ -189,7 +191,7 @@ impl Element for Column {
 
         let shown = window.content_mask().bounds.intersect(&bounds);
         let (from, to) = (shown.top() - bounds.top(), shown.bottom() - bounds.top());
-        let margin = (to - from).max(px(0.0)) * 0.5;
+        let margin = (to - from).max(px(theme::layout::LENGTH_0)) * 0.5;
         let first = tops.partition_point(|top| *top < from - margin);
         let first = first.saturating_sub(1);
         let mut last = first;
@@ -232,11 +234,11 @@ impl Element for Column {
         // Laid out from the anchor both ways with what was measured, so the
         // text showing stays where last frame's heights put it.
         let mut placed = vec![None; count];
-        let mut shift = px(0.0);
+        let mut shift = px(theme::layout::LENGTH_0);
         let mut changed = false;
         for (item, measured) in &items {
             let grew = *measured - heights[item.ix];
-            if grew.abs() > px(0.5) {
+            if grew.abs() > px(theme::layout::LENGTH_0_5) {
                 changed = true;
                 if item.ix < anchor {
                     shift += grew;
@@ -266,8 +268,11 @@ impl Element for Column {
         let revealed_height = revealed.map(|ix| measured_at(ix).unwrap_or(heights[ix]));
         for (item, measured) in &mut items {
             let top = placed[item.ix].unwrap_or(tops[item.ix]);
-            item.element
-                .prepaint_at(bounds.origin + point(px(0.0), top), window, cx);
+            item.element.prepaint_at(
+                bounds.origin + point(px(theme::layout::LENGTH_0), top),
+                window,
+                cx,
+            );
             self.layouts
                 .record_height(item.ix, self.keys[item.ix], *measured);
         }
@@ -282,7 +287,7 @@ impl Element for Column {
             changed = true;
         }
 
-        if shift != px(0.0)
+        if shift != px(theme::layout::LENGTH_0)
             && let Some(scroll) = &self.scroll
         {
             let offset = scroll.offset();
@@ -298,7 +303,7 @@ impl Element for Column {
             // margin, not at the edge.
             let pad = match (reveal.mode, reveal.scrolled) {
                 (RevealMode::Nearest, true) => px(REVEAL_MARGIN),
-                _ => px(0.0),
+                _ => px(theme::layout::LENGTH_0),
             };
             let inside = from + pad <= start && end <= to - pad;
             // Only last frame's rows say where the range is inside its item.
@@ -306,12 +311,12 @@ impl Element for Column {
             match &self.scroll {
                 Some(scroll) if !shown && reveal.tries < REVEAL_TRIES => {
                     let off = match (inside, reveal.mode) {
-                        (true, _) => px(0.0),
+                        (true, _) => px(theme::layout::LENGTH_0),
                         (false, RevealMode::Center) => (start + end) * 0.5 - (from + to) * 0.5,
                         (false, RevealMode::Nearest) => {
                             let margin = px(REVEAL_MARGIN);
                             let up = start - (from + margin);
-                            match up < px(0.0) {
+                            match up < px(theme::layout::LENGTH_0) {
                                 true => up,
                                 false => (end - (to - margin)).min(up),
                             }
@@ -322,7 +327,7 @@ impl Element for Column {
                     self.layouts.set_revealing(Some(Reveal {
                         range: reveal.range,
                         mode: reveal.mode,
-                        scrolled: reveal.scrolled || off != px(0.0),
+                        scrolled: reveal.scrolled || off != px(theme::layout::LENGTH_0),
                         tries: reveal.tries + 1,
                         top: Some(bounds.top() + top),
                     }));

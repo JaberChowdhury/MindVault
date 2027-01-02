@@ -2519,8 +2519,8 @@ fn chip(
     };
     div()
         .id(id)
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(6.0)))
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
@@ -2548,9 +2548,9 @@ pub(crate) fn render(
         .flex_none()
         .flex_wrap()
         .items_center()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(8.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_8()))
         .border_b_1()
         .border_color(theme.border_faint)
         .child(
@@ -2619,8 +2619,8 @@ pub(crate) fn render(
             .flex_1()
             .items_center()
             .justify_center()
-            .gap(px(8.0))
-            .p(px(24.0))
+            .gap(px(theme::layout::space_8()))
+            .p(px(theme::layout::space_24()))
             .child(shell::text(
                 TextStyle::Callout,
                 theme.text,
@@ -2680,8 +2680,8 @@ pub(crate) fn render(
     }
     let footer = div()
         .flex_none()
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_6()))
         .border_t_1()
         .border_color(theme.border_faint)
         .child(shell::text(
@@ -2706,8 +2706,8 @@ fn empty_body(theme: &Theme, result: &QueryResult) -> Option<AnyElement> {
             .flex_1()
             .items_center()
             .justify_center()
-            .gap(px(6.0))
-            .p(px(24.0))
+            .gap(px(theme::layout::space_6()))
+            .p(px(theme::layout::space_24()))
             .child(shell::text(
                 TextStyle::Callout,
                 theme.text_muted,
@@ -2727,9 +2727,9 @@ fn group_header(theme: &Theme, label: &str, count: usize) -> AnyElement {
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .px(px(12.0))
-        .py(px(8.0))
+        .gap(px(theme::layout::space_8()))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_8()))
         .child(
             div()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -2807,7 +2807,10 @@ fn render_table(
         header
     };
 
-    let mut body = stack::column().w_full().gap(px(16.0)).p(px(16.0));
+    let mut body = stack::column()
+        .w_full()
+        .gap(px(theme::layout::space_16()))
+        .p(px(theme::layout::space_16()));
     for (group_index, (label, rows)) in result.groups.iter().enumerate() {
         let mut section = stack::column().w_full();
         if let Some(label) = label {
@@ -2872,18 +2875,26 @@ fn render_cards(
     if let Some(empty) = empty_body(theme, result) {
         return empty;
     }
-    let mut body = stack::column().w_full().gap(px(16.0)).p(px(16.0));
+    let mut body = stack::column()
+        .w_full()
+        .gap(px(theme::layout::space_16()))
+        .p(px(theme::layout::space_16()));
     for (group_index, (label, rows)) in result.groups.iter().enumerate() {
-        let mut section = stack::column().w_full().gap(px(10.0));
+        let mut section = stack::column().w_full().gap(px(theme::layout::space_10()));
         if let Some(label) = label {
             section = section.child(group_header(theme, label, rows.len()));
         }
-        let mut grid = div().flex().flex_row().flex_wrap().gap(px(12.0)).w_full();
+        let mut grid = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(theme::layout::space_12()))
+            .w_full();
         for (row_index, row) in rows.iter().enumerate() {
             let mut card = stack::column()
-                .w(px(260.0))
-                .gap(px(4.0))
-                .p(px(14.0))
+                .w(px(theme::layout::WIDTH_260))
+                .gap(px(theme::layout::space_4()))
+                .p(px(theme::layout::space_14()))
                 .rounded(px(theme::corner::radius(10.0)))
                 .border_1()
                 .border_color(theme.border)
@@ -2906,7 +2917,7 @@ fn render_cards(
                 }
                 card = card.child(
                     stack::row()
-                        .gap(px(8.0))
+                        .gap(px(theme::layout::space_8()))
                         .child(
                             div()
                                 .flex_none()
@@ -2954,7 +2965,10 @@ fn render_list(
     if let Some(empty) = empty_body(theme, result) {
         return empty;
     }
-    let mut body = stack::column().w_full().gap(px(16.0)).p(px(16.0));
+    let mut body = stack::column()
+        .w_full()
+        .gap(px(theme::layout::space_16()))
+        .p(px(theme::layout::space_16()));
     for (group_index, (label, rows)) in result.groups.iter().enumerate() {
         let mut section = stack::column().w_full();
         if let Some(label) = label {
@@ -2983,9 +2997,9 @@ fn render_list(
                         "base-list-{group_index}-{row_index}"
                     )))
                     .items_center()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(7.0))
+                    .gap(px(theme::layout::space_10()))
+                    .px(px(theme::layout::space_12()))
+                    .py(px(theme::layout::space_7()))
                     .rounded(px(theme::corner::radius(6.0)))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))

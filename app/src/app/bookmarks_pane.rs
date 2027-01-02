@@ -840,10 +840,10 @@ impl NotesApp {
             && rename.id == bookmark.id
         {
             return stack::row()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(4.0))
-                .when(grouped, |row| row.pl(px(26.0)))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_4()))
+                .when(grouped, |row| row.pl(px(theme::layout::space_26())))
                 .child(rename.field.clone())
                 .into_any_element();
         }
@@ -873,10 +873,10 @@ impl NotesApp {
             ),
         };
         let row = shell::item(theme, SharedString::from(format!("bookmark-{id}")))
-            .h(px(42.0))
-            .gap(px(8.0))
-            .px(px(8.0))
-            .when(grouped, |row| row.pl(px(26.0)))
+            .h(px(theme::layout::HEIGHT_42))
+            .gap(px(theme::layout::space_8()))
+            .px(px(theme::layout::space_8()))
+            .when(grouped, |row| row.pl(px(theme::layout::space_26())))
             .tooltip({
                 let tip = format!("{title}\n{subtitle}");
                 move |window, cx| Tooltip::text(tip.clone(), window, cx)
@@ -901,7 +901,7 @@ impl NotesApp {
                 stack::column()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(1.0))
+                    .gap(px(theme::layout::space_1()))
                     .child(
                         gpui::div()
                             .truncate()
@@ -959,8 +959,8 @@ impl NotesApp {
             false,
         )
         .id(SharedString::from(format!("bookmark-menu-btn-{id}")))
-        .w(px(24.0))
-        .h(px(24.0))
+        .w(px(theme::layout::WIDTH_24))
+        .h(px(theme::layout::HEIGHT_24))
         .tooltip(|window, cx| Tooltip::text("Bookmark actions", window, cx))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -978,9 +978,9 @@ impl NotesApp {
     ) -> AnyElement {
         let painter = self.painter;
         let toolbar = shell::bar()
-            .h(px(36.0))
-            .gap(px(2.0))
-            .px(px(10.0))
+            .h(px(theme::layout::HEIGHT_36))
+            .gap(px(theme::layout::space_2()))
+            .px(px(theme::layout::space_10()))
             .child(
                 shell::text(
                     TextStyle::Callout,
@@ -1059,7 +1059,7 @@ impl NotesApp {
                                 theme,
                                 "Empty group — move bookmarks here from their menu.",
                             )
-                            .pl(px(26.0))
+                            .pl(px(theme::layout::space_26()))
                             .into_any_element(),
                         );
                     }
@@ -1080,8 +1080,12 @@ impl NotesApp {
                 scroll::pane("bezel-bookmarks", Axes::Vertical)
                     .flex_1()
                     .min_h_0()
-                    .p(px(6.0))
-                    .child(stack::column().gap(px(1.0)).children(rows)),
+                    .p(px(theme::layout::space_6()))
+                    .child(
+                        stack::column()
+                            .gap(px(theme::layout::space_1()))
+                            .children(rows),
+                    ),
             )
             .into_any_element()
     }
@@ -1097,9 +1101,9 @@ impl NotesApp {
             && rename.id == node.id
         {
             return stack::row()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(4.0))
+                .gap(px(theme::layout::space_6()))
+                .px(px(theme::layout::space_8()))
+                .py(px(theme::layout::space_4()))
                 .child(rename.field.clone())
                 .into_any_element();
         }
@@ -1107,9 +1111,9 @@ impl NotesApp {
         let menu_id = id.clone();
         let click_id = id.clone();
         let row = shell::item(theme, SharedString::from(format!("bookmark-group-{id}")))
-            .h(px(32.0))
-            .gap(px(6.0))
-            .px(px(8.0))
+            .h(px(theme::layout::HEIGHT_32))
+            .gap(px(theme::layout::space_6()))
+            .px(px(theme::layout::space_8()))
             .tooltip(|window, cx| Tooltip::text("Bookmark group — click to collapse", window, cx))
             .on_secondary_press(cx.listener(
                 move |this, position: &Point<gpui::Pixels>, window, cx| {

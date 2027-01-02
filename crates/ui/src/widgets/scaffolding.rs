@@ -41,11 +41,11 @@ pub trait Scaffolding: ThemeExt {
     fn page_column(&self) -> Div {
         div()
             .w_full()
-            .max_w(px(768.0))
+            .max_w(px(theme::layout::WIDTH_768))
             .mx_auto()
-            .px(px(24.0))
-            .pt(px(32.0))
-            .pb(px(64.0))
+            .px(px(theme::layout::space_24()))
+            .pt(px(theme::layout::space_32()))
+            .pb(px(theme::layout::space_64()))
             .flex()
             .flex_col()
     }
@@ -58,7 +58,7 @@ pub trait Scaffolding: ThemeExt {
             .flex()
             .flex_row()
             .items_baseline()
-            .gap(px(10.0))
+            .gap(px(theme::layout::space_10()))
             .child(
                 div()
                     .text_style(TextStyle::Title2)
@@ -79,7 +79,7 @@ pub trait Scaffolding: ThemeExt {
     fn page_subtitle(&self, copy: impl Into<SharedString>) -> Div {
         let theme = self.theme();
         div()
-            .mt(px(4.0))
+            .mt(px(theme::layout::space_4()))
             .text_style(TextStyle::Body)
             .text_color(theme.text_muted)
             .child(copy.into())
@@ -103,7 +103,12 @@ pub trait Scaffolding: ThemeExt {
     /// control works for a density picker, a layout picker or anything else where
     /// the choice is easier to show than to describe. Pair with [`Self::option_card`].
     fn option_card_row(&self) -> Div {
-        div().flex().flex_row().items_start().gap(px(16.0)).w_full()
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(theme::layout::space_16()))
+            .w_full()
     }
 
     /// One card in an [`Self::option_card_row`]: a fixed-height preview frame
@@ -238,13 +243,13 @@ pub trait Scaffolding: ThemeExt {
     fn meta_line(&self, fragments: Vec<AnyElement>) -> Div {
         let theme = self.theme();
         let mut line = div()
-            .mt(px(4.0))
+            .mt(px(theme::layout::space_4()))
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
             .gap_x(px(Theme::SPACE))
-            .gap_y(px(2.0))
+            .gap_y(px(theme::layout::space_2()))
             .text_style(TextStyle::Subheadline)
             .text_color(theme.text_muted.opacity(0.65));
         let mut first = true;

@@ -18,7 +18,10 @@ impl Default for ClaimState {
 
 impl ClaimState {
     pub fn new() -> Self {
-        Self(Rc::new(Cell::new(point(px(0.0), px(0.0)))))
+        Self(Rc::new(Cell::new(point(
+            px(theme::layout::LENGTH_0),
+            px(theme::layout::LENGTH_0),
+        ))))
     }
 }
 
@@ -89,15 +92,20 @@ pub fn claim_wheel<E: gpui::StatefulInteractiveElement>(
 /// end reads as movement and the pane never lets go of the wheel.
 pub(super) fn travel(handle: &ScrollHandle, axes: Axes) -> Point<Pixels> {
     let (offset, max) = (handle.offset(), handle.max_offset());
-    let seen = |offset: Pixels, max: Pixels| offset.clamp(-max.max(px(0.0)), px(0.0));
+    let seen = |offset: Pixels, max: Pixels| {
+        offset.clamp(
+            -max.max(px(theme::layout::LENGTH_0)),
+            px(theme::layout::LENGTH_0),
+        )
+    };
     point(
         match axes.horizontal() {
             true => seen(offset.x, max.x),
-            false => px(0.0),
+            false => px(theme::layout::LENGTH_0),
         },
         match axes.vertical() {
             true => seen(offset.y, max.y),
-            false => px(0.0),
+            false => px(theme::layout::LENGTH_0),
         },
     )
 }

@@ -1164,8 +1164,8 @@ fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::S
     let hover = theme.element_hover;
     div()
         .id(id)
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(6.0)))
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
@@ -1180,8 +1180,8 @@ fn small_button(theme: &Theme, id: SharedString, label: &str) -> gpui::Stateful<
     let hover = theme.element_hover;
     div()
         .id(id)
-        .px(px(8.0))
-        .py(px(4.0))
+        .px(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_4()))
         .rounded(px(theme::corner::radius(5.0)))
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
@@ -1216,9 +1216,9 @@ pub(crate) fn render(
     let header_row = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(8.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_8()))
         .border_b_1()
         .border_color(theme.border_faint)
         .child(
@@ -1267,12 +1267,15 @@ pub(crate) fn render(
                 cx.notify();
             })),
         );
-    let mut header = stack::column().flex_none().gap(px(0.0)).child(header_row);
+    let mut header = stack::column()
+        .flex_none()
+        .gap(px(theme::layout::space_0()))
+        .child(header_row);
     if state.settings_open {
         header = header.child(
             div()
-                .px(px(12.0))
-                .py(px(6.0))
+                .px(px(theme::layout::space_12()))
+                .py(px(theme::layout::space_6()))
                 .border_b_1()
                 .border_color(theme.border_faint)
                 .child(settings_bar(app, theme, cx)),
@@ -1281,8 +1284,8 @@ pub(crate) fn render(
 
     let mut lane_row = stack::row()
         .items_start()
-        .gap(px(12.0))
-        .p(px(12.0))
+        .gap(px(theme::layout::space_12()))
+        .p(px(theme::layout::space_12()))
         .h_full();
     for (index, lane) in lanes.iter().enumerate() {
         lane_row = lane_row.child(render_lane(
@@ -1306,7 +1309,7 @@ pub(crate) fn render(
                 .border_1()
                 .border_color(theme.border_faint)
                 .bg(theme.sidebar_bg())
-                .p(px(10.0))
+                .p(px(theme::layout::space_10()))
                 .child(edit_field(app, theme, "Add list", cx)),
         );
     }
@@ -1335,8 +1338,8 @@ pub(crate) fn render(
         .child(
             div()
                 .flex_none()
-                .px(px(12.0))
-                .py(px(6.0))
+                .px(px(theme::layout::space_12()))
+                .py(px(theme::layout::space_6()))
                 .border_t_1()
                 .border_color(theme.border_faint)
                 .child(shell::text(
@@ -1359,7 +1362,7 @@ fn settings_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     let boxes = state.board.show_checkboxes();
     stack::row()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(theme::layout::space_6()))
         .child(shell::text(
             TextStyle::Callout,
             theme.text_muted,
@@ -1440,11 +1443,11 @@ fn edit_field(
         return div().into_any_element();
     };
     stack::column()
-        .gap(px(6.0))
+        .gap(px(theme::layout::space_6()))
         .child(state.field.clone())
         .child(
             stack::row()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(
                     chip(
                         theme,
@@ -1483,8 +1486,8 @@ fn render_lane(
     let mut head = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(6.0))
-        .px(px(4.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_4()))
         .child(
             div()
                 .flex_1()
@@ -1540,8 +1543,8 @@ fn render_lane(
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.sidebar_bg())
-        .p(px(8.0))
-        .gap(px(8.0))
+        .p(px(theme::layout::space_8()))
+        .gap(px(theme::layout::space_8()))
         .child(head);
     if state.lane_menu == Some(index) {
         column = column.child(lane_menu(app, theme, index, lane, cx));
@@ -1552,15 +1555,18 @@ fn render_lane(
 
     // The drag region: the lane's cards, vertical. The host lays the
     // cards out; the domain measures the handles painted inside.
-    let mut cards = stack::column().gap(px(8.0)).w_full().min_h(px(48.0));
+    let mut cards = stack::column()
+        .gap(px(theme::layout::space_8()))
+        .w_full()
+        .min_h(px(theme::layout::HEIGHT_48));
     for card in lane.cards() {
         cards = cards.child(render_card(app, theme, state, card, show_checkboxes, cx));
     }
     if lane.card_count() == 0 {
         cards = cards.child(
             div()
-                .px(px(4.0))
-                .py(px(10.0))
+                .px(px(theme::layout::space_4()))
+                .py(px(theme::layout::space_10()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No cards — drop one here"),
@@ -1622,12 +1628,12 @@ fn lane_menu(
 ) -> AnyElement {
     let title = lane.title.clone();
     stack::column()
-        .gap(px(2.0))
+        .gap(px(theme::layout::space_2()))
         .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_raised)
-        .p(px(6.0))
+        .p(px(theme::layout::space_6()))
         .child(
             small_button(
                 theme,
@@ -1662,8 +1668,8 @@ fn lane_menu(
 fn meta_chip(theme: &Theme, label: &str, accent: bool) -> AnyElement {
     div()
         .flex_none()
-        .px(px(7.0))
-        .py(px(2.0))
+        .px(px(theme::layout::space_7()))
+        .py(px(theme::layout::space_2()))
         .rounded(px(theme::corner::radius(999.0)))
         .text_size(crate::ui_tokens::TEXT_CAPTION_PLUS)
         .bg(if accent {
@@ -1696,22 +1702,22 @@ fn render_card(
             .border_1()
             .border_color(theme.accent)
             .bg(theme.surface_raised)
-            .p(px(8.0))
+            .p(px(theme::layout::space_8()))
             .child(edit_field(app, theme, "Save card", cx))
             .into_any_element();
     }
     let meta = card_meta(&card.title());
     let checked = card.checked();
-    let mut title_row = stack::row().items_start().gap(px(7.0));
+    let mut title_row = stack::row().items_start().gap(px(theme::layout::space_7()));
     if show_checkboxes {
         let mark = if checked { "✓" } else { "" };
         title_row = title_row.child(
             div()
                 .id(SharedString::from(format!("kanban-card-check-{id}")))
                 .flex_none()
-                .w(px(16.0))
-                .h(px(16.0))
-                .mt(px(1.0))
+                .w(px(theme::layout::WIDTH_16))
+                .h(px(theme::layout::HEIGHT_16))
+                .mt(px(theme::layout::space_1()))
                 .rounded(px(theme::corner::radius(4.0)))
                 .border_1()
                 .border_color(if checked {
@@ -1748,7 +1754,7 @@ fn render_card(
             .flex_1()
             .min_w_0()
             .text_size(crate::ui_tokens::TEXT_BODY)
-            .line_height(px(18.0))
+            .line_height(px(theme::layout::TEXT_18))
             .text_color(if checked {
                 theme.text_muted
             } else {
@@ -1761,18 +1767,20 @@ fn render_card(
             }),
     );
 
-    let mut body = stack::column().gap(px(6.0)).child(title_row);
+    let mut body = stack::column()
+        .gap(px(theme::layout::space_6()))
+        .child(title_row);
     for line in card.detail_lines() {
         body = body.child(
             div()
                 .text_size(crate::ui_tokens::TEXT_SMALL)
-                .line_height(px(16.0))
+                .line_height(px(theme::layout::TEXT_16))
                 .text_color(theme.text_muted)
                 .child(line),
         );
     }
     if !meta.dates.is_empty() || !meta.tags.is_empty() {
-        let mut chips = stack::row().gap(px(5.0)).flex_wrap();
+        let mut chips = stack::row().gap(px(theme::layout::space_5())).flex_wrap();
         for date in &meta.dates {
             chips = chips.child(meta_chip(
                 theme,
@@ -1791,7 +1799,7 @@ fn render_card(
     let confirming = state.confirm_delete == Some(id);
     body = body.child(
         stack::row()
-            .gap(px(2.0))
+            .gap(px(theme::layout::space_2()))
             .child(
                 small_button(
                     theme,
@@ -1894,7 +1902,7 @@ fn render_card(
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_raised)
-        .p(px(9.0))
+        .p(px(theme::layout::space_9()))
         .cursor_pointer()
         .child(body);
     // The whole card is the drag handle; the buttons above stop
@@ -1913,12 +1921,12 @@ fn move_menu(
 ) -> AnyElement {
     let current = state.board.find_card(card_id).map(|(lane, _)| lane);
     let mut menu = stack::column()
-        .gap(px(2.0))
+        .gap(px(theme::layout::space_2()))
         .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.sidebar_bg())
-        .p(px(6.0))
+        .p(px(theme::layout::space_6()))
         .child(shell::text(
             TextStyle::Callout,
             theme.text_faint,

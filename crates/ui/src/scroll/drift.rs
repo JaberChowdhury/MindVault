@@ -5,7 +5,7 @@ use super::*;
 /// How close to an edge a held drag starts the pane moving. Read off
 /// `../desktop`'s board (2026-05): a third of a column, wide enough to reach
 /// while aiming at a card and narrow enough to leave the middle still.
-pub const DRIFT_EDGE: Pixels = px(96.0);
+pub const DRIFT_EDGE: Pixels = px(theme::layout::LENGTH_96);
 
 /// How fast a pane travels with the pointer at the very edge, in pixels a
 /// second. The same board's 22px per frame, said in a unit that does not
@@ -204,8 +204,8 @@ pub fn drift(
             let step = (now - last).min(DRIFT_STEP).as_secs_f32();
             let (offset, max) = (handle.offset(), handle.max_offset());
             let moved = point(
-                (offset.x + px(velocity.x * step)).clamp(-max.x, px(0.0)),
-                (offset.y + px(velocity.y * step)).clamp(-max.y, px(0.0)),
+                (offset.x + px(velocity.x * step)).clamp(-max.x, px(theme::layout::LENGTH_0)),
+                (offset.y + px(velocity.y * step)).clamp(-max.y, px(theme::layout::LENGTH_0)),
             );
             if moved == offset {
                 // Held at an end that has nowhere left to go. Asking for

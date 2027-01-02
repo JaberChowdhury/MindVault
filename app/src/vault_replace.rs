@@ -681,7 +681,7 @@ fn highlighted(theme: &Theme, text: &str, range: &Range<usize>, strike: bool) ->
         background_color: Some(if strike { theme.danger } else { theme.success }.opacity(0.18)),
         font_weight: Some(gpui::FontWeight::SEMIBOLD),
         strikethrough: strike.then(|| gpui::StrikethroughStyle {
-            thickness: px(1.0),
+            thickness: px(theme::layout::LENGTH_1),
             color: Some(theme.danger),
         }),
         ..Default::default()
@@ -711,8 +711,8 @@ fn checkbox(
     gpui::div()
         .id(SharedString::from(id))
         .flex_none()
-        .w(px(16.0))
-        .h(px(16.0))
+        .w(px(theme::layout::WIDTH_16))
+        .h(px(theme::layout::HEIGHT_16))
         .rounded(px(theme::corner::radius(4.0)))
         .border_1()
         .border_color(if checked && enabled {
@@ -764,8 +764,8 @@ fn toggle(
     gpui::div()
         .id(id)
         .flex_none()
-        .px(px(8.0))
-        .py(px(4.0))
+        .px(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_4()))
         .rounded(px(theme::corner::radius(6.0)))
         .border_1()
         .border_color(if active {
@@ -802,8 +802,8 @@ fn button(
     gpui::div()
         .id(id)
         .flex_none()
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_12()))
+        .py(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(if primary && enabled {
@@ -844,12 +844,12 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     let hover = theme.element_hover;
     let options = state.options;
 
-    let mut list = stack::column().gap(px(10.0));
+    let mut list = stack::column().gap(px(theme::layout::space_10()));
     if !state.previewed {
         list = list.child(
             gpui::div()
-                .px(px(4.0))
-                .py(px(10.0))
+                .px(px(theme::layout::space_4()))
+                .py(px(theme::layout::space_10()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
@@ -862,8 +862,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     } else if state.preview.is_empty() {
         list = list.child(
             gpui::div()
-                .px(px(4.0))
-                .py(px(10.0))
+                .px(px(theme::layout::space_4()))
+                .py(px(theme::layout::space_10()))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!(
@@ -876,9 +876,9 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     for (file_index, file) in state.preview.iter().enumerate() {
         let blocked = file.blocked.is_some();
         let mut group = stack::column()
-            .gap(px(3.0))
-            .px(px(10.0))
-            .py(px(8.0))
+            .gap(px(theme::layout::space_3()))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_8()))
             .rounded(px(theme::corner::radius(8.0)))
             .border_1()
             .border_color(theme.border_faint)
@@ -905,7 +905,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         group = group.child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(checkbox(
                     theme,
                     format!("vault-replace-file-{file_index}"),
@@ -943,7 +943,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         if !badges.is_empty() {
             group = group.child(
                 gpui::div()
-                    .pl(px(24.0))
+                    .pl(px(theme::layout::space_24()))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(if blocked {
                         theme.danger
@@ -958,8 +958,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             group = group.child(
                 stack::row()
                     .items_start()
-                    .gap(px(8.0))
-                    .pl(px(24.0))
+                    .gap(px(theme::layout::space_8()))
+                    .pl(px(theme::layout::space_24()))
                     .child(checkbox(
                         theme,
                         format!("vault-replace-match-{file_index}-{match_index}"),
@@ -974,7 +974,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .child(
                         gpui::div()
                             .flex_none()
-                            .w(px(44.0))
+                            .w(px(theme::layout::WIDTH_44))
                             .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_faint)
                             .child(format!("L{}", m.line)),
@@ -983,7 +983,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         stack::column()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(1.0))
+                            .gap(px(theme::layout::space_1()))
                             .when(dimmed, |col| col.opacity(0.45))
                             .child(highlighted(theme, &m.before, &m.before_range, true))
                             .child(highlighted(theme, &m.after, &m.after_range, false)),
@@ -992,8 +992,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         row.child(
                             gpui::div()
                                 .flex_none()
-                                .px(px(6.0))
-                                .py(px(2.0))
+                                .px(px(theme::layout::space_6()))
+                                .py(px(theme::layout::space_2()))
                                 .rounded(px(theme::corner::radius(5.0)))
                                 .bg(theme.element_hover)
                                 .text_size(crate::ui_tokens::TEXT_CAPTION)
@@ -1032,26 +1032,26 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
 
     let mut card = gpui::div()
         .id("vault-replace-card")
-        .w(px(880.0))
+        .w(px(theme::layout::WIDTH_880))
         // Compact windows: never wider/taller than the window.
         .max_w_full()
         .max_h_full()
-        .h(px(760.0))
+        .h(px(theme::layout::HEIGHT_760))
         .rounded(px(theme::corner::radius(12.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())
 .shadow(theme::hig::Elevation::Dialog.shadows())
-        .p(px(20.0))
+        .p(px(theme::layout::space_20()))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     ui::icons::icon(glyph::Replace)
                         .size(crate::ui_tokens::icon_16())
@@ -1068,8 +1068,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .child(
                     gpui::div()
                         .id("vault-replace-close")
-                        .px(px(6.0))
-                        .py(px(4.0))
+                        .px(px(theme::layout::space_6()))
+                        .py(px(theme::layout::space_4()))
                         .rounded(px(theme::corner::radius(6.0)))
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover))
@@ -1093,7 +1093,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(gpui::div().flex_1().min_w_0().child(state.query.clone()))
                 .child(toggle(
                     theme,
@@ -1127,7 +1127,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(gpui::div().flex_1().min_w_0().child(state.filter.clone()))
                 .child(toggle(
                     theme,
@@ -1173,8 +1173,8 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     if let Some(message) = &state.message {
         card = card.child(
             gpui::div()
-                .px(px(10.0))
-                .py(px(8.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_8()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.success.opacity(0.12))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -1193,7 +1193,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     gpui::div()
                         .flex_1()

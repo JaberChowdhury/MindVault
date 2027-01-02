@@ -41,8 +41,8 @@ impl PerfOverlay {
     pub(crate) fn render(&self, _window: &Window) -> AnyElement {
         div()
             .absolute()
-            .bottom(px(40.0))
-            .right(px(12.0))
+            .bottom(px(theme::layout::space_40()))
+            .right(px(theme::layout::space_12()))
             .child(self.stats.clone())
             .into_any_element()
     }

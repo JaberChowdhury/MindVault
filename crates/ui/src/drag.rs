@@ -39,8 +39,8 @@ pub fn ghost_label(id: impl Into<ElementId>, label: impl Into<SharedString>) -> 
     ghost(id, move |theme, _, _| {
         div()
             .rounded(px(Theme::control_radius()))
-            .px(px(10.0))
-            .py(px(4.0))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_4()))
             .text_style(TextStyle::Callout)
             .text_color(theme.text)
             .truncate()

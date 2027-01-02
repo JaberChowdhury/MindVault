@@ -111,7 +111,7 @@ impl CaretShape {
                 }
             }
             Self::Underline => {
-                let thickness = px(2.0).min(bar.size.height);
+                let thickness = px(theme::layout::LENGTH_2).min(bar.size.height);
                 bar.origin.y += bar.size.height - thickness;
                 bar.size.height = thickness;
                 fill(bar, color)

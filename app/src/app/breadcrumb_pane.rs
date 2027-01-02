@@ -257,8 +257,8 @@ impl NotesApp {
             },
             false,
         )
-        .w(px(24.0))
-        .h(px(24.0))
+        .w(px(theme::layout::WIDTH_24))
+        .h(px(theme::layout::HEIGHT_24))
         .flex_none()
         .opacity(if enabled { 1.0 } else { 0.35 })
         .tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx))
@@ -381,13 +381,13 @@ impl NotesApp {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .gap(px(0.0));
+            .gap(px(theme::layout::space_0()));
         for (position, crumb) in crumbs.iter().enumerate() {
             if position > 0 {
                 crumb_row = crumb_row.child(
                     gpui::div()
                         .flex_none()
-                        .px(px(1.0))
+                        .px(px(theme::layout::space_1()))
                         .text_color(theme.text_muted.opacity(0.6))
                         .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
                         .child("/"),
@@ -409,8 +409,8 @@ impl NotesApp {
                         )))
                         .relative()
                         .flex_none()
-                        .px(px(5.0))
-                        .py(px(2.0))
+                        .px(px(theme::layout::space_5()))
+                        .py(px(theme::layout::space_2()))
                         .rounded(px(Theme::control_radius()))
                         .text_color(theme.text_muted)
                         .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
@@ -467,9 +467,9 @@ impl NotesApp {
                         )))
                         .relative()
                         .flex_none()
-                        .max_w(px(190.0))
-                        .px(px(5.0))
-                        .py(px(2.0))
+                        .max_w(px(theme::layout::WIDTH_190))
+                        .px(px(theme::layout::space_5()))
+                        .py(px(theme::layout::space_2()))
                         .rounded(px(Theme::control_radius()))
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -561,9 +561,9 @@ impl NotesApp {
 
         let mut bar = shell::bar()
             .overflow_hidden()
-            .h(px(34.0))
-            .gap(px(1.0))
-            .px(px(6.0))
+            .h(px(theme::layout::HEIGHT_34))
+            .gap(px(theme::layout::space_1()))
+            .px(px(theme::layout::space_6()))
             .child(self.breadcrumb_arrow(theme, true, visual_second, focused, window, cx))
             .child(self.breadcrumb_arrow(theme, false, visual_second, focused, window, cx))
             .child(crumb_row);

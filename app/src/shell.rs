@@ -21,7 +21,10 @@ pub const TREE_ROW: f32 = 29.0;
 
 /// A horizontal bar: full width, its children centred across the row.
 pub fn bar() -> Div {
-    stack::row().flex_none().w_full().px(px(6.0))
+    stack::row()
+        .flex_none()
+        .w_full()
+        .px(px(theme::layout::space_6()))
 }
 
 /// A vertical rail that hugs the width of its children — the ribbon, and the
@@ -147,8 +150,8 @@ pub fn diff_chip(
         .id(id.into())
         .role(gpui::Role::Button)
         .aria_label(label.clone())
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(6.0)))
         .border_1()
         .border_color(gpui::transparent_black())
@@ -219,13 +222,18 @@ pub fn diff_toolbar(
     let mut row = stack::row()
         .flex_none()
         .items_center()
-        .gap(px(6.0))
-        .px(px(14.0))
-        .py(px(6.0))
+        .gap(px(theme::layout::space_6()))
+        .px(px(theme::layout::space_14()))
+        .py(px(theme::layout::space_6()))
         .border_b_1()
         .border_color(theme.border_faint)
         .bg(theme.sidebar_bg())
-        .child(gpui::div().w(px(200.0)).flex_none().child(field))
+        .child(
+            gpui::div()
+                .w(px(theme::layout::WIDTH_200))
+                .flex_none()
+                .child(field),
+        )
         .child(
             gpui::div()
                 .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -334,9 +342,11 @@ pub fn line(theme: &Theme, value: impl Into<SharedString>) -> Div {
 /// same role `theme.empty_state` gives its hint — and faint
 /// measured 1.7–3.3:1 across families before the ink floors.
 pub fn hint(theme: &Theme, copy: impl Into<SharedString>) -> Div {
-    stack::column()
-        .p(px(10.0))
-        .child(text(TextStyle::Callout, theme.text_muted, copy))
+    stack::column().p(px(theme::layout::space_10())).child(text(
+        TextStyle::Callout,
+        theme.text_muted,
+        copy,
+    ))
 }
 
 /// placeholder a bar's clusters to its ends. `min_w_0`

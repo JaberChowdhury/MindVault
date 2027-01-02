@@ -393,14 +393,17 @@ impl NotesApp {
             return None;
         }
         let vault = self.vault_path.clone()?;
-        let mut column = stack::column().gap(px(1.0)).pt(px(8.0)).child(
-            shell::text(
-                TextStyle::Caption2,
-                theme.text_faint,
-                format!("In attachments (OCR / PDF text) · {}", hits.len()),
-            )
-            .px(px(8.0)),
-        );
+        let mut column = stack::column()
+            .gap(px(theme::layout::space_1()))
+            .pt(px(theme::layout::space_8()))
+            .child(
+                shell::text(
+                    TextStyle::Caption2,
+                    theme.text_faint,
+                    format!("In attachments (OCR / PDF text) · {}", hits.len()),
+                )
+                .px(px(theme::layout::space_8())),
+            );
         for (row, hit) in hits.into_iter().enumerate() {
             let path = vault.join(&hit.path);
             let name = hit.path.rsplit('/').next().unwrap_or(&hit.path).to_string();
@@ -412,12 +415,12 @@ impl NotesApp {
                 shell::item(theme, ("ocr-hit", row))
                     .flex_col()
                     .items_start()
-                    .gap(px(2.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
+                    .gap(px(theme::layout::space_2()))
+                    .px(px(theme::layout::space_8()))
+                    .py(px(theme::layout::space_6()))
                     .child(
                         stack::row()
-                            .gap(px(6.0))
+                            .gap(px(theme::layout::space_6()))
                             .items_center()
                             .min_w_0()
                             .child(
@@ -433,11 +436,16 @@ impl NotesApp {
                                     .flex_none(),
                             ),
                     )
-                    .child(gpui::div().w_full().pl(px(19.0)).child(shell::text(
-                        TextStyle::Caption,
-                        theme.text_muted,
-                        hit.snippet,
-                    )))
+                    .child(
+                        gpui::div()
+                            .w_full()
+                            .pl(px(theme::layout::space_19()))
+                            .child(shell::text(
+                                TextStyle::Caption,
+                                theme.text_muted,
+                                hit.snippet,
+                            )),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(index) = this.attachments.iter().position(|a| a.path == path) {
                             this.open_attachment(index, cx);
@@ -534,29 +542,32 @@ impl NotesApp {
                 rows
             }
         };
-        let mut column = stack::column().gap(px(1.0)).pt(px(10.0)).child(
-            stack::row()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(6.0))
-                .pb(px(2.0))
-                .child(
-                    theme
-                        .icon(glyph::Link2)
-                        .size(crate::ui_tokens::icon_14())
-                        .text_color(theme.accent),
-                )
-                .child(shell::text(
-                    TextStyle::Callout,
-                    theme.text,
-                    "Suggested links".to_string(),
-                ))
-                .child(shell::text(
-                    TextStyle::Caption,
-                    theme.text_faint,
-                    format!("{}", suggestions.len()),
-                )),
-        );
+        let mut column = stack::column()
+            .gap(px(theme::layout::space_1()))
+            .pt(px(theme::layout::space_10()))
+            .child(
+                stack::row()
+                    .items_center()
+                    .gap(px(theme::layout::space_6()))
+                    .px(px(theme::layout::space_6()))
+                    .pb(px(theme::layout::space_2()))
+                    .child(
+                        theme
+                            .icon(glyph::Link2)
+                            .size(crate::ui_tokens::icon_14())
+                            .text_color(theme.accent),
+                    )
+                    .child(shell::text(
+                        TextStyle::Callout,
+                        theme.text,
+                        "Suggested links".to_string(),
+                    ))
+                    .child(shell::text(
+                        TextStyle::Caption,
+                        theme.text_faint,
+                        format!("{}", suggestions.len()),
+                    )),
+            );
         if suggestions.is_empty() {
             return column
                 .child(shell::hint(
@@ -574,15 +585,15 @@ impl NotesApp {
                     .w_full()
                     .min_w_0()
                     .items_center()
-                    .gap(px(4.0))
-                    .pl(px(6.0))
-                    .pr(px(6.0))
-                    .py(px(3.0))
+                    .gap(px(theme::layout::space_4()))
+                    .pl(px(theme::layout::space_6()))
+                    .pr(px(theme::layout::space_6()))
+                    .py(px(theme::layout::space_3()))
                     .child(
                         stack::column()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(1.0))
+                            .gap(px(theme::layout::space_1()))
                             .child(shell::line(theme, format!("“{}”", suggestion.mention)))
                             .child(
                                 shell::text(
@@ -837,7 +848,7 @@ impl NotesApp {
             .feat_index
             .dup_selected
             .min(pairs.len().saturating_sub(1));
-        let mut list = stack::column().gap(px(4.0)).w_full();
+        let mut list = stack::column().gap(px(theme::layout::space_4())).w_full();
         if pairs.is_empty() {
             list = list.child(shell::hint(
                 theme,
@@ -851,9 +862,9 @@ impl NotesApp {
                 shell::item(theme, ("dup-pair", row))
                     .flex_col()
                     .items_start()
-                    .gap(px(2.0))
-                    .px(px(10.0))
-                    .py(px(8.0))
+                    .gap(px(theme::layout::space_2()))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_8()))
                     .when(active, |item| item.bg(theme.element_hover))
                     .child(shell::line(
                         theme,
@@ -886,8 +897,8 @@ impl NotesApp {
                     stack::column()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(4.0))
-                        .p(px(10.0))
+                        .gap(px(theme::layout::space_4()))
+                        .p(px(theme::layout::space_10()))
                         .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface)
                         .border_1()
@@ -899,7 +910,7 @@ impl NotesApp {
                         ))
                         .child(
                             gpui::div()
-                                .h(px(220.0))
+                                .h(px(theme::layout::HEIGHT_220))
                                 .overflow_hidden()
                                 .text_size(crate::ui_tokens::TEXT_CAPTION)
                                 .text_color(theme.text_muted)
@@ -914,10 +925,10 @@ impl NotesApp {
                 stack::column()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(
                         stack::row()
-                            .gap(px(8.0))
+                            .gap(px(theme::layout::space_8()))
                             .child(pane(&pair.a_title, &a_body, &diff.only_a))
                             .child(pane(&pair.b_title, &b_body, &diff.only_b)),
                     )
@@ -943,7 +954,7 @@ impl NotesApp {
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(64.0))
+            .pt(px(theme::layout::space_64()))
             .bg(theme.scrim())
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -952,10 +963,10 @@ impl NotesApp {
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
                 stack::column()
-                    .w(px(920.0))
-                    .max_w(px(960.0))
-                    .gap(px(10.0))
-                    .p(px(16.0))
+                    .w(px(theme::layout::WIDTH_920))
+                    .max_w(px(theme::layout::WIDTH_960))
+                    .gap(px(theme::layout::space_10()))
+                    .p(px(theme::layout::space_16()))
                     .rounded(px(theme::corner::radius(12.0)))
                     .bg(theme.surface_raised)
                     .border_1()
@@ -965,7 +976,7 @@ impl NotesApp {
                         stack::row()
                             .w_full()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(theme::layout::space_8()))
                             .child(
                                 theme
                                     .icon(glyph::Copy)
@@ -995,12 +1006,12 @@ impl NotesApp {
                     )
                     .child(
                         stack::row()
-                            .gap(px(12.0))
+                            .gap(px(theme::layout::space_12()))
                             .items_start()
                             .child(
                                 scroll::pane("duplicates-list", Axes::Vertical)
-                                    .w(px(280.0))
-                                    .h(px(430.0))
+                                    .w(px(theme::layout::WIDTH_280))
+                                    .h(px(theme::layout::HEIGHT_430))
                                     .flex_none()
                                     .child(list),
                             )
@@ -1011,7 +1022,7 @@ impl NotesApp {
                             stack::row()
                                 .w_full()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(px(theme::layout::space_8()))
                                 .child(shell::spacer())
                                 .when(confirm, |row| {
                                     row.child(shell::text(

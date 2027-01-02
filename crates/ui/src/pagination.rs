@@ -92,7 +92,7 @@ pub fn pagination() -> gpui::Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(theme::layout::space_4()))
 }
 
 /// One page. The caller adds `.id`/`.on_click`: a paginator that owned its
@@ -102,7 +102,7 @@ pub fn page_button(theme: &Theme, page: usize, current: bool) -> gpui::Div {
     let button = div()
         .min_w(px(BUTTON))
         .h(px(BUTTON))
-        .px(px(6.0))
+        .px(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(7.0)))
         .flex()
         .items_center()

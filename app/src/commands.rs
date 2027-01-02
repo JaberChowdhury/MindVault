@@ -4396,12 +4396,12 @@ pub(crate) fn render_palette(
         .min(rows.len().saturating_sub(visible));
     let overrides = app.hotkey_overrides();
 
-    let mut list = stack::column().gap(px(2.0));
+    let mut list = stack::column().gap(px(theme::layout::space_2()));
     if rows.is_empty() {
         list = list.child(
             gpui::div()
-                .px(px(10.0))
-                .py(px(8.0))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_8()))
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(format!("No commands match “{query}” — try fewer letters")),
@@ -4420,9 +4420,9 @@ pub(crate) fn render_palette(
                 .id(gpui::SharedString::from(format!("palette-row-{id}")))
                 .flex()
                 .items_center()
-                .gap(px(10.0))
-                .px(px(10.0))
-                .py(px(7.0))
+                .gap(px(theme::layout::space_10()))
+                .px(px(theme::layout::space_10()))
+                .py(px(theme::layout::space_7()))
                 .rounded(px(theme::corner::radius(8.0)))
                 .when(is_active, |row| row.bg(theme.element_hover))
                 .cursor_pointer()
@@ -4465,7 +4465,7 @@ pub(crate) fn render_palette(
     let header = stack::row()
         .w_full()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             gpui::div()
                 .flex_1()
@@ -4507,17 +4507,17 @@ pub(crate) fn render_palette(
     };
     let card = gpui::div()
         .id("command-palette-card")
-        .w(px(640.0))
+        .w(px(theme::layout::WIDTH_640))
         .max_w_full()
         .rounded(px(theme::corner::radius(12.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())
         .shadow(theme::hig::Elevation::Dialog.shadows())
-        .p(px(12.0))
+        .p(px(theme::layout::space_12()))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(header)
@@ -4539,7 +4539,7 @@ pub(crate) fn render_palette(
         .flex()
         .flex_col()
         .items_center()
-        .pt(px(96.0))
+        .pt(px(theme::layout::space_96()))
         .bg(theme.scrim())
         .on_mouse_down(
             gpui::MouseButton::Left,
@@ -4553,8 +4553,8 @@ pub(crate) fn render_palette(
 fn chord_chip(theme: &Theme, label: &str, capturing: bool) -> AnyElement {
     gpui::div()
         .flex_none()
-        .px(px(8.0))
-        .py(px(4.0))
+        .px(px(theme::layout::space_8()))
+        .py(px(theme::layout::space_4()))
         .rounded(px(theme::corner::radius(6.0)))
         .bg(if capturing {
             theme.accent
@@ -4833,12 +4833,12 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
     let rows = whichkey_rows(app.hotkey_overrides());
     let half = rows.len().div_ceil(2);
     let column = |rows: &[(String, &'static str)]| {
-        let mut col = stack::column().gap(px(4.0));
+        let mut col = stack::column().gap(px(theme::layout::space_4()));
         for (chord, title) in rows {
             col = col.child(
                 stack::row()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(theme::layout::space_10()))
                     .child(chord_chip(theme, chord, false))
                     .child(
                         gpui::div()
@@ -4865,7 +4865,7 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
         .flex_col()
         .items_center()
         .justify_end()
-        .pb(px(56.0))
+        .pb(px(theme::layout::space_56()))
         .child(
             gpui::div()
                 .rounded(px(theme::corner::radius(12.0)))
@@ -4873,10 +4873,10 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
                 .border_color(theme.border)
                 .bg(theme.modal_bg())
 .shadow(theme::hig::Elevation::Dialog.shadows())
-                .p(px(16.0))
+                .p(px(theme::layout::space_16()))
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(theme::layout::space_10()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -4885,7 +4885,7 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
                 )
                 .child(
                     stack::row()
-                        .gap(px(32.0))
+                        .gap(px(theme::layout::space_32()))
                         .child(column(&rows[..half]))
                         .child(column(&rows[half..])),
                 ),
@@ -4902,14 +4902,14 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
 /// in the same message line hotkey conflicts use.
 fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let commander = app.commander();
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
     for surface in PinSurface::ALL {
         let pins = commander.pins(surface);
         col = col.child(
             gpui::div()
-                .px(px(16.0))
-                .pt(px(16.0))
-                .pb(px(4.0))
+                .px(px(theme::layout::space_16()))
+                .pt(px(theme::layout::space_16()))
+                .pb(px(theme::layout::space_4()))
                 .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
@@ -4933,9 +4933,9 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 stack::row()
                     .w_full()
                     .items_center()
-                    .gap(px(8.0))
-                    .px(px(16.0))
-                    .py(px(8.0))
+                    .gap(px(theme::layout::space_8()))
+                    .px(px(theme::layout::space_16()))
+                    .py(px(theme::layout::space_8()))
                     .child(
                         ui::icons::icon(held.icon)
                             .size(crate::ui_tokens::icon_14())
@@ -4981,9 +4981,9 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
 
     col = col.child(
         gpui::div()
-            .px(px(16.0))
-            .pt(px(16.0))
-            .pb(px(4.0))
+            .px(px(theme::layout::space_16()))
+            .pt(px(theme::layout::space_16()))
+            .pb(px(theme::layout::space_4()))
             .text_size(crate::ui_tokens::TEXT_SUBHEAD)
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.text)
@@ -4991,8 +4991,8 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     );
     col = col.child(
         gpui::div()
-            .px(px(16.0))
-            .pb(px(4.0))
+            .px(px(theme::layout::space_16()))
+            .pb(px(theme::layout::space_4()))
             .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child("A macro runs its commands in order, from the command palette. Steps run immediately."),
@@ -5018,9 +5018,9 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             stack::row()
                 .w_full()
                 .items_center()
-                .gap(px(8.0))
-                .px(px(16.0))
-                .py(px(8.0))
+                .gap(px(theme::layout::space_8()))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_8()))
                 .child(
                     ui::icons::icon(glyph::Play)
                         .size(crate::ui_tokens::icon_14())
@@ -5031,7 +5031,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     stack::column()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(2.0))
+                        .gap(px(theme::layout::space_2()))
                         .child(
                             gpui::div()
                                 .truncate()
@@ -5065,9 +5065,9 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     // Macro draft: name field + steps added with ＋ on the rows below.
     col = col.child(
         gpui::div()
-            .px(px(16.0))
-            .pt(px(16.0))
-            .pb(px(4.0))
+            .px(px(theme::layout::space_16()))
+            .pt(px(theme::layout::space_16()))
+            .pb(px(theme::layout::space_4()))
             .text_size(crate::ui_tokens::TEXT_SUBHEAD)
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.text)
@@ -5078,9 +5078,9 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             .w_full()
             .items_center()
             .flex_wrap()
-            .gap(px(8.0))
-            .px(px(16.0))
-            .py(px(8.0))
+            .gap(px(theme::layout::space_8()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_8()))
             .child(
                 gpui::div()
                     .flex_1()
@@ -5115,9 +5115,9 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             .w_full()
             .items_center()
             .flex_wrap()
-            .gap(px(6.0))
-            .px(px(16.0))
-            .py(px(8.0));
+            .gap(px(theme::layout::space_6()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_8()));
         for (index, step) in draft.iter().enumerate() {
             let title = command(step)
                 .map(|held| held.title.to_string())
@@ -5144,8 +5144,8 @@ fn small_button_owned(
     gpui::div()
         .id(id.into())
         .flex_none()
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_raised)
         .border_1()
@@ -5167,7 +5167,7 @@ pub(crate) fn render_hotkeys(
     window: &Window,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
     col = col.child(crate::settings::group_header(
         theme,
         "Keyboard shortcuts",
@@ -5225,7 +5225,7 @@ pub(crate) fn render_hotkeys(
     let conflicts = hotkey_conflicts(overrides);
     let active_filter = app.hotkey_filter();
     let query = app.hotkey_filter_query(cx);
-    let mut chips = stack::row().flex_wrap().gap(px(6.0));
+    let mut chips = stack::row().flex_wrap().gap(px(theme::layout::space_6()));
     for filter in HotkeyFilter::ALL {
         let count = hotkey_filter_count(filter, overrides);
         let selected = filter == active_filter;
@@ -5238,8 +5238,8 @@ pub(crate) fn render_hotkeys(
                 &handle,
                 gpui::div()
                     .id(SharedString::from(format!("hotkey-filter-{}", filter.id())))
-                    .px(px(10.0))
-                    .py(px(4.0))
+                    .px(px(theme::layout::space_10()))
+                    .py(px(theme::layout::space_4()))
                     .rounded(px(theme::corner::radius(999.0)))
                     .border_1()
                     .border_color(if selected {
@@ -5276,11 +5276,14 @@ pub(crate) fn render_hotkeys(
     col = col.child(crate::settings::group_card(
         theme,
         [
-            chips.px(px(16.0)).py(px(12.0)).into_any_element(),
+            chips
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_12()))
+                .into_any_element(),
             gpui::div()
                 .w_full()
-                .px(px(16.0))
-                .pb(px(12.0))
+                .px(px(theme::layout::space_16()))
+                .pb(px(theme::layout::space_12()))
                 .child(app.hotkey_filter_field())
                 .into_any_element(),
         ],
@@ -5380,7 +5383,10 @@ fn hotkey_row(
     )
     .on_action(cx.listener(move |this, _: &ui::focus::Activate, _, cx| this.begin_capture(id, cx)));
 
-    let mut controls = stack::row().items_center().gap(px(6.0)).child(chord_button);
+    let mut controls = stack::row()
+        .items_center()
+        .gap(px(theme::layout::space_6()))
+        .child(chord_button);
     if overridden && !capturing {
         controls = controls.child(small_button(
             app,
@@ -5488,11 +5494,11 @@ fn hotkey_row(
 
     stack::row()
         .w_full()
-        .min_h(px(52.0))
+        .min_h(px(theme::layout::HEIGHT_52))
         .items_center()
-        .gap(px(16.0))
-        .px(px(16.0))
-        .py(px(10.0))
+        .gap(px(theme::layout::space_16()))
+        .px(px(theme::layout::space_16()))
+        .py(px(theme::layout::space_10()))
         .child(
             ui::icons::icon(command.icon)
                 .size(crate::ui_tokens::icon_15())
@@ -5502,7 +5508,7 @@ fn hotkey_row(
             stack::column()
                 .flex_1()
                 .min_w_0()
-                .gap(px(3.0))
+                .gap(px(theme::layout::space_3()))
                 .child(
                     gpui::div()
                         .truncate()
@@ -5549,8 +5555,8 @@ fn small_button(
         &handle,
         gpui::div()
             .id(element_id)
-            .px(px(10.0))
-            .py(px(5.0))
+            .px(px(theme::layout::space_10()))
+            .py(px(theme::layout::space_5()))
             .rounded(px(theme::corner::radius(8.0)))
             .bg(theme.surface_raised)
             .border_1()

@@ -626,8 +626,8 @@ fn pane_button(
     gpui::div()
         .id(id.into())
         .flex_none()
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_5()))
         .rounded(px(theme::corner::radius(8.0)))
         .bg(if primary {
             theme.element_active
@@ -659,14 +659,14 @@ pub(crate) fn render_migration(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let state = &app.obsidian_import;
-    let mut col = stack::column().gap(px(0.0));
+    let mut col = stack::column().gap(px(theme::layout::space_0()));
     col = col.child(crate::settings::group_header(
         theme,
         "Import Obsidian configuration",
         None,
         Some("Translate an Obsidian vault's .obsidian folder onto MindVault. Planning is a dry run; nothing changes until you apply."),
     ));
-    let mut actions = stack::row().flex_wrap().gap(px(6.0));
+    let mut actions = stack::row().flex_wrap().gap(px(theme::layout::space_6()));
     actions = actions.child(pane_button(
         theme,
         "obsidian-pick-source",
@@ -747,13 +747,13 @@ pub(crate) fn render_migration(
                 report_rows.push(
                     stack::row()
                         .w_full()
-                        .gap(px(8.0))
-                        .px(px(16.0))
-                        .py(px(10.0))
+                        .gap(px(theme::layout::space_8()))
+                        .px(px(theme::layout::space_16()))
+                        .py(px(theme::layout::space_10()))
                         .child(
                             gpui::div()
                                 .flex_none()
-                                .w(px(150.0))
+                                .w(px(theme::layout::WIDTH_150))
                                 .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(entry.source.clone()),
@@ -762,7 +762,7 @@ pub(crate) fn render_migration(
                             stack::column()
                                 .flex_1()
                                 .min_w_0()
-                                .gap(px(1.0))
+                                .gap(px(theme::layout::space_1()))
                                 .child(
                                     gpui::div()
                                         .text_size(crate::ui_tokens::TEXT_SMALL)
@@ -809,9 +809,9 @@ pub(crate) fn render_migration(
                 .w_full()
                 .items_center()
                 .flex_wrap()
-                .gap(px(8.0))
-                .px(px(16.0))
-                .py(px(10.0))
+                .gap(px(theme::layout::space_8()))
+                .px(px(theme::layout::space_16()))
+                .py(px(theme::layout::space_10()))
                 .child(
                     ui::icons::icon(glyph::Keyboard)
                         .size(crate::ui_tokens::icon_14())
@@ -826,7 +826,7 @@ pub(crate) fn render_migration(
                     stack::column()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(1.0))
+                        .gap(px(theme::layout::space_1()))
                         .child(
                             gpui::div()
                                 .truncate()
@@ -889,9 +889,9 @@ pub(crate) fn render_migration(
             .w_full()
             .items_center()
             .flex_wrap()
-            .gap(px(6.0))
-            .px(px(16.0))
-            .py(px(12.0))
+            .gap(px(theme::layout::space_6()))
+            .px(px(theme::layout::space_16()))
+            .py(px(theme::layout::space_12()))
             .child(
                 gpui::div()
                     .flex_1()

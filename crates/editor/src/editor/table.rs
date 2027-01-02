@@ -153,11 +153,11 @@ impl Editor {
                     .left(table.left() - self.origin.x + lane)
                     .top(if after { cell.bottom() } else { cell.top() } - self.origin.y)
                     .w(table.size.width - lane * 2.0)
-                    .h(gpui::px(1.0)),
+                    .h(gpui::px(theme::layout::LENGTH_1)),
                 Line::Column(_) => mark
                     .left(if after { cell.right() } else { cell.left() } - self.origin.x)
                     .top(table.top() - self.origin.y + lane)
-                    .w(gpui::px(1.0))
+                    .w(gpui::px(theme::layout::LENGTH_1))
                     .h(table.size.height - lane * 2.0),
             }
             .into_any_element(),

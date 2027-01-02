@@ -68,7 +68,9 @@ impl Editor {
         // lies between can move it again, so the next frame
         // re-checks and only then clears the reveal.
         if self.animate_reveal && reveal == Reveal::Top {
-            if self.scroll_anim.is_none() && (y - offset.y).abs() > gpui::px(8.0) {
+            if self.scroll_anim.is_none()
+                && (y - offset.y).abs() > gpui::px(theme::layout::LENGTH_8)
+            {
                 self.scroll_anim = Some(ScrollAnim {
                     from: offset.y,
                     last: offset.y,
@@ -77,7 +79,7 @@ impl Editor {
                 });
             }
             if let Some(anim) = self.scroll_anim {
-                if (offset.y - anim.last).abs() > gpui::px(1.0) {
+                if (offset.y - anim.last).abs() > gpui::px(theme::layout::LENGTH_1) {
                     // The reader scrolled by hand mid-glide: yield.
                     self.scroll_anim = None;
                     self.animate_reveal = false;
@@ -561,13 +563,16 @@ pub(super) fn reveal_offset_y(
         // 16px of air above the row: a heading glued to the
         // box top reads as clipped, and estimate-settling can
         // push it just past the edge.
-        Reveal::Top if (at_y - view_top - gpui::px(16.0)).abs() >= gpui::px(0.5) => {
-            y += view_top + gpui::px(16.0) - at_y;
+        Reveal::Top
+            if (at_y - view_top - gpui::px(theme::layout::LENGTH_16)).abs()
+                >= gpui::px(theme::layout::LENGTH_0_5) =>
+        {
+            y += view_top + gpui::px(theme::layout::LENGTH_16) - at_y;
         }
         Reveal::Top => {}
         Reveal::Center => {
             let target = (view_top + view_bottom) / 2.0;
-            if (at_y + line / 2.0 - target).abs() >= gpui::px(0.5) {
+            if (at_y + line / 2.0 - target).abs() >= gpui::px(theme::layout::LENGTH_0_5) {
                 y += target - (at_y + line / 2.0);
             }
         }
@@ -581,7 +586,7 @@ pub(super) fn reveal_offset_y(
     // scroll away from the caret it was asked to show. Near the ends
     // a centred caret is therefore only as centred as the scroll
     // range allows.
-    y.clamp(-max_offset_y, gpui::px(0.0))
+    y.clamp(-max_offset_y, gpui::px(theme::layout::LENGTH_0))
 }
 
 #[cfg(test)]

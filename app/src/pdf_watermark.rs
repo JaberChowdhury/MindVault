@@ -1174,8 +1174,8 @@ fn card(theme: &Theme, title: &str) -> gpui::Div {
     gpui::div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .p(px(16.0))
+        .gap(px(theme::layout::space_8()))
+        .p(px(theme::layout::space_16()))
         .rounded(px(theme::corner::radius(10.0)))
         .bg(theme.card_glass_bg())
         .border_1()
@@ -1207,23 +1207,27 @@ fn toggle(
     let hover = theme.element_hover;
     stack::row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(theme::layout::space_8()))
         .child(
             gpui::div()
                 .id(SharedString::from(format!("wm-toggle-{id}")))
-                .w(px(38.0))
-                .h(px(22.0))
-                .rounded(px(999.0))
+                .w(px(theme::layout::WIDTH_38))
+                .h(px(theme::layout::HEIGHT_22))
+                .rounded(px(theme::layout::RADIUS_PILL))
                 .bg(if on { theme.accent } else { theme.border })
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .child(
                     gpui::div()
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .mt(px(3.0))
-                        .ml(if on { px(19.0) } else { px(3.0) })
-                        .rounded(px(999.0))
+                        .w(px(theme::layout::WIDTH_16))
+                        .h(px(theme::layout::HEIGHT_16))
+                        .mt(px(theme::layout::space_3()))
+                        .ml(if on {
+                            px(theme::layout::LENGTH_19)
+                        } else {
+                            px(theme::layout::LENGTH_3)
+                        })
+                        .rounded(px(theme::layout::RADIUS_PILL))
                         .bg(gpui::white()),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1256,8 +1260,8 @@ fn chip(
     };
     gpui::div()
         .id(SharedString::from(id))
-        .px(px(9.0))
-        .py(px(4.0))
+        .px(px(theme::layout::space_9()))
+        .py(px(theme::layout::space_4()))
         .rounded(px(theme::corner::radius(7.0)))
         .bg(bg)
         .border_1()
@@ -1307,10 +1311,10 @@ fn slider(
         }));
     stack::row()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(theme::layout::space_10()))
         .child(
             gpui::div()
-                .w(px(104.0))
+                .w(px(theme::layout::WIDTH_104))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(label.to_string()),
@@ -1318,7 +1322,7 @@ fn slider(
         .child(el)
         .child(
             gpui::div()
-                .w(px(56.0))
+                .w(px(theme::layout::WIDTH_56))
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(format(value)),
@@ -1333,7 +1337,10 @@ fn swatches(
     apply: impl Fn(&mut PdfExportState, String) + Clone + 'static,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
-    let mut row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for (name, hex) in SWATCHES {
         let (r, g, b) = parse_hex(hex);
         let active = current.eq_ignore_ascii_case(hex);
@@ -1342,9 +1349,9 @@ fn swatches(
         row = row.child(
             gpui::div()
                 .id(SharedString::from(format!("{id_prefix}-{name}")))
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded(px(999.0))
+                .w(px(theme::layout::WIDTH_26))
+                .h(px(theme::layout::HEIGHT_26))
+                .rounded(px(theme::layout::RADIUS_PILL))
                 .bg(gpui::rgb(
                     ((r * 255.0) as u32) << 16 | ((g * 255.0) as u32) << 8 | (b * 255.0) as u32,
                 ))
@@ -1371,8 +1378,8 @@ fn pick_file_button(
     let hover = theme.element_hover;
     gpui::div()
         .id(SharedString::from(format!("wm-pick-{id}")))
-        .px(px(10.0))
-        .py(px(6.0))
+        .px(px(theme::layout::space_10()))
+        .py(px(theme::layout::space_6()))
         .rounded(px(theme::corner::radius(7.0)))
         .bg(theme.surface)
         .border_1()
@@ -1521,10 +1528,10 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
                         paper = paper.child(
                             gpui::div()
                                 .absolute()
-                                .left(px(12.0))
-                                .right(px(12.0))
+                                .left(px(theme::layout::space_12()))
+                                .right(px(theme::layout::space_12()))
                                 .top(px(y))
-                                .h(px(1.0))
+                                .h(px(theme::layout::HEIGHT_1))
                                 .bg(line_color),
                         );
                         y += 24.0 * scale * 2.4;
@@ -1532,10 +1539,10 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
                     paper = paper.child(
                         gpui::div()
                             .absolute()
-                            .left(px(24.0))
-                            .top(px(10.0))
-                            .bottom(px(10.0))
-                            .w(px(1.0))
+                            .left(px(theme::layout::space_24()))
+                            .top(px(theme::layout::space_10()))
+                            .bottom(px(theme::layout::space_10()))
+                            .w(px(theme::layout::WIDTH_1))
                             .bg(gpui::rgba(0xe08a8066)),
                     );
                 }
@@ -1547,9 +1554,9 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
                             gpui::div()
                                 .absolute()
                                 .left(px(x))
-                                .top(px(0.0))
-                                .bottom(px(0.0))
-                                .w(px(1.0))
+                                .top(px(theme::layout::space_0()))
+                                .bottom(px(theme::layout::space_0()))
+                                .w(px(theme::layout::WIDTH_1))
                                 .bg(line_color),
                         );
                         x += step;
@@ -1559,10 +1566,10 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
                         paper = paper.child(
                             gpui::div()
                                 .absolute()
-                                .left(px(0.0))
-                                .right(px(0.0))
+                                .left(px(theme::layout::space_0()))
+                                .right(px(theme::layout::space_0()))
                                 .top(px(y))
-                                .h(px(1.0))
+                                .h(px(theme::layout::HEIGHT_1))
                                 .bg(line_color),
                         );
                         y += step;
@@ -1579,9 +1586,9 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
                                     .absolute()
                                     .left(px(x - 1.0))
                                     .top(px(y - 1.0))
-                                    .w(px(2.0))
-                                    .h(px(2.0))
-                                    .rounded(px(999.0))
+                                    .w(px(theme::layout::WIDTH_2))
+                                    .h(px(theme::layout::HEIGHT_2))
+                                    .rounded(px(theme::layout::RADIUS_PILL))
                                     .bg(gpui::rgba(0x73859e99)),
                             );
                             y += step;
@@ -1688,11 +1695,11 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
         paper = paper.child(
             gpui::div()
                 .absolute()
-                .left(px(20.0))
-                .right(px(18.0))
+                .left(px(theme::layout::space_20()))
+                .right(px(theme::layout::space_18()))
                 .top(px(y))
-                .h(px(2.4))
-                .rounded(px(1.0))
+                .h(px(theme::layout::HEIGHT_2_4))
+                .rounded(px(theme::layout::RADIUS_1))
                 .bg(rule),
         );
         y += 13.0;
@@ -1711,18 +1718,28 @@ fn preview(st: &PdfExportState, theme: &Theme) -> AnyElement {
             ))
             .child(text);
         el = match pn.position {
-            PageNumPosition::BottomLeft => el.left(px(12.0)).bottom(px(10.0)),
+            PageNumPosition::BottomLeft => el
+                .left(px(theme::layout::space_12()))
+                .bottom(px(theme::layout::space_10())),
             PageNumPosition::BottomCenter => el
-                .left(px(0.0))
-                .right(px(0.0))
-                .bottom(px(10.0))
+                .left(px(theme::layout::space_0()))
+                .right(px(theme::layout::space_0()))
+                .bottom(px(theme::layout::space_10()))
                 .text_center(),
-            PageNumPosition::BottomRight => el.right(px(12.0)).bottom(px(10.0)),
-            PageNumPosition::TopLeft => el.left(px(12.0)).top(px(10.0)),
-            PageNumPosition::TopCenter => {
-                el.left(px(0.0)).right(px(0.0)).top(px(10.0)).text_center()
-            }
-            PageNumPosition::TopRight => el.right(px(12.0)).top(px(10.0)),
+            PageNumPosition::BottomRight => el
+                .right(px(theme::layout::space_12()))
+                .bottom(px(theme::layout::space_10())),
+            PageNumPosition::TopLeft => el
+                .left(px(theme::layout::space_12()))
+                .top(px(theme::layout::space_10())),
+            PageNumPosition::TopCenter => el
+                .left(px(theme::layout::space_0()))
+                .right(px(theme::layout::space_0()))
+                .top(px(theme::layout::space_10()))
+                .text_center(),
+            PageNumPosition::TopRight => el
+                .right(px(theme::layout::space_12()))
+                .top(px(theme::layout::space_10())),
         };
         paper = paper.child(el);
     }
@@ -1736,7 +1753,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
     let bg = &st.background;
 
     // ---- background card
-    let mut preset_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut preset_row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for preset in BackgroundPreset::ALL {
         preset_row = preset_row.child(chip(
             theme,
@@ -1755,7 +1775,7 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         .child(preset_row)
         .child(
             stack::row()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(chip(
                     theme,
                     if bg.enabled() {
@@ -1802,7 +1822,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         ));
     }
     if bg.preset == BackgroundPreset::Custom {
-        let mut fit_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+        let mut fit_row = gpui::div()
+            .flex()
+            .flex_wrap()
+            .gap(px(theme::layout::space_6()));
         for fit in BackgroundFit::ALL {
             fit_row = fit_row.child(chip(
                 theme,
@@ -1817,7 +1840,7 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             .child(
                 stack::row()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(theme::layout::space_8()))
                     .child(pick_file_button(
                         theme,
                         "Choose image / SVG…",
@@ -1837,7 +1860,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
     }
 
     // ---- watermark card
-    let mut kind_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut kind_row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for kind in WatermarkKind::ALL {
         kind_row = kind_row.child(chip(
             theme,
@@ -1872,7 +1898,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         .child(kind_row);
     match wm.kind {
         WatermarkKind::Text => {
-            let mut font_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+            let mut font_row = gpui::div()
+                .flex()
+                .flex_wrap()
+                .gap(px(theme::layout::space_6()));
             for font in MarkFont::ALL {
                 font_row = font_row.child(chip(
                     theme,
@@ -1911,7 +1940,7 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
                 .child(
                     stack::row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(theme::layout::space_8()))
                         .child(pick_file_button(
                             theme,
                             "Choose file…",
@@ -1942,7 +1971,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
                 ));
         }
     }
-    let mut layout_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut layout_row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for layout in [MarkLayout::Center, MarkLayout::Tile] {
         layout_row = layout_row.child(chip(
             theme,
@@ -1987,7 +2019,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         ));
 
     // ---- page numbers card
-    let mut pos_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut pos_row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for pos in PageNumPosition::ALL {
         pos_row = pos_row.child(chip(
             theme,
@@ -1998,7 +2033,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
             cx,
         ));
     }
-    let mut fmt_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    let mut fmt_row = gpui::div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::layout::space_6()));
     for fmt in PageNumFormat::ALL {
         fmt_row = fmt_row.child(chip(
             theme,
@@ -2036,10 +2074,10 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         .child(
             stack::row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(theme::layout::space_8()))
                 .child(
                     gpui::div()
-                        .w(px(104.0))
+                        .w(px(theme::layout::WIDTH_104))
                         .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child("Start at"),
@@ -2096,20 +2134,20 @@ pub fn render_tab(st: &PdfExportState, theme: &Theme, cx: &mut Context<NotesApp>
         ));
 
     let controls = stack::column()
-        .gap(px(12.0))
+        .gap(px(theme::layout::space_12()))
         .flex_1()
-        .min_w(px(0.0))
+        .min_w(px(theme::layout::WIDTH_0))
         .child(bg_card)
         .child(wm_card)
         .child(pn_card);
 
     stack::row()
-        .gap(px(16.0))
+        .gap(px(theme::layout::space_16()))
         .items_start()
         .child(controls)
         .child(
             stack::column()
-                .gap(px(6.0))
+                .gap(px(theme::layout::space_6()))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_LABEL)

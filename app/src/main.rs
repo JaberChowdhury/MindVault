@@ -190,7 +190,10 @@ fn run(args: Vec<String>) {
                     px(980.0_f32.min((f32::from(visible.height) - 32.0).max(400.0))),
                 )
             }
-            None => size(px(1480.0), px(980.0)),
+            None => size(
+                px(theme::layout::LENGTH_1480),
+                px(theme::layout::LENGTH_980),
+            ),
         };
         let bounds = Bounds::centered(None, desired, cx);
         // Window frame style (Settings → Appearance → Platform,
@@ -217,7 +220,10 @@ fn run(args: Vec<String>) {
                 // Below this the responsive layout (sidebars shrink,
                 // then auto-hide; ribbon scrolls) has nothing left
                 // to give: ribbon + a usable editor column.
-                window_min_size: Some(size(px(640.0), px(400.0))),
+                window_min_size: Some(size(
+                    px(theme::layout::LENGTH_640),
+                    px(theme::layout::LENGTH_400),
+                )),
                 window_decorations: frame.window_decorations,
                 // MindVault frame: no strip of its own, the app
                 // paints the titlebar and caption buttons. Native

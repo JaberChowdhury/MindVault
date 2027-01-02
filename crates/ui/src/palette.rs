@@ -145,7 +145,7 @@ impl Render for CommandPalette {
             move |theme, _, cx| {
                 view.update(cx, |this, cx| {
                     popover::popover_card(theme)
-                        .w(px(420.0))
+                        .w(px(theme::layout::WIDTH_420))
                         .child(this.search.body(
                             theme,
                             None,

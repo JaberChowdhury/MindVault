@@ -493,7 +493,7 @@ pub(crate) fn settings_section(
             )
         })
         .collect();
-    let col = ui::stack::column().gap(gpui::px(0.0))
+    let col = ui::stack::column().gap(gpui::px(theme::layout::LENGTH_0))
         .child(group_section(
             theme,
             "Ghost suggestions",

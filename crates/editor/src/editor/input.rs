@@ -255,7 +255,7 @@ impl EntityInputHandler for Editor {
         // way round, not a negative width at the wrong edge.
         let (left, width) = match end {
             Some(point) => (origin.x.min(point.x), (point.x - origin.x).abs()),
-            None => (origin.x, gpui::px(0.0)),
+            None => (origin.x, gpui::px(theme::layout::LENGTH_0)),
         };
         Some(gpui::Bounds::new(
             gpui::point(left, origin.y),

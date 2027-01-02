@@ -20,8 +20,8 @@
 //! [`VariableList`] supports rows of varying height with stable scroll anchors.
 //!
 //! ```ignore
-//! div().relative().h(px(240.0))
-//!     .child(virtual_list("rows", rows.len(), px(28.0), &self.rows_scroll, {
+//! div().relative().h(px(theme::layout::HEIGHT_240))
+//!     .child(virtual_list("rows", rows.len(), px(theme::layout::LENGTH_28), &self.rows_scroll, {
 //!         let rows = rows.clone();
 //!         move |range, _, _| range.map(|ix| row(&rows[ix])).collect()
 //!     }))
