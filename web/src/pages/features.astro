@@ -1,10 +1,10 @@
 ---
 import Base from '../layouts/Base.astro';
-import { gh, IMG } from '../data';
-import ThemeCompare from '../components/ThemeCompare.astro';
-import CompareLightbox from '../components/CompareLightbox.astro';
-import Icon from '../components/Icon.astro';
-import LatestVersion from '../components/LatestVersion.astro';
+import { IMG } from '../data/site';
+import ThemeCompare from '../components/sections/ThemeCompare.astro';
+import CompareLightbox from '../components/sections/CompareLightbox.astro';
+import Icon from '../components/ui/Icon.astro';
+import LatestVersion from '../components/ui/LatestVersion.astro';
 import { getReleases } from '../lib/releases-server';
 const { releases } = await getReleases();
 const latestTag = releases[0]?.tag_name ?? 'v0.0.8';
@@ -212,7 +212,7 @@ const corePlugins = 'File explorer, Search, Bookmarks, Graph view, Canvas, Drawi
         pre.onload = () => { img.src = pre.src; img.alt = `MindVault screenshot, ${b.textContent.trim()}, ${side} theme`; settle(); };
         pre.onerror = settle;
         const v = (() => { try { return JSON.parse(localStorage.getItem('mv-img-v') ?? '{}').v ?? ''; } catch { return ''; } })();
-        pre.src = `${IMG}/${b.dataset.view}-${side}.webp${v ? `?v=${v}` : ''}`;
+          pre.src = `${IMG}/${b.dataset.view}-${side}.webp${v ? `?v=${v}` : ''}`;
       });
       root.dataset.caption = `${b.textContent.trim()}.`;
       root.querySelector('.expand-btn')?.setAttribute('aria-label', `Enlarge: ${root.dataset.caption}`);

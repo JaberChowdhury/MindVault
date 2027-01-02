@@ -1,6 +1,6 @@
 ---
-import Icon from './Icon.astro';
-import '../styles/compare.css';
+import Icon from '../ui/Icon.astro';
+import '../../styles/compare.css';
 /* One per page that uses ThemeCompare. The divider works inside too. */
 ---
 <dialog class="compare-lightbox" id="compare-lightbox" aria-label="Screenshot, enlarged">
@@ -15,7 +15,7 @@ import '../styles/compare.css';
 </dialog>
 
 <script>
-  import { bindCompares } from '../scripts/compare';
+  import { bindCompares } from '../../scripts/compare';
   document.addEventListener('astro:page-load', bindCompares);
   bindCompares();
 </script>

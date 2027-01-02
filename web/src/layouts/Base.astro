@@ -1,8 +1,11 @@
 ---
 import '../styles/global.css';
+import 'macbetter/styles.css';
+import '../styles/tokens.css';
+import ThemeToggle from '../components/react/ThemeToggle.tsx';
 import { ClientRouter } from 'astro:transitions';
-import { gh, IMG } from '../data';
-import Icon from '../components/Icon.astro';
+import { gh, IMG } from '../data/site';
+import Icon from '../components/ui/Icon.astro';
 const { title, description, current } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const links = [
@@ -13,7 +16,7 @@ const links = [
 ];
 ---
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="coral" data-platform="macos">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -27,9 +30,12 @@ const links = [
   <link href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400&display=swap" rel="stylesheet" />
   <ClientRouter />
-  <script is:inline>document.documentElement.classList.add('js');</script>
+  <script is:inline>document.documentElement.classList.add('js');try{const s=localStorage.getItem('mv-scheme');if(s)document.documentElement.dataset.scheme=s;document.documentElement.dataset.platform='macos';}catch{}</script>
+  <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+  <meta name="theme-color" content="#fff3e0" />
 </head>
-<body>
+<body data-macbetter="">
+<a class="skip" href="#main">Skip to content</a>
 <header class="bar"><div class="wrap row">
   <a class="brand" href={`${import.meta.env.BASE_URL}`}><img src={`${import.meta.env.BASE_URL}/favicon.svg`} alt="" width="26" height="26" />MindVault</a>
   <button class="menu-btn" id="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
@@ -38,11 +44,12 @@ const links = [
       <a href={href} aria-current={current === id ? 'page' : undefined}>{id === 'releases' && <Icon name="tag" size={15} />}{id === 'download' && <Icon name="download" size={15} />} {label}</a>
     ))}
     <a href={gh}>GitHub</a>
+    <ThemeToggle client:load />
     <a class="btn btn--card btn--small" href={`${import.meta.env.BASE_URL}/download/`}>Install</a>
   </nav>
 </div></header>
 
-<slot />
+<main id="main"><slot /></main>
 
 <dialog id="lightbox" aria-label="Screenshot, enlarged">
   <figure>
@@ -92,10 +99,10 @@ const links = [
     els.forEach((el) => io.observe(el));
   };
   const bindCopy = () => {
-    document.querySelectorAll('[data-copy]:not([data-bound])').forEach((b) => {
+    document.querySelectorAll<HTMLElement>('[data-copy]:not([data-bound])').forEach((b) => {
       b.dataset.bound = '1';
       b.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(b.parentElement.querySelector('code').textContent.trim());
+        try { await navigator.clipboard.writeText(b.parentElement!.querySelector('code')!.textContent!.trim());
           b.textContent = 'Copied'; } catch { b.textContent = 'Select and copy'; }
         setTimeout(() => (b.textContent = 'Copy'), 1600);
       });
@@ -103,26 +110,26 @@ const links = [
   };
   /* image loader: cotton sheet skeleton until the capture lands */
   const bindImages = () => {
-    document.querySelectorAll('.sheet-img img, .hero-sheet img').forEach((img) => {
-      const sheet = img.closest('.sheet-img, .hero-sheet');
+    document.querySelectorAll<HTMLImageElement>('.sheet-img img, .hero-sheet img').forEach((img) => {
+      const sheet = img.closest<HTMLElement>('.sheet-img, .hero-sheet');
       img.classList.add('zoomable');
       img.title = 'View larger';
-      if (img.complete && img.naturalWidth) { sheet.classList.remove('is-loading'); return; }
-      sheet.classList.add('is-loading');
-      const done = () => sheet.classList.remove('is-loading');
+      if (img.complete && img.naturalWidth) { sheet?.classList.remove('is-loading'); return; }
+      sheet?.classList.add('is-loading');
+      const done = () => sheet?.classList.remove('is-loading');
       img.addEventListener('load', done, { once: true });
       img.addEventListener('error', done, { once: true });
     });
   };
   /* lightbox: every screenshot on the page, arrows and Esc, focus stays in the sheet */
   const bindLightbox = () => {
-    const dlg = document.getElementById('lightbox');
+    const dlg = document.getElementById('lightbox') as HTMLDialogElement | null;
     if (!dlg || dlg.dataset.bound) return;
     dlg.dataset.bound = '1';
-    const img = dlg.querySelector('img'), cap = dlg.querySelector('.lb-cap'),
-      count = dlg.querySelector('.lb-count'), wrap = dlg.querySelector('.lb-img');
-    let items = [], at = 0, opener = null;
-    const show = (i) => {
+    const img = dlg.querySelector<HTMLImageElement>('img')!, cap = dlg.querySelector<HTMLElement>('.lb-cap')!,
+      count = dlg.querySelector<HTMLElement>('.lb-count')!, wrap = dlg.querySelector<HTMLElement>('.lb-img')!;
+    let items: HTMLImageElement[] = [], at = 0, opener: HTMLImageElement | null = null;
+    const show = (i: number) => {
       at = (i + items.length) % items.length;
       const src = items[at];
       wrap.classList.add('is-loading');
@@ -134,16 +141,16 @@ const links = [
       count.textContent = `${at + 1} of ${items.length}`;
     };
     document.addEventListener('click', (e) => {
-      const t = e.target.closest?.('.sheet-img img, .hero-sheet img');
+      const t = (e.target as Element | null)?.closest<HTMLImageElement>('.sheet-img img, .hero-sheet img');
       if (!t || t.closest('[data-compare]')) return; /* divider sheets use CompareLightbox */
-      items = [...document.querySelectorAll('.sheet-img img, .hero-sheet img')].filter((i) => !i.closest('[data-compare]'));
+      items = [...document.querySelectorAll<HTMLImageElement>('.sheet-img img, .hero-sheet img')].filter((i) => !i.closest('[data-compare]'));
       opener = t;
       dlg.showModal();
       show(items.indexOf(t));
-      dlg.querySelector('[data-lb="close"]').focus();
+      dlg.querySelector<HTMLElement>('[data-lb="close"]')?.focus();
     });
     dlg.addEventListener('click', (e) => {
-      const b = e.target.closest?.('[data-lb]');
+      const b = (e.target as Element | null)?.closest<HTMLElement>('[data-lb]');
       if (b?.dataset.lb === 'close') dlg.close();
       else if (b?.dataset.lb === 'prev') show(at - 1);
       else if (b?.dataset.lb === 'next') show(at + 1);
@@ -170,7 +177,7 @@ const links = [
         const r = await fetch('https://api.github.com/repos/JaberChowdhury/MindVault/releases/tags/website-assets',
           { headers: { Accept: 'application/vnd.github+json' } });
         if (r.ok) {
-          const rel = await r.json();
+          const rel = await r.json() as { assets?: { name: string; updated_at?: string }[]; published_at?: string };
           const m = (rel.assets ?? []).find((a) => a.name === 'manifest.json');
           v = (m?.updated_at ?? rel.published_at ?? '').replace(/[^0-9]/g, '');
           localStorage.setItem(KEY, JSON.stringify({ v, at: Date.now() }));
@@ -182,7 +189,7 @@ const links = [
       }
     } catch { /* offline: stable URLs stand */ }
     if (!v) return;
-    document.querySelectorAll('img[src*="/website-assets/"]').forEach((img) => {
+    document.querySelectorAll<HTMLImageElement>('img[src*="/website-assets/"]').forEach((img) => {
       const u = new URL(img.src);
       if (u.searchParams.get('v') !== v) { u.searchParams.set('v', v); img.src = u.href; }
     });
