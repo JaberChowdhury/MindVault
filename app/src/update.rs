@@ -1367,7 +1367,7 @@ pub(crate) fn refresh_linux_icons(extracted: &Path, home: &Path) -> usize {
     let mut copied = 0;
     if let Some(svg) = find(extracted, "assets/icon/mindvault.svg", 3) {
         let dest = hicolor.join("scalable/apps/mindvault.svg");
-        if std::fs::create_dir_all(dest.parent().unwrap()).is_ok()
+        if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
             && std::fs::copy(&svg, &dest).is_ok()
         {
             copied += 1;
@@ -1380,7 +1380,7 @@ pub(crate) fn refresh_linux_icons(extracted: &Path, home: &Path) -> usize {
             3,
         ) {
             let dest = hicolor.join(format!("{size}x{size}/apps/mindvault.png"));
-            if std::fs::create_dir_all(dest.parent().unwrap()).is_ok()
+            if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
                 && std::fs::copy(&png, &dest).is_ok()
             {
                 copied += 1;
