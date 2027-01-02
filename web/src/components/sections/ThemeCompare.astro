@@ -1,7 +1,7 @@
 ---
-import { IMG } from '../data';
-import Icon from './Icon.astro';
-import '../styles/compare.css';
+import { IMG } from '../../data/site';
+import Icon from '../ui/Icon.astro';
+import '../../styles/compare.css';
 
 /* Light/dark pair with a draggable divider. Files follow the CDN naming
    <name>-light.webp and <name>-dark.webp, captured from the real app in
@@ -37,7 +37,7 @@ const { name, alt, caption = alt, eager = false, split = 50 } = Astro.props;
 </div>
 
 <script>
-  import { bindCompares } from '../scripts/compare';
+  import { bindCompares } from '../../scripts/compare';
   document.addEventListener('astro:page-load', bindCompares);
   bindCompares();
 </script>

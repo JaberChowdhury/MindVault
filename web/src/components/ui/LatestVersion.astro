@@ -1,7 +1,7 @@
 <script>
-  import { refreshReleases } from '../lib/releases-client';
+  import { refreshReleases } from '../../lib/releases-client';
   const update = async () => {
-    const els = document.querySelectorAll('[data-latest-version]');
+    const els = document.querySelectorAll<HTMLElement>('[data-latest-version]');
     if (!els.length) return;
     await refreshReleases((releases) => {
       const latest = releases[0];

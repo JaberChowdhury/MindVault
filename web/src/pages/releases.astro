@@ -1,7 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import '../styles/releases.css';
-import { gh } from '../data';
+import { gh } from '../data/site';
 import { getReleases } from '../lib/releases-server';
 import { formatDate, releaseHtml } from '../lib/releases';
 
@@ -41,7 +41,7 @@ const latest = releases[0];
     if (!status || !list || list.dataset.refreshBound) return;
     list.dataset.refreshBound = '1';
     skeleton?.removeAttribute('hidden');
-    await refreshReleases((releases, fresh) => {
+    await refreshReleases((releases) => {
       if (list.dataset.latestDate && releases[0].published_at < list.dataset.latestDate) return; /* stale cache must not downgrade the built page */
       list.innerHTML = releases.map((r, i) => releaseHtml(r, i === 0)).join('');
       status.textContent = `${releases.length} releases · Latest ${releases[0].tag_name}, ${formatDate(releases[0].published_at)}.`;

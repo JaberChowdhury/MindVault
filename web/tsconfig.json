@@ -1,0 +1,11 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "include": [
+    "src",
+    "astro.config.mjs"
+  ],
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "strict": true
+  }
+}

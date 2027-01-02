@@ -54,3 +54,7 @@ Then set `IMG` in `src/data.ts` to
 rebuild, and verify every image URL returns 200. Pages: home, /features/, /benchmark/, /download/ (Astro view transitions, Coral motion only).
 Bump the tag (`website-assets-v2`, …) whenever screenshots are recaptured —
 never overwrite assets in place, so old deploys keep working.
+
+
+## Architecture
+Astro + React islands + macbetter (HIG). Feature-based: `src/components/{ui,layout,sections,react}`, `src/features/{releases,download}`, `src/lib`, `src/data`, `src/types`, `src/styles` (tokens). Dark/light via `data-scheme`, persisted. Performance budget: static pages, 1 React island (theme toggle), JS <120KB gzip target. Automation: releases snapshot script, website-assets CDN screenshots, Pages on `web/**`.
