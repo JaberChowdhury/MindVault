@@ -1,47 +1,47 @@
 {
   "schema": 1,
-  "version": "0.1.0",
-  "tag": "v0.1.0",
-  "name": "MindVault v0.1.0",
-  "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.1.0",
+  "version": "0.1.1",
+  "tag": "v0.1.1",
+  "name": "MindVault v0.1.1",
+  "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.1.1",
   "draft": false,
   "prerelease": false,
-  "notes": "## What's new in v0.1.0\n\nAll changes since v0.0.16 (3 commits).\n\n### 🐛 Bug fixes\n\n- **settings:** leading icon tile on every settings row (`dcce10e`)\n- **settings:** folder rows get folder icons, not fold chevrons (`e90e1dd`)\n\n### 🧹 Chores\n\n- **release:** v0.1.0 (`6f204e8`)\n\n### Contributors\n\nMuse\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.16...v0.1.0",
+  "notes": "## What's new in v0.1.1\n\nAll changes since v0.1.0 (9 commits).\n\n### ✨ Features\n\n- **brand:** new four-stick logo across app and website, v0.1.1 (`5aa3170`)\n\n### 🐛 Bug fixes\n\n- **web:** base-path link template syntax (`f86c21e`)\n- **web:** todo anchor base-path syntax (`b52e85e`)\n- **web:** slash after base path in links (`964ce32`)\n- **web:** prefix header nav links with base path (`db01e08`)\n\n### 📚 Documentation\n\n- **web:** GitHub Pages deploy notes (`4cc2655`)\n\n### 🤖 CI\n\n- **web:** migrate website from Vercel to GitHub Pages (`b350e6d`)\n\n### 🧹 Chores\n\n- **release:** update.json for v0.1.0 (`348d2eb`)\n- **web:** releases snapshot for v0.1.0 (`74d9270`)\n\n### Contributors\n\ngithub-actions[bot], JaberChowdhury\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.1.0...v0.1.1",
   "assets": [
     {
       "name": "SHA256SUMS",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.0/SHA256SUMS",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.1/SHA256SUMS",
       "size": 618
     },
     {
-      "name": "mindvault-v0.1.0-linux-x86_64.AppImage",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.0/mindvault-v0.1.0-linux-x86_64.AppImage",
-      "size": 57498104
+      "name": "mindvault-v0.1.1-linux-x86_64.AppImage",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.1/mindvault-v0.1.1-linux-x86_64.AppImage",
+      "size": 57338360
     },
     {
-      "name": "mindvault-v0.1.0-linux-x86_64.deb",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.0/mindvault-v0.1.0-linux-x86_64.deb",
-      "size": 47597616
+      "name": "mindvault-v0.1.1-linux-x86_64.deb",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.1/mindvault-v0.1.1-linux-x86_64.deb",
+      "size": 47413268
     },
     {
-      "name": "mindvault-v0.1.0-linux-x86_64.rpm",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.0/mindvault-v0.1.0-linux-x86_64.rpm",
-      "size": 47604530
+      "name": "mindvault-v0.1.1-linux-x86_64.rpm",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.1/mindvault-v0.1.1-linux-x86_64.rpm",
+      "size": 47429003
     },
     {
-      "name": "mindvault-v0.1.0-linux-x86_64.tar.gz",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.0/mindvault-v0.1.0-linux-x86_64.tar.gz",
-      "size": 61857790
+      "name": "mindvault-v0.1.1-linux-x86_64.tar.gz",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.1/mindvault-v0.1.1-linux-x86_64.tar.gz",
+      "size": 61371143
     },
     {
-      "name": "mindvault-v0.1.0-windows-x86_64-setup.exe",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.0/mindvault-v0.1.0-windows-x86_64-setup.exe",
-      "size": 40410247
+      "name": "mindvault-v0.1.1-windows-x86_64-setup.exe",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.1/mindvault-v0.1.1-windows-x86_64-setup.exe",
+      "size": 40316853
     },
     {
-      "name": "mindvault-v0.1.0-windows-x86_64.zip",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.0/mindvault-v0.1.0-windows-x86_64.zip",
-      "size": 56976942
+      "name": "mindvault-v0.1.1-windows-x86_64.zip",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.1.1/mindvault-v0.1.1-windows-x86_64.zip",
+      "size": 56492195
     }
   ]
 }
