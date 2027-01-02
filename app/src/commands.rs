@@ -3958,6 +3958,21 @@ pub(crate) fn bind_all(cx: &mut App, overrides: &Overrides) {
         bindings.push(binding);
     }
     cx.bind_keys(bindings);
+    // Belt-and-braces: the three navigation chords users reach for
+    // first must fire even if a context binding or a stale override
+    // shadowed the registry binding (Ctrl+O reported dead in
+    // v0.1.1). Only while they keep their default chord, so a
+    // rebind in Settings still means what it says.
+    for id in ["quick-switcher", "show-search", "find-in-note"] {
+        if let Some(command) = command(id)
+            && effective_chord(command, overrides) == default_chord(command)
+            && let Some(chord) = default_chord(command)
+            && let Ok(binding) =
+                KeyBinding::load(&chord.gpui_chord(), (command.action)(), None, false, None, cx)
+        {
+            cx.bind_keys([binding]);
+        }
+    }
     // The palette's navigation keys, scoped to its query field. The
     // emacs pair (ctrl-n/ctrl-p) matches what Bezel's palette bound;
     // inside the palette ctrl-p steps instead of reopening it.

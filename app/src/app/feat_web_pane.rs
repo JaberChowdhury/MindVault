@@ -654,7 +654,7 @@ impl NotesApp {
         let now = unix_now();
         let expires_at = expiry.expires_at(now);
         let description = feat_share::share_description(&title, expiry, expires_at);
-        let record_title = title.clone();
+        let record_title = title;
         self.feat_web_set(Some("Uploading secret gist…".into()), None, true, cx);
         cx.spawn(async move |this, cx| {
             let result = cx
